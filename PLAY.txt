@@ -83,6 +83,31 @@ If stuck, release the pedals and hold Y near a tree within 23 m.
 Release Y to unhook. Press X after a bad landing, or tap the reset
 panel if overturned. Release and press the pedals again after a reset.
 
+CANYONS, MARSH, AND CRATES
+The first sandstone canyon is about 500 m up the trail, on the far
+side of the river. Cross at the ford, then follow that bank with the
+water on your right. Red walls, a rock arch, and palm trees mark it.
+Bighorn, goats, herons, foxes, and rabbits are easier to find inside.
+
+Three wooden crates sit on the canyon floor. Stop beside one and
+press A. Each canyon holds the same three fittings, and they stay on
+this handheld:
+  Light bar     Extra lamps on the roof. They glow with Lights on.
+  Desert paint  A sand-colored body.
+  Snorkel       Deep water drags a little less.
+Later canyons repeat every few kilometres. A waterfall drops from the
+rim on every other canyon. The tall fire lookout on the ridge, and the
+falls on the survey loop, are still the trip landmarks.
+
+Shallow marshes and patches of quicksand sit on the river banks, away
+from the fords and the roads. Low range and a steady throttle will
+crawl out. Hold Y at a tree if you bog down. Mud or sand sticks to the
+lower panels until you drive into water deep enough to wash it off.
+
+High slopes still climb as steep hills. Wide rock slabs sit off those
+tracks and can be crawled like other stones. A smaller watchtower
+stands on the canyon rim.
+
 DRIVE TOGETHER
 1. Enable local wireless on both systems. Only one driver should host.
 2. The host presses Start then Y. The guest presses Start then R.
@@ -159,6 +184,7 @@ The game keeps data in /3ds/slowtrail/ (no hyphen).
   slot1.bin to slot3.bin    Manual checkpoints
   logbook.bin               Garage, badges, landmarks and active trip
   guide.bin                 Discoveries shared across your saves
+  parts.bin                 Canyon fittings. Separate from the autosave
   pic01.bmp to pic9999.bmp  Top-screen photos without shutter effects
 Previous Alpine saves still load. The original valley save.bin is
 separate. Keep .bak files for automatic recovery. Guests keep their

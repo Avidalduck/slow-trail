@@ -180,6 +180,25 @@ static int outcrop(Chunk *s, int n, float x, float y, float z, uint32_t key, int
     return n;
 }
 
+/* Two trunk quads and four fronds. Distant tiles stay a single crown. */
+static int add_palm(Vtx *v, int n, float x, float y, float z, float h, int level) {
+    Color leaf = {.18f, .46f, .20f};
+    if (level > 0) return pyramid(v, n, x, y + h * .15f, z, h * .26f, h * .8f, leaf);
+    n = mesh_quad(v, n, SCRATCH_MAX, x - .12f, y - .4f, z, x + .12f, y - .4f, z, x + .08f, y + h * .82f,
+                  z, x - .08f, y + h * .82f, z, .55f, .36f, .22f, 1);
+    n = mesh_quad(v, n, SCRATCH_MAX, x, y - .4f, z - .12f, x, y - .4f, z + .12f, x, y + h * .82f,
+                  z + .08f, x, y + h * .82f, z - .08f, .62f, .42f, .26f, 1);
+    float top = y + h * .86f;
+    const float dx[4] = {1, 0, -1, 0}, dz[4] = {0, 1, 0, -1};
+    for (int i = 0; i < 4; i++) {
+        float ox = dx[i] * h, oz = dz[i] * h;
+        n = mesh_quad(v, n, SCRATCH_MAX, x, top, z, x + ox * .16f, top + h * .08f, z + oz * .16f,
+                      x + ox * .5f, top - h * .2f, z + oz * .5f, x + ox * .34f, top - h * .26f,
+                      z + oz * .28f, leaf.r, leaf.g, leaf.b, 1);
+    }
+    return n;
+}
+
 static int add_tree(Vtx *v, int n, float x, float y, float z, float h, uint32_t key, int level) {
     Color c = key % 11 == 0
                   ? (Color){.90f, .57f, .17f}
@@ -301,6 +320,12 @@ static int props(Chunk *s, int n, float ox, float oz, int level) {
                 int placed_animal = 0;
                 if (i == 0 && level == 0 && y > 1.f && y < 195) {
                     int kind = species_roll(key);
+                    /* Extra canyon animals only fill rolls that were already empty. */
+                    if (kind < 0 && world_canyon(x, z) > .5f && (key % 5) == 0) {
+                        static const int extra[] = {BIGHORN_RAM, ALPINE_GOAT, GREAT_BLUE_HERON,
+                                                    SONGBIRD,    RED_FOX,     MEADOW_RABBIT};
+                        kind = extra[(key >> 8) % 6];
+                    }
                     if (kind >= 0) {
                         remember_animal(x, z, kind, (key & 255) / 40.f);
                         placed_animal = 1;
@@ -315,12 +340,35 @@ static int props(Chunk *s, int n, float ox, float oz, int level) {
                         s->tree_x[j] = x;
                         s->tree_z[j] = z;
                     }
-                    n = add_tree(scratch, n, x, y, z, 4.3f + (key >> 24) * .024f, key, level);
+                    float h = 4.3f + (key >> 24) * .024f;
+                    n = world_canyon(x, z) > .45f ? add_palm(scratch, n, x, y, z, h + .8f, level)
+                                                  : add_tree(scratch, n, x, y, z, h, key, level);
                 } else if (y >= 212) {
                     /* Keep the largest stones visible on approach and
-                     * reserve an open line along each mountain track. */
-                    if (i > 1 || (i == 1 && (level > 1 || key % 2)) ||
-                        (level == 2 && ((key >> 24) & 7) < 4) || (!level && s->rock_count == ROCK_MAX))
+                     * reserve an open line along each mountain track.
+                     * i == 0 and i == 1 still place the climbable outcrops.
+                     * One wide slab may use a leftover slot farther off the road. */
+                    if (i > 1) {
+                        if (i == 2 && level == 0 && s->rock_count < ROCK_MAX && (key % 4) == 0) {
+                            TrailPoint path = nearest_trail(x, z);
+                            float dx = x - path.x;
+                            if (dx * dx > 400.f * (1 + path.dx_dz * path.dx_dz)) {
+                                float w = 1.9f + (key & 3) * .15f;
+                                float h = .42f + ((key >> 3) & 3) * .06f;
+                                float base = y - ROCK_BURIAL, radius = w + .26f;
+                                s->rocks[s->rock_count++] = (Rock){.x = x,
+                                                                   .z = z,
+                                                                   .base_y = base,
+                                                                   .w = w,
+                                                                   .h = h,
+                                                                   .inv_radius_sq = 1.f / (radius * radius)};
+                                n = add_rock(scratch, n, x, base, z, w, h, key);
+                            }
+                        }
+                        continue;
+                    }
+                    if ((i == 1 && (level > 1 || key % 2)) || (level == 2 && ((key >> 24) & 7) < 4) ||
+                        (!level && s->rock_count == ROCK_MAX))
                         continue;
                     TrailPoint path = nearest_trail(x, z);
                     float dx = x - path.x;
@@ -367,12 +415,22 @@ static Point sample(float x, float z, int level) {
         c = mix((Color){.92f, .79f, .51f}, (Color){.78f, .68f, .50f}, a.moisture);
     else if (ground == SURF_ROCK)
         c = stone;
+    /* Off-trail bedrock reads a little stonier. Snow and the road tint still cover it. */
+    c = mix(c, stone, sat((a.rock - .4f) * 1.2f) * (1.f - a.trail));
     float snow = sat(surface_snow(a));
     c = mix(c, (Color){.94f, .95f, .93f}, snow);
     if (level < 3) {
         Color track = mix((Color){.76f, .52f, .32f}, (Color){.74f, .78f, .81f}, snow);
         c = mix(c, track, a.trail * (1 - .16f * level));
     }
+    float canyon = world_canyon(x, z);
+    if (canyon > 0) {
+        Color sand = {.86f, .55f, .36f};
+        Color wall = {.72f, .40f, .28f};
+        c = mix(c, mix(sand, wall, sat(a.rock)), canyon);
+    }
+    float bog = world_bog(x, z);
+    if (bog > 0) c = mix(c, (Color){.33f, .36f, .22f}, bog * .85f);
     return (Point){x, a.height, z, c};
 }
 static int triangle(int n, Point a, Point b, Point c, float dx, float dz, float step, float facet) {

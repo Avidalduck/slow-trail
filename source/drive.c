@@ -191,12 +191,20 @@ static void suspension(Truck *t, float dt, float accel, float yaw_rate) {
         bool loose = contact.kind == SURF_SAND || contact.kind == SURF_MUD || contact.kind == SURF_SNOW;
         bool tread = (t->kit & KIT_TYRES) && loose;
         t->friction[i] = contact.grip + (tread ? .14f : 0);
+        /* Quicksand is extra drag on the bank. Roads, fords and the pass stay at 0. */
+        float bog = contact.kind == SURF_TRAIL || contact.kind == SURF_WATER ? 0 : world_bog(x, z);
+        if (bog > 0) {
+            t->friction[i] *= 1.f - .5f * bog;
+            t->resistance += bog * 1.35f;
+        }
         float hub = t->y + TRUCK_PIVOT + left[i] * sr + (dy * cp + nose[i] * sp) * cr;
         float gap = t->spring[i] + (hub - ground - lift - radius) / axis;
         float force = corner(t, i, gap + s.wet[i] * DROOP, dt) * (1 - s.wet[i]);
         t->load[i] = force / G;
         if (gap <= t->spring[i] + .004f && !s.wet[i]) seated |= 1u << i;
-        t->resistance += .25f * fminf(t->load[i], 1.5f) * contact.drag * (tread ? .62f : 1);
+        float drag = contact.drag;
+        if ((t->parts & PART_SNORKEL) && contact.kind == SURF_WATER) drag *= .7f;
+        t->resistance += .25f * fminf(t->load[i], 1.5f) * drag * (tread ? .62f : 1);
         if (s.wet[i] > 0 && gap < .25f) {
             /* Displaced water supports this corner of the hull. Damp
              * heave, pitch and roll independently of the unloaded tyre. */
@@ -315,7 +323,10 @@ void park(Truck *t, float x, float z, float yaw) {
                  .kit = t->kit,
                  .locks = t->locks,
                  .wetness = t->wetness,
-                 .snow = t->snow};
+                 .snow = t->snow,
+                 .grime = t->grime,
+                 .coat = t->coat,
+                 .parts = t->parts};
     suspension(t, 0, 0, 0);
 }
 void recover(Truck *t) {
@@ -501,6 +512,22 @@ static DriveResult step(Truck *t, Controls pad, float dt) {
                 t->phase[i] = remainderf(t->phase[i] - left[i] * turn * dt / tyre_radius(t->kit), TAU);
     }
     suspension(t, dt, limit((t->speed - old) / dt, -15, 12), turn);
+    if (t->depth > .1f) {
+        t->grime = fmaxf(0, t->grime - dt * .7f);
+        if (t->grime < .05f) t->coat = 0;
+    } else if (!t->airborne && !t->floating) {
+        float bog = world_bog(t->x, t->z);
+        if (bog > .2f) {
+            t->coat = 1;
+            t->grime = fminf(1, t->grime + dt * (.45f + .8f * bog));
+        } else if (t->surface == SURF_MUD) {
+            t->coat = 1;
+            t->grime = fminf(1, t->grime + dt * .28f);
+        } else if (t->surface == SURF_SAND) {
+            t->coat = 2;
+            t->grime = fminf(1, t->grime + dt * .22f);
+        }
+    }
     return result;
 }
 

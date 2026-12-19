@@ -53,6 +53,7 @@ int truck_model(Vtx *v, const Truck *t, bool blue, bool ping) {
                           : (pickup  ? 0xa52e28
                              : scout ? 0xe9a231
                                      : 0xd55526);
+    if (!blue && (t->parts & PART_PAINT)) paint = 0xd8b56a;
     unsigned glass = 0x223e49, steel = 0x343943, trim = 0xffe6ae;
     unsigned roof = scout ? 0x57553f : (pickup ? paint : trim);
     float back = pickup ? -.39f : scout ? -.68f : -1.45f;
@@ -141,6 +142,30 @@ int truck_model(Vtx *v, const Truck *t, bool blue, bool ping) {
     else
         n = box(v, n, 0, 1.04f, -1.55f, .36f, .04f, .016f, trim);
     if (ping) n = box(v, n, 0, (t->kit & KIT_CARGO) ? 2.91f : 2.28f, centre, .39f, .1f, .13f, 0xffef52);
+    /* Fitted parts add vertices only when that crate has been opened. */
+    if (t->parts & PART_LIGHT) {
+        unsigned lamp = t->lights ? 0xfff6c8 : 0x8a8474;
+        n = box(v, n, 0, 1.96f, centre + .15f, .46f, .04f, .07f, steel);
+        n = box(v, n, -.22f, 1.96f, centre + .23f, .07f, .028f, .012f, lamp);
+        n = box(v, n, .22f, 1.96f, centre + .23f, .07f, .028f, .012f, lamp);
+    }
+    if (t->parts & PART_SNORKEL) {
+        n = box(v, n, .78f, 1.35f, .95f, .035f, .42f, .035f, steel);
+        n = box(v, n, .70f, 1.74f, 1.12f, .11f, .028f, .04f, steel);
+    }
+    if (t->grime > .02f) {
+        float mud_r = t->coat == 2 ? .78f : .42f;
+        float mud_g = t->coat == 2 ? .64f : .30f;
+        float mud_b = t->coat == 2 ? .38f : .18f;
+        float k = fminf(.85f, t->grime);
+        for (int i = 0; i < n; i++) {
+            if (v[i].y > 1.15f) continue;
+            float w = k * (1.15f - v[i].y) / 1.15f;
+            v[i].r = v[i].r * (1 - w) + mud_r * w;
+            v[i].g = v[i].g * (1 - w) + mud_g * w;
+            v[i].b = v[i].b * (1 - w) + mud_b * w;
+        }
+    }
     float cp = cosf(t->pitch), sp = sinf(t->pitch), cr = cosf(t->roll), sr = sinf(t->roll);
     float cy = cosf(t->yaw), sy = sinf(t->yaw), ox = world_origin_x(), oz = world_origin_z();
     for (int i = 0; i < n; i++) {

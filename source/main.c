@@ -33,6 +33,8 @@
 
 #define SAVE_PATH "sdmc:/3ds/slowtrail/alpine.bin"
 #define GUIDE_PATH "sdmc:/3ds/slowtrail/guide.bin"
+#define PARTS_PATH "sdmc:/3ds/slowtrail/parts.bin"
+#define PARTS_MAGIC 0x54524150u
 #define TRAIL_MAX 120
 #define MAP_X 6
 #define MAP_Y 29
@@ -47,6 +49,7 @@ typedef struct {
     float x, z, dist;
 } CabinRow;
 static Truck car;
+static uint8_t saved_parts;
 static Weather weather;
 static Trip trip, home_trip;
 static Board board = {.pin = -1};
@@ -285,6 +288,7 @@ static void restore(const SaveData *s) {
     sync_kit();
     world_warm(s->x, s->z);
     park(&car, s->x, s->z, s->yaw);
+    car.parts = saved_parts;
     time_of_day = s->time_of_day;
     reset_view();
 }
@@ -297,6 +301,44 @@ static bool save_game(void) {
     if (save_write(SAVE_PATH, &save)) return logged;
     toast_set("SD save failed. Check free space.");
     return false;
+}
+
+typedef struct {
+    uint32_t magic;
+    uint8_t bits;
+    uint8_t reserved[3];
+    uint32_t sum;
+} PartsSave;
+
+static uint32_t parts_sum(uint8_t bits) {
+    return PARTS_MAGIC ^ (0xA5C3u * bits) ^ 0x534C5452u;
+}
+static void load_parts(void) {
+    FILE *file = fopen(PARTS_PATH, "rb");
+    if (!file) return;
+    PartsSave rec;
+    bool ok = fread(&rec, 1, sizeof rec, file) == sizeof rec;
+    fclose(file);
+    if (!ok || rec.magic != PARTS_MAGIC || rec.sum != parts_sum(rec.bits) || (rec.bits & ~7u)) return;
+    saved_parts = rec.bits;
+    car.parts = saved_parts;
+}
+static bool save_parts(void) {
+    PartsSave rec = {.magic = PARTS_MAGIC, .bits = saved_parts, .sum = parts_sum(saved_parts)};
+    mkdir("sdmc:/3ds", 0777);
+    mkdir("sdmc:/3ds/slowtrail", 0777);
+    char temp[64];
+    snprintf(temp, sizeof temp, "%s.tmp", PARTS_PATH);
+    FILE *file = fopen(temp, "wb");
+    if (!file) return false;
+    bool ok = fwrite(&rec, 1, sizeof rec, file) == sizeof rec;
+    if (fclose(file)) ok = false;
+    if (!ok) {
+        remove(temp);
+        return false;
+    }
+    remove(PARTS_PATH);
+    return rename(temp, PARTS_PATH) == 0;
 }
 static void close_room(void) {
     net_close();
@@ -338,7 +380,7 @@ static void convoy(bool host) {
         guest = meet = true;
         world_free();
         world_init(seed, new_hw);
-        car = (Truck){.drag = save_drag(&solo), .lights = save_lights(&solo)};
+        car = (Truck){.drag = save_drag(&solo), .lights = save_lights(&solo), .parts = saved_parts};
         sync_kit();
         park(&car, 0, 0, 0);
         reset_view();
@@ -518,6 +560,25 @@ static void drive(float dt, u32 down) {
             }
         }
     }
+    if ((down & KEY_A) && (held & KEY_A) && !(held & KEY_B) && fabsf(car.speed) < .8f && !car.airborne &&
+        !car.floating) {
+        float ox, oz;
+        int item = 0;
+        if (world_nearest_crate(car.x, car.z, 3.4f, car.parts, &ox, &oz, &item)) {
+            car.parts = (uint8_t)(car.parts | item);
+            saved_parts = car.parts;
+            if (!save_parts()) toast_set("Crate fitted. The SD card did not store it.");
+            else if (item == PART_LIGHT)
+                toast_set("Light bar fitted.");
+            else if (item == PART_PAINT)
+                toast_set("Desert paint in the crate.");
+            else
+                toast_set("Snorkel fitted. Deeper water is easier.");
+            down &= ~KEY_A;
+            held &= ~KEY_A;
+            consumed_keys |= KEY_A;
+        }
+    }
     DrivePad buttons = {.circle_x = pad.dx,
                         .a = held & KEY_A,
                         .b = held & KEY_B,
@@ -549,6 +610,11 @@ static void drive(float dt, u32 down) {
     bool was_towing = link_state.towing, was_towed = link_state.towed;
     DriveResult r = convoy_step(&link_state, &car, controls, fresh ? &contact : NULL, guest, dt);
     if (!car.airborne && site_blocked(car.x, car.z) && !site_blocked(old_x, old_z)) {
+        car.x = old_x;
+        car.z = old_z;
+        car.speed = car.slide = 0;
+    }
+    if (!car.airborne && world_canyon_blocked(car.x, car.z) && !world_canyon_blocked(old_x, old_z)) {
         car.x = old_x;
         car.z = old_z;
         car.speed = car.slide = 0;
@@ -1197,6 +1263,18 @@ static void dashboard(void) {
     if (by_camp && fabsf(car.speed) < .25f)
         hint = guest ? "Cabin   /   Host can rest for both" : "Cabin   /   B + A to rest";
     if (car.floating) hint = "Floating   /   A or B to paddle, steer with Pad";
+    if (car.grime > .2f && car.depth < .08f)
+        hint = car.coat == 2 ? "Sand on the paint. A river washes it off."
+                             : "Mud on the paint. A river washes it off.";
+    if (world_bog(car.x, car.z) > .4f) hint = "Quicksand. Low range and a steady throttle.";
+    if (world_canyon(car.x, car.z) > .35f) hint = "Sandstone canyon. Park at a crate and press A.";
+    {
+        float ox, oz;
+        int item = 0;
+        if (fabsf(car.speed) < .8f &&
+            world_nearest_crate(car.x, car.z, 3.4f, car.parts, &ox, &oz, &item))
+            hint = "Crate. Stop and press A.";
+    }
     char angle[64];
     if (manual_pitch && tilt_hint > 0) {
         snprintf(angle, sizeof angle, "View  %+.0f deg    /    L + R to center", cam_pitch * 57.29578f);
@@ -1738,6 +1816,7 @@ int main(void) {
         park(&car, 0, 0, 0);
         reset_view();
     }
+    load_parts();
     weather = weather_at(time_of_day, car.y, world_seed());
     sound_start();
     if (!active_trip(&trip.state)) toast_set(DRIVE_HINT);

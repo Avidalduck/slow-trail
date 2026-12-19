@@ -465,6 +465,68 @@ bool site_blocked(float x, float z) {
     return false;
 }
 
+/* A short lookout on the canyon rim. The summit convoy still uses the
+ * tall fire tower on the spur. Legs share one ground sample. */
+static void rim_tower(Scene *s, float x, float z) {
+    float y = world_height(s->site.x + x, s->site.z + z) - s->y;
+    for (int i = 0; i < 4; i++) {
+        float sx = x + (i & 1 ? 1.35f : -1.35f);
+        float sz = z + (i & 2 ? 1.35f : -1.35f);
+        box(s, 0x8a8078, sx, y + 4.2f, sz, .18f, 4.2f, .18f);
+    }
+    box(s, 0x6e5044, x, y + 8.55f, z, 1.7f, .12f, 1.7f);
+    box(s, 0xc47848, x, y + 9.55f, z, 1.35f, .9f, 1.35f);
+    box(s, 0x8d3a32, x, y + 10.55f, z, 1.75f, .16f, 1.75f);
+}
+
+static void supply_crate(Scene *s, float x, float z) {
+    float y = world_height(s->site.x + x, s->site.z + z) - s->y;
+    box(s, 0x8a5a32, x, y + .38f, z, .55f, .32f, .42f);
+    box(s, GOLD, x, y + .72f, z, .58f, .06f, .45f);
+}
+
+/* The lip stays in the blocked wall. The sheet leans into the open floor.
+ * Every pocket that draws a falls emits the same triangle count. */
+static void canyon_falls(Scene *s) {
+    float x = 8.6f, z = 6.f;
+    rock(s, 0xc4845a, x, 5.4f, z, 2.4f, 6.2f, 2.2f);
+    for (int k = 0; k < 6; k++) {
+        float a = k / 6.f, b = (k + 1) / 6.f;
+        float sway = .1f * sinf(s->time * 2.4f + a * 4.f);
+        float next = .1f * sinf(s->time * 2.4f + b * 4.f);
+        float y0 = 7.6f - 8.2f * a * a, y1 = 7.6f - 8.2f * b * b;
+        float z0 = z + .35f + 1.15f * a, z1 = z + .35f + 1.15f * b;
+        float x0 = x - 1.7f - 1.1f * a, x1 = x - 1.7f - 1.1f * b;
+        face(s, k % 2 ? 0xdff7f8 : 0x8fd4e4, 1, pt(x0, y0, z0 - .55f + sway),
+             pt(x0 + 1.3f, y0, z0 + .55f + sway), pt(x1 + 1.35f, y1, z1 + .6f + next),
+             pt(x1, y1, z1 - .6f + next));
+    }
+}
+
+static void canyon_set(Scene *s, int pocket) {
+    float cx, cz;
+    world_pocket(pocket, &cx, &cz);
+    s->site.x = cx;
+    s->site.z = cz;
+    s->x = cx - world_origin_x();
+    s->y = world_height(cx, cz);
+    s->z = cz - world_origin_z();
+    rock(s, 0xd09a6c, -11.f, 4.2f, -8.f, 3.8f, 10.2f, 12.f);
+    rock(s, 0xc4845a, -12.f, 3.4f, 12.f, 3.4f, 8.4f, 10.f);
+    rock(s, 0xb46e48, 11.f, 3.8f, 4.f, 3.6f, 9.6f, 13.f);
+    rock(s, 0xc49468, 12.2f, 2.8f, -12.f, 3.2f, 7.2f, 8.f);
+    rock(s, 0xe0b07a, -7.4f, 3.6f, -18.f, 2.1f, 6.8f, 2.2f);
+    rock(s, 0xc4845a, 7.4f, 3.6f, -18.f, 2.1f, 6.8f, 2.2f);
+    box(s, 0xd7a36a, 0, 6.7f, -18.f, 8.f, .55f, 1.35f);
+    rim_tower(s, 18.f, -6.f);
+    for (int i = 0; i < 3; i++) {
+        float x, z;
+        world_crate_spot(pocket, i, &x, &z, 0);
+        supply_crate(s, x - cx, z - cz);
+    }
+    if ((pocket & 1) == 0) canyon_falls(s);
+}
+
 int sites_model(Vtx *v, float cx, float cz, float time) {
     Scene s = {.v = v, .time = time};
     static const float range[] = {240, 540, 300, 300, 320, 105};
@@ -482,5 +544,15 @@ int sites_model(Vtx *v, float cx, float cz, float time) {
             s.z = s.site.z - world_origin_z();
             build[i](&s);
         }
+    /* Decorative canyon. Cull tighter than a district site so a camera
+     * stood on a landmark does not pull these walls into that mesh. */
+    int near = world_pocket_near(cz);
+    for (int p = near - 1; p <= near + 1; p++) {
+        float px, pz;
+        world_pocket(p, &px, &pz);
+        float dx = px - cx, dz = pz - cz;
+        if (dx * dx + dz * dz > 240.f * 240.f) continue;
+        canyon_set(&s, p);
+    }
     return s.n;
 }

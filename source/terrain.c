@@ -562,3 +562,100 @@ WorldSample world_ground_sample(float x, float z) {
     value.height = surface(x, z, &value, false);
     return value;
 }
+
+/* Far-bank pockets. Height, the road, and surface kinds stay as they are.
+ * These masks only color, slow, and decorate. */
+#define POCKET_Z0 528.f
+#define POCKET_STEP 2400.f
+static const float crate_x[3] = {-4.f, 4.f, 0.f};
+static const float crate_z[3] = {8.f, -6.f, 18.f};
+static const int crate_bit[3] = {PART_LIGHT, PART_PAINT, PART_SNORKEL};
+
+int world_pocket_near(float z) {
+    return cell((z - POCKET_Z0) / POCKET_STEP);
+}
+
+void world_pocket(int pocket, float *x, float *z) {
+    float cz = POCKET_Z0 + POCKET_STEP * (float)pocket;
+    const Section *s = section(cz);
+    float px = s->river + s->half_width + 38.f;
+    if (x) *x = px;
+    if (z) *z = cz;
+}
+
+void world_crate_spot(int pocket, int index, float *x, float *z, int *item) {
+    float cx, cz;
+    if ((unsigned)index > 2) index = 0;
+    world_pocket(pocket, &cx, &cz);
+    if (x) *x = cx + crate_x[index];
+    if (z) *z = cz + crate_z[index];
+    if (item) *item = crate_bit[index];
+}
+
+float world_canyon(float x, float z) {
+    const Section *row = section(z);
+    float road = row->road.x, high = row->high.x, spur = row->spur.x;
+    float bank = x - row->river - row->half_width;
+    if (bank < 12.f || bank > 64.f) return 0;
+    if (fabsf(x - road) < 24.f || fabsf(x - high) < 14.f || fabsf(x - spur) < 10.f) return 0;
+    int p0 = world_pocket_near(z);
+    float best = 0;
+    for (int p = p0 - 1; p <= p0 + 1; p++) {
+        float cx, cz;
+        world_pocket(p, &cx, &cz);
+        float dx = (x - cx) / 22.f, dz = (z - cz) / 64.f, r2 = dx * dx + dz * dz;
+        if (r2 >= 1.f) continue;
+        float v = 1.f - r2;
+        if (v > best) best = v;
+    }
+    return best;
+}
+
+float world_bog(float x, float z) {
+    const Section *row = section(z);
+    float road = row->road.x, high = row->high.x, spur = row->spur.x;
+    float bank = fabsf(x - row->river) - row->half_width;
+    if (bank < 7.f || bank > 26.f) return 0;
+    if (fabsf(x - road) < 16.f || fabsf(x - high) < 12.f || fabsf(x - spur) < 10.f) return 0;
+    if (fabsf(z - world_ford_z(z)) < 46.f) return 0;
+    if (world_canyon(x, z) > .2f) return 0;
+    if (world_reserved(x, z)) return 0;
+    float n = noise(x * .0075f, z * .0075f, 0x51a0c0deu);
+    return fade((n - .22f) * 1.7f);
+}
+
+bool world_nearest_crate(float x, float z, float max_dist, unsigned owned, float *ox, float *oz,
+                         int *item) {
+    int p0 = world_pocket_near(z);
+    float best = max_dist * max_dist;
+    bool found = false;
+    for (int p = p0 - 1; p <= p0 + 1; p++)
+        for (int i = 0; i < 3; i++) {
+            if (owned & (unsigned)crate_bit[i]) continue;
+            float px, pz;
+            int bit = 0;
+            world_crate_spot(p, i, &px, &pz, &bit);
+            float dx = x - px, dz = z - pz, d2 = dx * dx + dz * dz;
+            if (d2 >= best) continue;
+            best = d2;
+            found = true;
+            if (ox) *ox = px;
+            if (oz) *oz = pz;
+            if (item) *item = bit;
+        }
+    return found;
+}
+
+bool world_canyon_blocked(float x, float z) {
+    int p0 = world_pocket_near(z);
+    for (int p = p0 - 1; p <= p0 + 1; p++) {
+        float cx, cz;
+        world_pocket(p, &cx, &cz);
+        float lx = x - cx, lz = z - cz;
+        if (fabsf(lz) < 26.f && fabsf(lx) > 7.2f && fabsf(lx) < 15.5f) return true;
+        if (fabsf(lz + 18.f) < 2.4f && fabsf(lx) >= 3.f && fabsf(lx) < 9.5f) return true;
+        float tx = lx - 18.f, tz = lz + 6.f;
+        if (tx * tx + tz * tz < 3.2f * 3.2f) return true;
+    }
+    return false;
+}

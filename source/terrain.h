@@ -38,4 +38,23 @@ float world_water(float x, float z);
 /* The nearest shallow crossing spans both banks at this z. */
 float world_ford_z(float z);
 
+/* Cosmetic parts found in canyon crates. These are not garage kit bits. */
+#define PART_LIGHT 1
+#define PART_PAINT 2
+#define PART_SNORKEL 4
+
+/* Sandstone pocket on the far bank. The first one is about 500 m up the trail. */
+void world_pocket(int pocket, float *x, float *z);
+int world_pocket_near(float z);
+/* 1 in the canyon bowl, 0 on the roads and outside the bowl. */
+float world_canyon(float x, float z);
+/* Soft marsh along the river banks. 0 on roads, fords, and reserved works. */
+float world_bog(float x, float z);
+void world_crate_spot(int pocket, int index, float *x, float *z, int *item);
+/* Nearest crate whose bit is not set in owned, within max_dist metres. */
+bool world_nearest_crate(float x, float z, float max_dist, unsigned owned, float *ox, float *oz,
+                         int *item);
+/* Sandstone walls, the arch feet, and the rim tower. The canyon centre stays open. */
+bool world_canyon_blocked(float x, float z);
+
 #endif

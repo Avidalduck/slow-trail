@@ -20,6 +20,9 @@ typedef struct {
     /* slip 0..1, delivered torque in N m, additional wheel angle in radians */
     float slip[4], torque[4], phase[4];
     float friction[4], resistance; /* contact coefficients and rolling drag in m/s^2 */
+    /* Session dirt. coat 1 is mud, 2 is sand. parts holds PART_LIGHT and friends. */
+    float grime;
+    uint8_t coat, parts;
 } Truck;
 typedef struct {
     float steer, throttle;
