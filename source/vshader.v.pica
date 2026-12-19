@@ -1,0 +1,60 @@
+; Slow Trail. World-space vertices, view matrix in modelView, distance fog.
+
+.fvec projection[4], modelView[4]
+.fvec tint
+.fvec fogColor
+.fvec camPos
+.fvec fogRange
+
+.constf myconst(0.0, 1.0, 0.05, 0.0)
+.alias zeros myconst.xxxx
+.alias ones myconst.yyyy
+
+.out outpos position
+.out outclr color
+
+.alias inpos v0
+.alias inclr v1
+
+.proc main
+	mov r0.xyz, inpos
+	mov r0.w, ones
+
+	dp4 r1.x, modelView[0], r0
+	dp4 r1.y, modelView[1], r0
+	dp4 r1.z, modelView[2], r0
+	dp4 r1.w, modelView[3], r0
+
+	dp4 outpos.x, projection[0], r1
+	dp4 outpos.y, projection[1], r1
+	dp4 outpos.z, projection[2], r1
+	dp4 outpos.w, projection[3], r1
+
+	; Distance from the camera. Uniforms only fit in the wide source slot,
+	; so copy them into scratch registers before the narrow operand.
+	mov r2.xyz, inpos
+	mov r2.w, zeros
+	mov r6, camPos
+	add r2, r2, -r6
+	mov r2.w, zeros
+	dp3 r3.x, r2, r2
+	max r3.x, myconst.zzzz, r3.x
+	rsq r3.y, r3.x
+	rcp r3.x, r3.y
+
+	mov r6, fogRange
+	add r3.x, r3.x, -r6.x
+	add r3.y, r6.y, -r6.x
+	rcp r3.y, r3.y
+	mul r3.x, r3.x, r3.y
+	max r3.x, zeros, r3.x
+	min r3.x, ones, r3.x
+
+	mul r5, tint, inclr
+	add r4, fogColor, -r5
+	mad r4, r3.xxxx, r4, r5
+	mov outclr, r4
+	mov outclr.w, ones
+
+	end
+.end
