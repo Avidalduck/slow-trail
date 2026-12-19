@@ -53,8 +53,7 @@ int truck_model(Vtx *v, const Truck *t, bool blue, bool ping) {
         n = box(v, n, .76f * k, 1.44f, -.35f, .03f, .3f, .055f, trim);
         n = box(v, n, .94f * k, 1.32f, .5f, .12f, .09f, .07f, steel);
         n = box(v, n, .65f * k, .87f, 1.55f, .13f, .112f, .04f, t->lights ? 0xfff4c4 : 0x6d6450);
-        if (t->lights)
-            n = box(v, n, .65f * k, .87f, 1.62f, .07f, .06f, .02f, 0xfffbe8);
+        if (t->lights) n = box(v, n, .65f * k, .87f, 1.62f, .07f, .06f, .02f, 0xfffbe8);
         n = box(v, n, .68f * k, .86f, -1.56f, .095f, .115f, .045f, t->brake ? 0xff442a : 0xa21c1a);
         n = box(v, n, .68f * k, 1.02f, -1.56f, .095f, .039f, .045f, 0xffbf43);
         n = box(v, n, .69f * k, 1.94f, -.42f, .038f, .066f, 1.01f, steel);
@@ -64,7 +63,16 @@ int truck_model(Vtx *v, const Truck *t, bool blue, bool ping) {
             int slot = (k > 0 ? 0 : 1) + (j > 0 ? 0 : 2);
             float drop = t->spring[slot];
             n = box(v, n, .8f * k, .89f - drop * .35f, j * 1.04f, .117f, .075f, .49f, steel);
+            int start = n;
             n = wheel(v, n, k * .84f, .4f - drop, j * 1.06f, t->spin, false);
+            if (j > 0 && fabsf(t->steer) > .01f) {
+                float a = -.46f * t->steer, c = cosf(a), s = sinf(a);
+                for (int i = start; i < n; i++) {
+                    float x = v[i].x - k * .84f, z = v[i].z - 1.06f;
+                    v[i].x = k * .84f + c * x + s * z;
+                    v[i].z = 1.06f + c * z - s * x;
+                }
+            }
         }
     }
     n = box(v, n, -.14f, 2.025f, -.73f, .47f, .139f, .38f, 0x897343);
@@ -75,22 +83,24 @@ int truck_model(Vtx *v, const Truck *t, bool blue, bool ping) {
     float cp = cosf(t->pitch), sp = sinf(t->pitch), cr = cosf(t->roll), sr = sinf(t->roll);
     float cy = cosf(t->yaw), sy = sinf(t->yaw), ox = world_origin_x(), oz = world_origin_z();
     for (int i = 0; i < n; i++) {
-        float y = v[i].y * cp + v[i].z * sp, z = -v[i].y * sp + v[i].z * cp;
+        float dy = v[i].y - TRUCK_PIVOT;
+        float y = dy * cp + v[i].z * sp, z = -dy * sp + v[i].z * cp;
         float x = v[i].x * cr - y * sr;
-        v[i].y = t->y + v[i].x * sr + y * cr;
+        v[i].y = t->y + TRUCK_PIVOT + v[i].x * sr + y * cr;
         v[i].x = t->x - ox + x * cy + z * sy;
         v[i].z = t->z - oz - x * sy + z * cy;
     }
-    /* Project a contact shadow over the surface. */
-    for (int j = 0; j < 12; j++) {
+    /* Keep the whole shadow on the ground, including its centre in a jump. */
+    float ground = world_height(t->x, t->z);
+    for (int j = 0; j < 12 && t->y - ground < 3.f; j++) {
         float a = j * PI / 6, b = (j + 1) * PI / 6;
         float x = t->x - ox, z = t->z - oz;
         float ax = x + 1.08f * cosf(a) * cy + 1.88f * sinf(a) * sy,
               az = z - 1.08f * cosf(a) * sy + 1.88f * sinf(a) * cy;
         float bx = x + 1.08f * cosf(b) * cy + 1.88f * sinf(b) * sy,
               bz = z - 1.08f * cosf(b) * sy + 1.88f * sinf(b) * cy;
-        n = mesh_tri(v, n, MODEL_CAP, x, t->y, z, ax, world_height(ax + ox, az + oz) + .045f, az, bx,
-                     world_height(bx + ox, bz + oz) + .045f, bz, .24f, .195f, .146f, 1);
+        n = mesh_tri(v, n, MODEL_CAP, x, ground + .045f, z, ax, world_height(ax + ox, az + oz) + .045f,
+                     az, bx, world_height(bx + ox, bz + oz) + .045f, bz, .24f, .195f, .146f, 1);
     }
     if (t->winching) {
         float x = t->x - ox + 1.62f * sy, z = t->z - oz + 1.62f * cy, y = t->y + .7f;
@@ -98,27 +108,6 @@ int truck_model(Vtx *v, const Truck *t, bool blue, bool ping) {
               ay = world_height(t->anchor_x, t->anchor_z) + 1.3f;
         n = mesh_quad(v, n, MODEL_CAP, x, y, z, x, y + .057f, z, ax, ay + .057f, az, ax, ay, az, .94f,
                       .68f, .2f, 1);
-    }
-    return n;
-}
-
-/* Ground pool in front of the nose. Drawn with its own tint so night does not swallow it.
- * Forward matches drive: yaw 0 looks along +Z, (sin yaw, cos yaw). */
-int headlight_beam(Vtx *v, const Truck *t) {
-    if (!t->lights || t->tipped) return 0;
-    int n = 0;
-    float ox = world_origin_x(), oz = world_origin_z();
-    float nose_x = t->x - ox + sinf(t->yaw) * 1.7f;
-    float nose_z = t->z - oz + cosf(t->yaw) * 1.7f;
-    float nose_y = t->y + .82f;
-    for (int i = 0; i < 6; i++) {
-        float a0 = (i - 3.f) * .14f, a1 = a0 + .14f;
-        float ax = t->x - ox + sinf(t->yaw + a0) * 12.f, az = t->z - oz + cosf(t->yaw + a0) * 12.f;
-        float bx = t->x - ox + sinf(t->yaw + a1) * 12.f, bz = t->z - oz + cosf(t->yaw + a1) * 12.f;
-        float ay = world_height(ax + ox, az + oz) + .07f, by = world_height(bx + ox, bz + oz) + .07f;
-        float hot = i == 2 || i == 3 ? 1.f : .72f;
-        n = mesh_tri(v, n, 48, nose_x, nose_y, nose_z, ax, ay, az, bx, by, bz, hot, hot * .84f,
-                     hot * .42f, 1);
     }
     return n;
 }

@@ -6,6 +6,7 @@
 typedef struct {
     float x, y, z, yaw, speed; // Metres, radians and metres per second.
     bool ping;                 // A single true frame is enough for a short ping.
+    float pitch, roll;         // Body angles in radians, including while airborne.
 } NetPose;
 
 // Start from the menu. Join scans once, choosing the first open compatible

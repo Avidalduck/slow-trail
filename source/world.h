@@ -24,16 +24,44 @@ float world_origin_x(void);
 float world_origin_z(void);
 typedef void (*Submit)(const Vtx *, int);
 void world_draw(float cx, float cz, float fx, float fz, float far_plane, float time, Submit submit);
+#define PHOTO_RANGE 30.f
+/* Advance once after streaming, including while aiming the camera. */
+void world_wildlife_step(float dt, float speed);
+float world_photo_range(float cx, float cy, float cz, float fx, float fy, float fz, float time,
+                        int *kind);
 int world_spot_animal(float cx, float cy, float cz, float fx, float fy, float fz, float time, int *kind);
+enum AnimalKind {
+    VALLEY_DEER,
+    MEADOW_RABBIT,
+    SONGBIRD,
+    RED_FOX,
+    ALPINE_GOAT,
+    BULL_ELK,
+    NIGHT_OWL,
+    TRAIL_BEAR,
+    MARMOT,
+    LYNX,
+    BALD_EAGLE,
+    BIGFOOT,
+    ANIMAL_KINDS
+};
 const char *world_animal_name(int kind);
 int world_animal_count(void);
 const char *world_animal_note(int kind);
+const char *world_animal_fact(int kind);
+const char *world_animal_rarity(int kind);
+bool world_animal_flying(int kind);
 /* Posed creature for the field guide. Vertices are relative to the streaming origin.
  * facing uses the drive frame: 0 looks along +Z, forward is (sin facing, cos facing). */
 int world_gallery(Vtx *v, int cap, int kind, float time, float x, float y, float z, float facing);
+int world_mystery(Vtx *v, int cap, int kind, float time, float x, float y, float z, float facing);
 int world_nearest_tree(float x, float z, float max_dist, float *out_x, float *out_z);
 int world_touch_cabin(float x, float z, float max_dist, float *out_x, float *out_z);
+/* Trees and cabins block driving. Rocks add to suspension height in metres. */
 int world_obstacle(float x, float z);
+float world_rock_lift(float x, float z);
+/* Height above bare ground under a rolling tyre. (fx,fz) is unit forward. */
+float world_tyre_lift(float x, float z, float ground, float fx, float fz);
 int world_cabin_count(void);
 void world_cabin_at(int index, float *x, float *z);
 void world_set_cabins(const float *xs, const float *zs, int count);

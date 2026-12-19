@@ -23,6 +23,8 @@ void terrain_seed(uint32_t seed);
 TrailPoint world_trail(float z);
 /* The gold route forks from the main track and rejoins it downstream. */
 TrailPoint world_pass(float z);
+/* A faint outer shoulder route, sharing the high road at the forks. */
+TrailPoint world_spur(float z);
 TrailPoint nearest_trail(float x, float z);
 WorldSample world_sample(float x, float z);
 float world_height(float x, float z);

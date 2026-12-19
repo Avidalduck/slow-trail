@@ -8,19 +8,23 @@
 
 static const TrailRoom room = {0xfedcba98u, 0x89abcdefu};
 static const uint32_t guest_id = 0x12345678u;
-static const NetPose truck = {1234.5f, -3.25f, 256.0f, -1.5f, -20.0f, false};
+static const NetPose truck = {1234.5f, -3.25f, 256.0f, -1.5f, -20.0f, false, 0.5f, -2.5f};
 
 // Independent reference vectors from little-endian struct.pack and zlib.crc32.
-static const uint8_t beacon[] = {0x53, 0x54, 0x52, 0x01, 0x98, 0xba, 0xdc, 0xfe,
-                                 0xef, 0xcd, 0xab, 0x89, 0x1a, 0x25, 0xa9, 0x76};
-static const uint8_t packet[] = {0x53, 0x54, 0x52, 0x01, 0x98, 0xba, 0xdc, 0xfe, 0xef, 0xcd, 0xab,
+static const uint8_t beacon_v1[] = {0x53, 0x54, 0x52, 0x01, 0x98, 0xba, 0xdc, 0xfe,
+                                    0xef, 0xcd, 0xab, 0x89, 0x1a, 0x25, 0xa9, 0x76};
+static const uint8_t beacon[] = {0x53, 0x54, 0x52, 0x02, 0x98, 0xba, 0xdc, 0xfe,
+                                 0xef, 0xcd, 0xab, 0x89, 0xdf, 0x19, 0x24, 0x4f};
+static const uint8_t packet[] = {0x53, 0x54, 0x52, 0x02, 0x98, 0xba, 0xdc, 0xfe, 0xef, 0xcd, 0xab,
                                  0x89, 0x78, 0x56, 0x34, 0x12, 0x00, 0x00, 0x00, 0x00, 0x00, 0x50,
                                  0x9a, 0x44, 0x00, 0x00, 0x50, 0xc0, 0x00, 0x00, 0x80, 0x43, 0x00,
-                                 0x00, 0xc0, 0xbf, 0x00, 0x00, 0xa0, 0xc1, 0x1d, 0x6f, 0x5c, 0xa3};
+                                 0x00, 0xc0, 0xbf, 0x00, 0x00, 0xa0, 0xc1, 0x5f, 0x14, 0x24, 0x9a,
+                                 0x4f, 0x04, 0x57, 0x13};
 
 static void discovery(void) {
     TrailRoom found = {0};
     uint8_t b[TRAIL_BEACON_SIZE];
+    assert(!trail_read_beacon(&found, beacon_v1, sizeof beacon_v1));
     trail_beacon(b, room);
     assert(sizeof b == sizeof beacon && !memcmp(b, beacon, sizeof b));
     assert(trail_read_beacon(&found, b, sizeof b));
@@ -65,21 +69,21 @@ static void validation(void) {
     }
     // Internally consistent checksums for invalid versions, roles, flags,
     // NaN, infinity, coordinates beyond the limit, yaw and speed.
-    static const uint32_t bad[][3] = {{3, 2, 0xf93d507du},
-                                      {18, 2, 0x8d0ca69du},
-                                      {19, 3, 0xd842edfeu},
-                                      {20, 0x7fc00000u, 0xf7c5ee55u},
-                                      {24, 0xff800000u, 0x272d7378u},
-                                      {28, 0x4b189681u, 0x00381d80u},
-                                      {32, 0x40800000u, 0x6660a2fdu},
-                                      {36, 0x43490000u, 0x2f56c5b4u}};
+    static const uint32_t bad[][3] = {{3, 1, 0xf01eb3edu},
+                                      {18, 2, 0x061d4f20u},
+                                      {19, 3, 0x26bab21cu},
+                                      {20, 0x7fc00000u, 0x6185a194u},
+                                      {24, 0xff800000u, 0xd66256e4u},
+                                      {28, 0x4b189681u, 0x4546ddf9u},
+                                      {32, 0x40800000u, 0xc4a20fa4u},
+                                      {36, 0x43490000u, 0xe93aadf7u}};
     for (size_t i = 0; i < sizeof bad / sizeof *bad; ++i) {
         memcpy(p, packet, sizeof packet);
         if (bad[i][0] < 20)
             p[bad[i][0]] = (uint8_t)bad[i][1];
         else
             patch_word(p + bad[i][0], bad[i][1]);
-        patch_word(p + 40, bad[i][2]);
+        patch_word(p + 44, bad[i][2]);
         assert(!trail_receive(&host, p, sizeof packet));
     }
     assert(!host.visible && !host.guest);
@@ -91,6 +95,8 @@ static void validation(void) {
     host.room.id--;
     assert(trail_receive(&host, packet, sizeof packet));
     assert(host.shown.x == truck.x && host.shown.speed == truck.speed);
+    assert(fabsf(host.shown.pitch - truck.pitch) < 0.00005f);
+    assert(fabsf(host.shown.roll - truck.roll) < 0.00005f);
     assert(trail_send(&host, p, &truck));
     assert(trail_receive(&guest, p, sizeof packet));
     assert(!trail_receive(&guest, p, sizeof packet));
@@ -102,6 +108,12 @@ static void validation(void) {
     pose.y = NAN;
     assert(!trail_send(&guest, p, &pose));
     pose.y = -1e7f;
+    pose.pitch = NAN;
+    assert(!trail_send(&guest, p, &pose));
+    pose.pitch = truck.pitch;
+    pose.roll = INFINITY;
+    assert(!trail_send(&guest, p, &pose));
+    pose.roll = truck.roll;
     pose.z = 1e7f;
     pose.yaw = -235.0f;
     assert(trail_send(&guest, p, &pose) && trail_receive(&host, p, sizeof packet));
@@ -137,21 +149,44 @@ static void reconnect(void) {
 
 static void smoothing(void) {
     TrailLink host, guest;
-    NetPose pose = {.yaw = 3.12f};
+    NetPose pose = {.yaw = 3.12f, .pitch = -3.12f, .roll = 3.12f};
     uint8_t p[TRAIL_PACKET_SIZE];
     trail_start(&host, room, 0);
     trail_start(&guest, room, guest_id);
     assert(trail_send(&guest, p, &pose) && trail_receive(&host, p, sizeof p));
     pose.yaw = -3.12f;
+    pose.pitch = 3.12f;
+    pose.roll = -3.12f;
     pose.x = 5.0f;
     trail_step(&guest, 0.1f);
     assert(trail_send(&guest, p, &pose) && trail_receive(&host, p, sizeof p));
     trail_step(&host, 0.04f);
     assert(host.shown.x > 0.0f && host.shown.x < 5.0f && fabsf(host.shown.yaw) > 3.10f);
+    assert(host.shown.pitch > 3.13f && host.shown.roll < -3.13f);
     pose.x = 100.0f;
+    pose.pitch = pose.roll = 0;
     trail_step(&guest, 0.1f);
     assert(trail_send(&guest, p, &pose) && trail_receive(&host, p, sizeof p));
-    assert(host.shown.x == 100.0f);
+    assert(host.shown.x == 100.0f && host.shown.pitch == 0 && host.shown.roll == 0);
+}
+
+static void tumble(void) {
+    TrailLink host, guest;
+    uint8_t p[TRAIL_PACKET_SIZE];
+    trail_start(&host, room, 0);
+    trail_start(&guest, room, guest_id);
+    // Several complete rotations in opposite directions. Check the angles
+    // modulo a turn so +pi and -pi describe the same inverted truck.
+    const float pi = 3.14159265358979323846f;
+    for (int i = -256; i <= 256; ++i) {
+        NetPose pose = {.pitch = i * pi / 64, .roll = -i * 0.127f};
+        trail_step(&guest, 1.0f / 15);
+        trail_step(&host, 1.0f / 15);
+        assert(trail_send(&guest, p, &pose) && trail_receive(&host, p, sizeof p));
+        assert(fabsf(remainderf(host.target.pitch - pose.pitch, 2 * pi)) < 0.000051f);
+        assert(fabsf(remainderf(host.target.roll - pose.roll, 2 * pi)) < 0.000051f);
+        assert(fabsf(remainderf(host.shown.roll - pose.roll, 2 * pi)) < 0.2f);
+    }
 }
 
 static void lossy_drive(void) {
@@ -184,6 +219,7 @@ int main(void) {
     validation();
     reconnect();
     smoothing();
+    tumble();
     lossy_drive();
     puts("Local play protocol passed");
     return 0;

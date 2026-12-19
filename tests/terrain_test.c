@@ -168,8 +168,72 @@ static void check_crossings(void) {
     printf("4128 fords, max approach grade %.3f, max crossing depth %.3f m\n", grade, depth);
 }
 
+/* Measure gradients over a 2 m footprint, roughly the length between
+ * axles. Keep a few steep faces for drops while limiting vertical walls. */
+static float slope(float x, float z) {
+    float dx = world_height(x + 1, z) - world_height(x - 1, z);
+    float dz = world_height(x, z + 1) - world_height(x, z - 1);
+    return .5f * hypotf(dx, dz);
+}
+
+static void check_mountains(void) {
+    select_world(71);
+    int alpine = 0, steep = 0, walls = 0;
+    float worst = 0;
+    for (int j = -1000; j <= 3000; j += 3) {
+        float z = location = j;
+        for (int x = -1000; x <= 1000; x += 3) {
+            if (world_height(x, z) < 250) continue;
+            float grade = slope(x, z);
+            ++alpine;
+            if (grade > 1) ++steep;
+            if (grade > 2) ++walls;
+            worst = fmaxf(worst, grade);
+        }
+    }
+    CHECK(alpine > 50000 && steep > alpine / 10);
+    CHECK(worst < 3 && walls * 100 < alpine);
+    printf("Above 250 m, %d of %d samples over 2:1 grade, max %.2f\n", walls, alpine, worst);
+}
+
+static void check_spur(void) {
+    float worst = 0, highest = 0;
+    for (int k = 0; k < 8; ++k) {
+        select_world(71u + k * 898753u);
+        float peak = 0;
+        int climbs = 0, faces = 0;
+        for (int i = 0; i <= 3000; ++i) {
+            float z = location = i - (k % 2 ? 3600 : 0);
+            TrailPoint p = world_spur(z), main = world_pass(z);
+            WorldSample a = world_sample(p.x, z);
+            CHECK(a.trail > 0 && fabsf(a.height - world_height(p.x, z)) < .001f);
+            if (i < 460 || i > 2550) CHECK(p.x == main.x);
+            float n = 1 / hypotf(1, p.dx_dz), t = n * p.dx_dz;
+            float grade = .5f * fabsf(world_height(p.x + t, z + n) - world_height(p.x - t, z - n));
+            CHECK(grade < .60f);
+            worst = fmaxf(worst, grade);
+            if (main.x - p.x < 45) continue;
+            /* Out on the spur a low-range line must exist. A direct
+             * shortcut across the hillside should remain a challenge. */
+            CHECK(nearest_trail(p.x + 1, z).x == p.x);
+            CHECK(a.trail > .30f && a.trail < .5f);
+            CHECK(fabsf(a.height - p.height) < .21f);
+            CHECK(fabsf(world_height(p.x + n, z - t) - world_height(p.x - n, z + t)) < .20f);
+            peak = fmaxf(peak, a.height);
+            if (grade > .37f) ++climbs;
+            if (slope(p.x - 22 * n, z + 22 * t) > .65f || slope(p.x + 22 * n, z - 22 * t) > .65f)
+                ++faces;
+        }
+        CHECK(peak > 420 && climbs > 100 && faces > 30);
+        highest = fmaxf(highest, peak);
+    }
+    printf("8 ridge traverses, max grade %.3f, high point %.1f m\n", worst, highest);
+}
+
 int main(void) {
     check_surface();
+    check_mountains();
+    check_spur();
     check_route();
     check_crossings();
     return EXIT_SUCCESS;

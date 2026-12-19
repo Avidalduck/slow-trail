@@ -7,7 +7,7 @@
 
 // Shared application identifiers for discovery, not private credentials.
 static const uint32_t wlan_id = UINT32_C(0x534c5452);
-static const char passphrase[] = "Slow Trail local drive v1";
+static const char passphrase[] = "Slow Trail local drive v2";
 enum { DATA_CHANNEL = 1, SCAN_SIZE = 0x4000, MAX_PULLS = 8, UDS_OFFLINE = 3 };
 
 static struct {

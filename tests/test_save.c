@@ -17,6 +17,7 @@ int main(void) {
     Truck t = {.distance = 1234567, .x = -300, .z = 75000, .yaw = 1, .low = true};
     world_init(33, true);
     world_remember_cabin(10, 300);
+    assert(snapshot(&t, 1. - 1e-9).time_of_day == 0);
     SaveData first = snapshot(&t, .52f), got = {0};
     assert(save_write("state", &first));
     assert(save_load("state", &got) && !memcmp(&first, &got, sizeof got));

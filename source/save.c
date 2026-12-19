@@ -1,19 +1,24 @@
 #include "save.h"
-#include <stddef.h>
+#include <dirent.h>
+#include <sys/stat.h>
+#include <errno.h>
 #include <stdio.h>
 #include <string.h>
 #include <math.h>
 
 #define MAGIC 0x534c5452u
 #define VERSION 2u
-static uint32_t checksum(const SaveData *s) {
+static uint32_t digest(const void *s, size_t size) {
     const uint8_t *p = (const uint8_t *)s;
     uint32_t h = 2166136261u;
-    for (size_t i = 0; i < offsetof(SaveData, checksum); i++)
+    for (size_t i = 0; i < size; i++)
         h = (h ^ p[i]) * 16777619u;
     return h;
 }
-SaveData snapshot(const Truck *t, float clock) {
+static uint32_t checksum(const SaveData *s) {
+    return digest(s, offsetof(SaveData, checksum));
+}
+SaveData snapshot(const Truck *t, double clock) {
     SaveData s = {.magic = MAGIC,
                   .version = VERSION,
                   .seed = world_seed(),
@@ -24,6 +29,9 @@ SaveData snapshot(const Truck *t, float clock) {
                   .distance = t->distance,
                   .low_gear = t->low,
                   .cabin_count = world_cabin_count()};
+    /* The on-disk clock is single precision. Round the last instant of
+     * the day to midnight without accepting out-of-range input. */
+    if (clock < 1. && s.time_of_day == 1.f) s.time_of_day = 0;
     for (int i = 0; i < s.cabin_count; i++)
         world_cabin_at(i, &s.cabin_x[i], &s.cabin_z[i]);
     s.checksum = checksum(&s);
@@ -40,40 +48,106 @@ static bool valid(const SaveData *s) {
         if (!(fabsf(s->cabin_x[i]) <= 1e7f && fabsf(s->cabin_z[i]) <= 1e7f)) return false;
     return true;
 }
-static bool read_one(const char *path, SaveData *s) {
+#define GUIDE_MAGIC 0x31475453u
+_Static_assert(ANIMAL_KINDS <= GUIDE_SLOTS, "Extend the guide save format");
+typedef union {
+    SaveData drive;
+    Guide guide;
+} Record;
+static bool valid_record(const Record *r, size_t size) {
+    if (size == sizeof(SaveData)) return valid(&r->drive);
+    return size == sizeof(Guide) && r->guide.magic == GUIDE_MAGIC &&
+           r->guide.checksum == digest(&r->guide, offsetof(Guide, checksum));
+}
+static bool read_one(const char *path, Record *out, size_t size) {
     FILE *file = fopen(path, "rb");
     if (!file) return false;
-    SaveData tmp;
-    bool ok = fread(&tmp, 1, sizeof(tmp), file) == sizeof(tmp) && fgetc(file) == EOF && !ferror(file) &&
-              valid(&tmp);
+    bool ok = fread(out, 1, size, file) == size && fgetc(file) == EOF && !ferror(file);
     fclose(file);
-    if (ok) *s = tmp;
-    return ok;
+    return ok && valid_record(out, size);
 }
-bool save_load(const char *path, SaveData *out) {
+static bool read_backup(const char *path, Record *out, size_t size) {
     char bak[192];
     if (strlen(path) > 180) return false;
-    snprintf(bak, sizeof(bak), "%s.bak", path);
-    return read_one(path, out) || read_one(bak, out);
+    snprintf(bak, sizeof bak, "%s.bak", path);
+    return read_one(path, out, size) || read_one(bak, out, size);
 }
-bool save_write(const char *path, const SaveData *data) {
+static bool commit_record(const char *path, const Record *data, size_t size) {
     char temp[192], bak[192];
-    if (!valid(data) || strlen(path) > 180) return false;
-    snprintf(temp, sizeof(temp), "%s.tmp", path);
-    snprintf(bak, sizeof(bak), "%s.bak", path);
-    FILE *f = fopen(temp, "wb");
-    if (!f) return false;
-    bool ok = fwrite(data, 1, sizeof(*data), f) == sizeof(*data);
-    if (fclose(f) || !ok) {
+    if (!valid_record(data, size) || strlen(path) > 180) return false;
+    snprintf(temp, sizeof temp, "%s.tmp", path);
+    snprintf(bak, sizeof bak, "%s.bak", path);
+    FILE *file = fopen(temp, "wb");
+    if (!file) return false;
+    bool ok = fwrite(data, 1, size, file) == size;
+    if (fclose(file)) ok = false;
+    Record probe;
+    if (!ok || !read_one(temp, &probe, size) || memcmp(&probe, data, size)) {
         remove(temp);
         return false;
     }
-    SaveData check;
-    if (!read_one(temp, &check)) return false;
-    if (read_one(path, &check)) {
+    if (read_one(path, &probe, size)) {
         remove(bak);
         if (rename(path, bak)) return false;
     } else
         remove(path);
     return rename(temp, path) == 0;
+}
+bool save_load(const char *path, SaveData *out) {
+    Record r;
+    if (!read_backup(path, &r, sizeof *out)) return false;
+    *out = r.drive;
+    return true;
+}
+bool save_write(const char *path, const SaveData *data) {
+    Record r = {.drive = *data};
+    return commit_record(path, &r, sizeof *data);
+}
+bool guide_load(const char *path, Guide *out) {
+    Record r;
+    if (!read_backup(path, &r, sizeof *out)) return false;
+    *out = r.guide;
+    return true;
+}
+bool guide_record(const char *path, Guide *guide, int kind, float range) {
+    if (kind < 0 || kind >= ANIMAL_KINDS || !(range > 0 && range < 655.35f)) return false;
+    Record r = {.guide = *guide};
+    Entry *e = &r.guide.entry[kind];
+    uint16_t cm = (uint16_t)lroundf(range * 100);
+    if (!e->photos || cm < e->closest_cm) e->closest_cm = cm;
+    if (e->photos < UINT16_MAX) e->photos++;
+    r.guide.magic = GUIDE_MAGIC;
+    r.guide.checksum = digest(&r.guide, offsetof(Guide, checksum));
+    if (!commit_record(path, &r, sizeof *guide)) return false;
+    *guide = r.guide;
+    return true;
+}
+
+/* Find the first free photo slot with one SD directory pass. This keeps
+ * pic01.bmp through pic99.bmp and avoids opening every old photo. */
+int photo_path(const char *dir, char *path, size_t capacity) {
+    enum { MAX_PHOTOS = 9999 };
+    unsigned char used[MAX_PHOTOS / 8 + 1] = {0};
+    DIR *d = opendir(dir);
+    if (!d) return 0;
+    struct dirent *entry;
+    while ((entry = readdir(d))) {
+        const char *name = entry->d_name;
+        if (strncmp(name, "pic", 3)) continue;
+        int n = 0, i = 3;
+        while (i < 7 && name[i] >= '0' && name[i] <= '9')
+            n = n * 10 + (name[i++] - '0');
+        if (i >= 5 && !strcmp(name + i, ".bmp")) used[n / 8] |= 1u << (n % 8);
+    }
+    closedir(d);
+    for (int n = 1; n <= MAX_PHOTOS; n++) {
+        if (used[n / 8] & (1u << (n % 8))) continue;
+        int len = snprintf(path, capacity, "%s/pic%02d.bmp", dir, n);
+        if (len < 0 || (size_t)len >= capacity) return 0;
+        /* FAT can match a file whose spelling differs in case. */
+        struct stat st;
+        if (!stat(path, &st)) continue;
+        return errno == ENOENT ? n : 0;
+    }
+    return 0;
 }

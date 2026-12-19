@@ -5,6 +5,7 @@
 #include "net_protocol.h"
 
 #include <assert.h>
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -27,7 +28,7 @@ enum Fault {
 };
 
 static const TrailRoom room = {98765, 12};
-static const NetPose truck = {1, 2, 3, 1, 4, false};
+static const NetPose truck = {1, 2, 3, 1, 4, false, -0.65f, 2.8f};
 static struct {
     enum Fault fault;
     bool initialized, bound, hosted, joined, paired, changed;
@@ -210,6 +211,7 @@ static void host(void) {
     sim.sender = 2;
     net_tick(0.1f, &truck);
     assert(net_remote(&other) && other.x == truck.x && sim.sends == 1);
+    assert(fabsf(other.pitch - truck.pitch) < 0.00005f && fabsf(other.roll - truck.roll) < 0.00005f);
     assert(trail_receive(&guest, sim.out, sizeof sim.out));
 
     sim.paired = false;
@@ -248,6 +250,7 @@ static void join(void) {
     sim.sender = UDS_HOST_NETWORKNODEID;
     net_tick(0.02f, &truck);
     assert(net_remote(&other) && other.z == truck.z);
+    assert(fabsf(other.pitch - truck.pitch) < 0.00005f && fabsf(other.roll - truck.roll) < 0.00005f);
     net_tick(1.6f, &truck);
     assert(net_active() && !net_remote(&other));
     net_tick(3.5f, &truck);

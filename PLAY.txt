@@ -8,38 +8,55 @@ If a Slow Trail installation is already there, back it up before copying.
 The earlier valley save stays in save.bin. This build uses alpine.bin.
 
 AT THE WHEEL
-Circle Pad or D-pad   Steer, drive and reverse
-A                     Accelerate while steering
-B                     Brake
+Circle Pad left/right Steer only. D-pad left/right also steers
+A                     Accelerate
+B while moving        Brake. Keep holding to stay stopped
+B from a stop         Press and hold to reverse. Release the brake first
 Select                Toggle high or low range
+D-pad up in low       Toggle crawl. Hold A for about 7 km/h on flat ground
 Y held                Winch toward the nearest tree within 23 m
 X                     Recover on the closest trail at your current latitude
-Touch Lights          Headlights on or off. Night lasts long enough to need them
+Touch Lights          Headlights on or off.
 
-The truck can leave the ground on a sharp crest. A hard landing or a
-steep side slope can leave it on its side. X puts the wheels back down.
-Rocks come in several sizes and stop the truck. Foxes, goats, elk,
-owls, bears and marmots are rarer than deer, rabbits and birds.
-Each wheel has its own spring. A dip lets that wheel drop, and a
-rise pushes it up into the arch.
-Start, then Gallery    Field guide of every bird and animal
-L / R or the D-pad     Step through the guide. Tap a row. B closes it
-L / R                 Orbit camera. Hold both to look forward again
-ZL / ZR               Zoom. The C Stick controls orbit and zoom too
+L / R                 Orbit the camera. Hold both to face forward again
+ZL / ZR               Zoom in / out. The C Stick controls orbit and zoom too
 Start                 Pause, local play and save options
 Start then Select     Performance display
 Start then X          Save and quit. Guests keep their own solo save
 
+Try low range and crawl on a rock. Approach at a slight angle and put
+one front tire on the high point. Let the rear axle follow. The springs
+compress and extend individually. Speed can lift the tires clear of the
+ground. A steep side slope or a bad landing can roll the truck. Press X
+to get back onto a trail.
+
 Follow the pale line past the first cabin. The marked ford is to the
 left near the first valley floor. Aim between the orange posts and use
 low range. Take the gold fork to the right for a climb above the trees.
-Both roads meet again on the way down.
+Watch for a faint track branching right again above the gold fork.
+It climbs another 90 m. Rust-colored dashes appear nearby on the map.
+Choose a line across the slope and use low range for the tight bends.
+The routes meet again on the way down.
 
 CAMP AND CAMERA
 Drive near a cabin to add it to the map. Tap a listed camp to return.
-Stop near a cabin, hold B and tap A to rest until the light changes.
-Tap Camera, aim with the Circle Pad and press A. Exit with B.
-Snapshots go to /3ds/slowtrail/pic01.bmp through pic99.bmp.
+Stop near a cabin and press B + A together to rest until the light changes.
+If already braking at a stop, keep holding B and tap A to rest.
+A full day and night take 15 minutes of driving time. At night, tap
+Lights to illuminate the ground and objects ahead.
+
+FIELD GUIDE
+Tap Camera or press D-pad Down. Aim with the Circle Pad, press A to
+take a photo and B to close the camera. Center an animal within 30 m
+for a new entry. Rarer animals startle sooner and run farther. Approach
+slowly or stop at a distance. Watch for the "New species!" prompt.
+Start then D-pad Up opens the guide. Browse with L/R or the D-pad, or
+tap an entry. B closes the guide. Each silhouette becomes a color model
+after the first successful photo. Check its rarity, field note, photo
+count and closest distance. Your discoveries stay on your system even
+if you were a guest.
+Photos go to /3ds/slowtrail/pic01.bmp through pic9999.bmp. The field
+guide is saved in /3ds/slowtrail/guide.bin alongside alpine.bin.
 The game can run silently if audio is unavailable.
 
 DRIVE TOGETHER

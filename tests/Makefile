@@ -9,7 +9,7 @@ TERRAIN := source/terrain.c
 WORLD := source/world.c $(TERRAIN)
 DRIVE := source/drive.c $(WORLD)
 NET := source/net_protocol.c
-BINS := terrain_test route_drive_test test_net test_game test_save
+BINS := test_ride test_drops test_controls test_rocks terrain_test route_drive_test test_net test_game test_save test_guide
 ifneq ($(wildcard $(DEVKITPRO)/libctru/include/3ds/services/uds.h),)
 BINS += test_uds
 else
@@ -20,8 +20,12 @@ check: $(addprefix $(OUT)/,$(BINS))
 	@set -e; for test in $^; do echo "-- $$test"; "$$test"; done
 $(OUT)/terrain_test: $(TERRAIN)
 $(OUT)/route_drive_test: $(DRIVE)
+$(OUT)/test_rocks: $(DRIVE)
+$(OUT)/test_ride: source/drive.c source/world.c source/model.c
+$(OUT)/test_drops: $(DRIVE)
 $(OUT)/test_game: $(DRIVE) source/model.c
 $(OUT)/test_save: $(WORLD) source/save.c
+$(OUT)/test_guide: $(WORLD) source/save.c
 $(OUT)/test_net: $(NET)
 $(OUT)/test_uds: $(NET) source/net.c tests/mock/3ds.h
 $(OUT)/test_uds: FLAGS += -Itests/mock -isystem "$(DEVKITPRO)/libctru/include"

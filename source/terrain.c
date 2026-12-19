@@ -5,7 +5,8 @@
  * longitudinal section of the valley, shared by all the samples at this z.
  * It is a one-row cache for the (single-threaded) mesh builder. */
 typedef struct {
-    TrailPoint road, high;
+    TrailPoint road, high, spur;
+    float spur_cross, spur_across, rise, blend, face_scale, shoulder_scale;
     float high_across, high_cross, separation;
     float center, grade, across, river, half_width, left_bank;
     float ford, apron;
@@ -171,6 +172,28 @@ static const Section *section(float z) {
     cached.high_across = 1 / sqrtf(1 + slope * slope);
     cached.high_cross = upper_grade * slope / (1 + slope * slope);
     cached.separation = offset;
+    /* The outer shoulder climbs a little higher than the marked pass.
+     * Wind a narrow bench through it, breaking away from the high road
+     * gradually and joining again on the far side of the crest. */
+    float phase = unit((leg - 370) / 965);
+    float rise = ease(phase), delta = sign * rate(phase) / 965;
+    cached.spur = cached.high;
+    if (phase > 0) {
+        float pos = z * (1.f / 124);
+        int ledge = cell(pos);
+        float start = knot(ledge, 0x1c754ec3u), end = knot(ledge + 1, 0x1c754ec3u);
+        float reach = 238 + 28 * mix(start, end, ease(pos - ledge));
+        float ledge_slope =
+            slope - delta * reach - rise * (28.f / 124) * (end - start) * rate(pos - ledge);
+        float ledge_grade = upper_grade + 90 * delta;
+        cached.spur = (TrailPoint){x - offset - reach * rise, upper + 90 * rise, ledge_slope};
+        cached.spur_across = 1 / sqrtf(1 + ledge_slope * ledge_slope);
+        cached.spur_cross = ledge_grade * ledge_slope / (1 + ledge_slope * ledge_slope);
+    }
+    cached.rise = rise;
+    cached.blend = fade((offset - 30) / 180);
+    cached.face_scale = 1 / fmaxf(65, offset - 116);
+    cached.shoulder_scale = 1 / (70 + 125 * rise);
     cached.across = 1 / sqrtf(1 + tangent * tangent);
     cached.river = river;
     cached.half_width = half_width;
@@ -186,9 +209,13 @@ TrailPoint world_trail(float z) {
 TrailPoint world_pass(float z) {
     return section(z)->high;
 }
+TrailPoint world_spur(float z) {
+    return section(z)->spur;
+}
 TrailPoint nearest_trail(float x, float z) {
     const Section *s = section(z);
-    return x < s->road.x - .5f * s->separation ? s->high : s->road;
+    if (x >= s->road.x - .5f * s->separation) return s->road;
+    return x < .5f * (s->high.x + s->spur.x) ? s->spur : s->high;
 }
 float world_river_x(float z) {
     return section(z)->river;
@@ -202,17 +229,14 @@ float world_water(float x, float z) {
     return 0;
 }
 
-/* The intersection of two oblique, folded fields gives a summit. Bending
- * the fold lines with smaller-scale noise breaks them into spurs and
- * gullies, with relief diminishing into the grassy valley. */
+/* Use broad folds with smooth summits. Small ridges roughen the lower
+ * slopes directly, keeping sharp outcrops local to the ground. */
 static float highlands(float x, float z, float spur, float rib, float shelf) {
-    float a = noise(x * 0.00186f + z * 0.00107f, z * 0.00236f - x * 0.00136f, 0x133717a7u);
-    float b = noise(x * 0.00171f - z * 0.00229f, z * 0.00150f + x * 0.0020f, 0xb5a4953fu);
-    float ridge = unit(1 - 0.89f * fabsf(a + 0.14f * spur) - 0.63f * fabsf(b + 0.10f * rib));
-    /* Ease the knife edges into small traversable snowfields. */
-    float cap = unit((ridge - .76f) / .24f);
-    ridge += .24f * cap * cap * (1 - cap);
-    return 45 + 414 * ridge * ridge + 49 * spur + 19 * rib + 8 * shelf;
+    x -= 115; /* Stagger the western summits relative to the pass. */
+    float a = noise(x * .00108f + z * .00061f, z * .00121f - x * .00071f, 0x133717a7u);
+    float b = noise(x * .00091f - z * .00115f, z * .00076f + x * .00106f, 0xb5a4953fu);
+    float ridge = fade(1 - .85f * fabsf(a) - .64f * fabsf(b));
+    return 70 + 409 * ridge + 25 * spur + 10 * rib + 4 * shelf;
 }
 
 static inline float surface(float x, float z, WorldSample *material) {
@@ -246,9 +270,21 @@ static inline float surface(float x, float z, WorldSample *material) {
     float ramp = fade((d - 9) * (1.0f / 102));
     float h = s->road.height + (23 * spur + 15 * rib) * ramp;
     h += 3.8f * shelf * fade((d - 7) * (1.0f / 30));
-    float alpine = fade((fabsf(x - s->center) - 79) * (1.0f / 348));
+    float west = s->center - x;
+    float alpine = fade((fabsf(west) - 79) * (1.f / 505));
+    if (x > s->river) alpine = fminf(alpine, fade((bank - 30) * (1.f / 500)));
     if (alpine > 0) h = mix(h, highlands(x, z, spur, rib, shelf), alpine);
 
+    /* Build the main slope around the valley axis so individual road
+     * turns can stay narrow without compressing the whole mountainside. */
+    if (west > 68 && s->blend > 0) {
+        float lateral = west - s->separation;
+        float face = fade((west - 68) * s->face_scale);
+        float outside = 1 - fade((lateral - 300) * (1.f / 450));
+        float rise = fade((lateral + 8) * s->shoulder_scale);
+        float mountain = s->high.height + 90 * s->rise * rise + 12 * spur + 5 * rib + 3 * shelf;
+        h = mix(h, mountain, s->blend * face * outside);
+    }
     h += bed;
     /* A low gravel fan on both banks makes the ford accessible. */
     if (s->apron > 0 && dx > 7) {
@@ -266,7 +302,7 @@ static inline float surface(float x, float z, WorldSample *material) {
     }
     float hx = x - s->high.x;
     float lateral = fabsf(hx) * s->high_across;
-    float width = fminf(198, s->separation - 7);
+    float width = fminf(94, s->separation - 7);
     if (width > 4 && -dx > 7 && fabsf(hx) < width) {
         float plateau = 1 - fade((fabsf(hx) - 6) / fmaxf(1, width - 6));
         float approach = fade((s->separation - 11) / 22) * fade((-dx - 7) / 4);
@@ -274,9 +310,27 @@ static inline float surface(float x, float z, WorldSample *material) {
         target += grit * (.09f + .23f * fade((lateral - 3) / 25));
         h = mix(h, target, plateau * approach);
     }
+    /* The 4 m bench carries a light dirt tint and extra gravel. Begin
+     * lifting its profile only once it clears the marked road's edge. */
+    float hint = 0;
+    if (s->rise > 0 && hx < 0) {
+        float sx = x - s->spur.x;
+        float gap = s->high.x - s->spur.x;
+        float shoulder = fminf(94, gap - 3);
+        if (material)
+            hint = .42f * fade((gap - 2) / 6) * (1 - fade((fabsf(sx) * s->spur_across - 1.2f) / 1.4f));
+        if (shoulder > 3 && fabsf(sx) < shoulder) {
+            float ramp = fade((gap - 6) / 19);
+            float u = unit((fabsf(sx) - 2) / (shoulder - 2));
+            float cut = 1 - mix(ease(u), u, .45f);
+            float target = mix(s->high.height, s->spur.height, fade((gap - 7) / 37));
+            target += sx * s->spur_cross * (1 - fade((fabsf(sx) - 3) / 15));
+            h = mix(h, target + grit * .19f, ramp * cut);
+        }
+    }
     if (material) {
         across = fminf(across, lateral);
-        material->trail = 1 - fade((across - 1.84f) * (1.0f / 1.30f));
+        material->trail = fmaxf(hint, 1 - fade((across - 1.84f) * (1.0f / 1.30f)));
         material->rock = unit(0.13f + 0.73f * alpine + 0.24f * shelf + 0.11f * grit + 0.08f * rib);
         material->moisture = unit(0.51f - 0.38f * spur + 0.30f * rib + 0.18f * shelf + 0.13f * grit +
                                   0.4f * (1 - fade(bank * 0.021f)));

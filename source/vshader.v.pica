@@ -4,8 +4,12 @@
 .fvec tint
 .fvec fogColor
 .fvec fogRange
+.bool lampsOn
+.fvec lampOrigin, lampForward, lampSide, lampUp, lampColor
 
-.constf myconst(0.0, 1.0, 0.05, 0.0)
+.constf myconst(0.0, 1.0, 0.05, 0.38)
+; Near plane, reach, initial half width and beam spread per metre.
+.constf beam(0.0, 42.0, 2.6, 0.30)
 .alias zeros myconst.xxxx
 .alias ones myconst.yyyy
 
@@ -41,7 +45,40 @@
 	max r3.x, zeros, r3.x
 	min r3.x, ones, r3.x
 
-	mul r5, tint, inclr
+	; Light the existing surface colours before fog. Only vertices in the
+	; forward range need the elliptical beam and distance falloff.
+	mov r5, tint
+	ifu lampsOn
+		add r7.xyz, -lampOrigin, r0
+		dp3 r8.x, lampForward, r7
+		cmp beam.xy, lt, gt, r8.xx
+		ifc cmp.x && cmp.y
+			dp3 r9.x, lampSide, r7
+			dp3 r9.y, lampUp, r7
+			mov r9.z, zeros
+			dp3 r9.x, r9, r9
+			mov r8.y, beam.z
+			mad r8.y, r8.x, beam.w, r8.y
+			mul r8.y, r8.y, r8.y
+			rcp r8.y, r8.y
+			mul r8.y, r8.y, r9.x
+			add r8.y, ones, -r8.y
+			max r8.y, zeros, r8.y
+			mul r8.y, r8.y, r8.y
+			; Ease in around the bumper, then taper to black by 42 m.
+			mul r8.z, myconst.w, r8.x
+			min r8.z, ones, r8.z
+			mul r8.y, r8.y, r8.z
+			; lampForward.w = 1/reach
+			mul r8.x, lampForward.w, r8.x
+			mul r8.x, r8.x, r8.x
+			add r8.x, ones, -r8.x
+			mul r8.y, r8.y, r8.x
+			mul r8.y, r8.y, r8.x
+			mad r5.xyz, r8.yyyy, lampColor, r5
+		.end
+	.end
+	mul r5, r5, inclr
 	add r4, fogColor, -r5
 	mad r4, r3.xxxx, r4, r5
 	mov outclr.xyz, r4

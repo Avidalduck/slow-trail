@@ -28,10 +28,10 @@ static float steer_toward(const Truck *t, float x, float z) {
     return fmaxf(-1, fminf(1, -curvature * speed / yaw_rate));
 }
 
-static float follow(uint32_t seed, int direction, bool low, float throttle, bool high) {
+static float follow(uint32_t seed, int direction, bool low, float throttle, int high) {
     world_init(seed, true);
     float origin = high && direction < 0 ? 3000 : 0;
-    TrailPoint (*road)(float) = high ? world_pass : world_trail;
+    TrailPoint (*road)(float) = high == 2 ? world_spur : high ? world_pass : world_trail;
     world_warm(road(origin).x, origin);
     Truck t = {.low = low};
     park(&t, road(origin).x, origin, atanf(road(origin).dx_dz) + (direction > 0 ? 0 : 3.14159265f));
@@ -48,10 +48,13 @@ static float follow(uint32_t seed, int direction, bool low, float throttle, bool
         CHECK(drive_step(&t, pad, 1.0f / 30) == NORMAL);
         CHECK(isfinite(t.x + t.z + t.y + t.roll + t.pitch + t.speed + t.wheel));
         peak = fmaxf(peak, t.y);
-        CHECK(world_sample(t.x, t.z).trail >= .5f);
+        if (high == 2)
+            CHECK(world_sample(t.x, t.z).trail > 0);
+        else
+            CHECK(world_sample(t.x, t.z).trail >= .5f);
     }
     CHECK((t.z - origin) * direction >= 3000);
-    if (high) CHECK(peak > 325);
+    if (high) CHECK(peak > (high == 2 ? 415 : 325));
     CHECK(world_clipped() == 0);
     world_free();
     return t.distance;
@@ -86,6 +89,8 @@ int main(void) {
         distance += follow(27183, direction, true, 1, false);
         distance += follow(71, direction, true, 1, true);
         distance += follow(27183, direction, true, 1, true);
+        distance += follow(71, direction, true, 1, 2);
+        distance += follow(27183, direction, true, 1, 2);
         for (int i = -6; i <= 6; ++i)
             cross_ford(i, direction);
     }

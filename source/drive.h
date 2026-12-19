@@ -1,14 +1,18 @@
 #pragma once
 #include <stdbool.h>
+/* y is the upright ride datum. The chassis rotates about its mass centre. */
+#define TRUCK_PIVOT .94f
 typedef struct {
     float x, y, z, yaw, speed;
     float pitch, roll, wheel;
     float steer, heave, pitch_v, roll_v, grade, depth, spin, distance;
+    float slide, bank, rock, airtime, grip;
+    float load[4], tyre_lift[4];
     float anchor_x, anchor_z;
     /* Per-wheel spring travel. 0 front-left, 1 front-right, 2 rear-left, 3 rear-right.
      * Local +X is left and local +Z is the nose, matching the mesh. */
     float spring[4], spring_v[4];
-    bool low, winching, brake, tipped, lights;
+    bool low, winching, brake, tipped, lights, airborne;
 } Truck;
 typedef struct {
     float steer, throttle;

@@ -1,4 +1,5 @@
 #include "world.h"
+#include "wildlife.h"
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
@@ -10,19 +11,28 @@
 #endif
 
 #define TREE_MAX 7
-#define ANIMAL_MAX 2
 #define ROCK_MAX 4
+#define ROCK_REACH 2.15f /* 1.64 m widest rock + tyre corner */
+#define ROCK_SINK .18f
+#define ROCK_BURIAL .08f
 #define SCRATCH_MAX 3000
 #define LIFE_MAX 8
 #define PER_LEVEL (SLOT_N * SLOT_N)
 
 typedef struct {
-    float x, z, phase;
+    float x, z, phase, home_x, home_z;
+    float vx, vz, alert, linger, stride;
     uint8_t kind;
 } Animal;
 typedef struct {
-    float x, z, radius;
+    float x, z, base_y, w, h, inv_radius_sq;
 } Rock;
+
+/* Offset and scale of the exposed shoulder on large rocks, in units of
+ * the primary pyramid's half-width and height. Shared by mesh and tyres. */
+static const struct {
+    float x, y, z, w, h;
+} shoulder = {-.18f, .22f, .12f, .58f, .46f};
 
 typedef struct {
     int cx, cz;
@@ -31,8 +41,6 @@ typedef struct {
     float tree_x[TREE_MAX], tree_z[TREE_MAX];
     int tree_count, has_cabin;
     float cabin_x, cabin_z;
-    Animal animals[ANIMAL_MAX];
-    int animal_count;
     Rock rocks[ROCK_MAX];
     int rock_count;
 } Chunk;
@@ -42,6 +50,10 @@ typedef struct {
 typedef struct {
     float r, g, b;
 } Color;
+/* A fleeing animal may outlive the tile it was born on. Keep twice the
+ * near-grid population and replace only distant entries when full. */
+static Animal herd[PER_LEVEL * 2];
+static int herd_count;
 static uint32_t g_seed;
 static bool g_new;
 static Chunk g_slots[TILE_COUNT];
@@ -66,17 +78,6 @@ static uint32_t mix_hash(int x, int z, int salt) {
     n ^= n >> 13;
     return n;
 }
-static int pick_animal(uint32_t key) {
-    unsigned roll = key % 100u;
-    if (roll < 1) return 7;
-    if (roll < 2) return 6;
-    if (roll < 4) return 5;
-    if (roll < 7) return 3;
-    if (roll < 10) return 4;
-    if (roll < 13) return 8;
-    if (roll < 22) return (int)((key >> 16) % 3u);
-    return -1;
-}
 static int pyramid(Vtx *v, int n, float x, float y, float z, float w, float h, Color c) {
     const float dx[5] = {-1, 1, 1, -1, -1}, dz[5] = {-1, -1, 1, 1, -1};
     const float light[4] = {.88f, 1.14f, .75f, .62f};
@@ -89,11 +90,12 @@ static int pyramid(Vtx *v, int n, float x, float y, float z, float w, float h, C
 }
 static int add_rock(Vtx *v, int n, float x, float y, float z, float w, float h, uint32_t key) {
     Color c = mix((Color){.40f, .36f, .32f}, (Color){.66f, .62f, .56f}, (key & 255) / 255.f);
-    n = pyramid(v, n, x, y - h * .18f, z, w, h, c);
+    n = pyramid(v, n, x, y - h * ROCK_SINK, z, w, h, c);
     if (w > .55f)
         n = pyramid(v, n, x + w * .22f, y - h * .05f, z - w * .16f, w * .48f, h * .55f, shade(c, .82f));
     if (w > 1.05f)
-        n = pyramid(v, n, x - w * .18f, y + h * .22f, z + w * .12f, w * .58f, h * .46f, shade(c, 1.08f));
+        n = pyramid(v, n, x + w * shoulder.x, y + h * shoulder.y, z + w * shoulder.z,
+                    w * shoulder.w, h * shoulder.h, shade(c, 1.08f));
     return n;
 }
 static int add_tree(Vtx *v, int n, float x, float y, float z, float h, uint32_t key, int level) {
@@ -163,6 +165,25 @@ static int ruts(int n, float ox, float oz) {
         }
     return n;
 }
+static void remember_animal(float x, float z, int kind, float phase) {
+    int replace = 0;
+    float furthest = -1;
+    for (int i = 0; i < herd_count; i++) {
+        Animal *a = &herd[i];
+        if (a->home_x == x && a->home_z == z) return;
+        float dx = a->x - g_px, dz = a->z - g_pz;
+        float hx = a->home_x - g_px, hz = a->home_z - g_pz;
+        float score = fminf(dx * dx + dz * dz, hx * hx + hz * hz);
+        if (score > furthest) {
+            replace = i;
+            furthest = score;
+        }
+    }
+    if (herd_count < PER_LEVEL * 2) replace = herd_count++;
+    herd[replace] =
+        (Animal){.x = x, .z = z, .home_x = x, .home_z = z, .phase = phase, .kind = (uint8_t)kind};
+}
+
 /* The cabin sits just off the hardpack. Its pullout is always on the
  * centreline, even on a banked bend. */
 static int props(Chunk *s, int n, float ox, float oz, int level) {
@@ -196,11 +217,10 @@ static int props(Chunk *s, int n, float ox, float oz, int level) {
                     a.trail > 0 || y < .7f || (fabsf(x - near_x) < 4 && fabsf(z - near_z) < 4))
                     continue;
                 int placed_animal = 0;
-                if (i == 0 && level == 0 && s->animal_count < ANIMAL_MAX && y > 1.f && y < 195) {
-                    int kind = pick_animal(key);
+                if (i == 0 && level == 0 && y > 1.f && y < 195) {
+                    int kind = species_roll(key);
                     if (kind >= 0) {
-                        s->animals[s->animal_count++] =
-                            (Animal){x, z, (key & 255) / 40.f, (uint8_t)kind};
+                        remember_animal(x, z, kind, (key & 255) / 40.f);
                         placed_animal = 1;
                     }
                 }
@@ -223,8 +243,9 @@ static int props(Chunk *s, int n, float ox, float oz, int level) {
                     float h = sz < 4 ? .20f + ((key >> 3) & 7) * .02f
                               : sz < 7 ? .40f + ((key >> 3) & 7) * .035f
                                        : .78f + ((key >> 3) & 7) * .05f;
-                    s->rocks[s->rock_count++] = (Rock){x, z, w * .90f + .38f};
-                    n = add_rock(scratch, n, x, y - .08f, z, w, h, key);
+                    float base = y - ROCK_BURIAL, radius = w + .26f;
+                    s->rocks[s->rock_count++] = (Rock){x, z, base, w, h, 1.f / (radius * radius)};
+                    n = add_rock(scratch, n, x, base, z, w, h, key);
                 }
             }
     return n;
@@ -338,6 +359,7 @@ void world_free(void) {
     life = NULL;
 }
 void world_init(uint32_t seed, bool is_new) {
+    herd_count=0;
     g_seed = seed;
     terrain_seed(seed);
     g_new = is_new;
@@ -349,7 +371,7 @@ void world_init(uint32_t seed, bool is_new) {
     g_home_z = 24;
     g_home_x = world_trail(g_home_z).x - 11;
     world_remember_cabin(g_home_x, g_home_z);
-    life = linearAlloc(LIFE_MAX * 420 * sizeof(Vtx));
+    life = linearAlloc(LIFE_MAX * ANIMAL_CAP * sizeof(Vtx));
 }
 void world_home(float *x, float *z) {
     *x = g_home_x;
@@ -431,146 +453,127 @@ void world_update(float x, float z) {
 void world_warm(float x, float z) {
     stream(x, z, TILE_COUNT);
 }
-static void animal_world(const Animal *a, float time, float *x, float *y, float *z) {
-    int kind = a->kind;
-    float span = kind == 2 ? 2.6f : kind == 6 ? 1.5f : kind == 8 ? 0.35f : 0.7f;
-    float wander = sinf(time * 0.45f + a->phase) * span;
-    *x = a->x + cosf(a->phase) * wander;
-    *z = a->z + sinf(a->phase) * wander;
+void world_wildlife_step(float dt, float speed) {
+    if (!(dt > 0) || !isfinite(dt) || !isfinite(speed)) return;
+    dt = fminf(dt, .1f);
+    float blend = 1 - expf(-dt * 6);
+    for (int i = 0; i < herd_count; i++) {
+        Animal *a = &herd[i];
+        int grade = wariness(a->kind);
+        float dx = a->x - g_px, dz = a->z - g_pz;
+        float d2 = dx * dx + dz * dz;
+        if (d2 > 28.f * 28.f && a->linger == 0 && a->x == a->home_x && a->z == a->home_z) continue;
+        float range = startle_range(a->kind, speed);
+        bool alarm = d2 < range * range;
+        if (alarm) {
+            if (a->linger <= 0) a->alert = .50f - .08f * grade;
+            a->linger = 2.f + .51f * grade;
+        } else
+            a->linger = fmaxf(0, a->linger - dt);
+        a->alert = fmaxf(0, a->alert - dt);
+        float vx = 0, vz = 0;
+        if (a->linger > 0 && a->alert <= 0) {
+            /* Use its seed heading if the truck passes directly underneath. */
+            if (d2 < .01f) {
+                dx = sinf(a->phase);
+                dz = cosf(a->phase);
+                d2 = 1;
+            }
+            float rate = (3.3f + grade * 1.7f) / sqrtf(d2);
+            vx = dx * rate;
+            vz = dz * rate;
+        } else if (!alarm && d2 > 34.f * 34.f && (a->x != a->home_x || a->z != a->home_z)) {
+            float hx = a->home_x - a->x, hz = a->home_z - a->z;
+            float r = 1.1f / fmaxf(1.f, hypotf(hx, hz));
+            vx = hx * r;
+            vz = hz * r;
+        }
+        a->vx += (vx - a->vx) * blend;
+        a->vz += (vz - a->vz) * blend;
+        float motion = a->vx * a->vx + a->vz * a->vz;
+        if (motion < .001f) {
+            if (fabsf(a->home_x - a->x) + fabsf(a->home_z - a->z) < .05f) {
+                a->x = a->home_x;
+                a->z = a->home_z;
+            }
+            continue;
+        }
+        float x = a->x + a->vx * dt, z = a->z + a->vz * dt;
+        if (!world_animal_flying(a->kind) && world_height(x, z) < .6f) {
+            a->vx = 0;
+            a->vz = 0;
+            continue;
+        }
+        a->x = x;
+        a->z = z;
+        a->stride += dt * sqrtf(motion) * 1.25f;
+    }
+}
+
+/* An animal follows a small arc around its home tile. Pose and camera
+ * targeting share one path so a photograph records the visible subject. */
+static float animal_world(const Animal *a, float time, float *x, float *y, float *z) {
+    int k = a->kind;
+    bool bird = world_animal_flying(k);
+    float r = bird ? 2.8f : k == MARMOT ? .45f : k == MEADOW_RABBIT ? 1.f : 2.1f;
+    float heading = a->phase + time * (bird ? .89f : .32f);
+    *x = a->x + r * sinf(heading);
+    *z = a->z + r * cosf(heading);
     *y = world_height(*x, *z);
-    if (kind == 2)
-        *y += 4.4f + sinf(time * 2.1f + a->phase) * 0.7f;
-    else if (kind == 6)
-        *y += 6.5f + sinf(time * 1.1f + a->phase) * 0.35f;
-    else if (kind == 1 || kind == 8)
-        *y += fabsf(sinf(time * 3.2f + a->phase)) * (kind == 8 ? 0.08f : 0.18f);
+    if (bird)
+        *y += (k == SONGBIRD ? 4.4f : k == NIGHT_OWL ? 6.5f : 8.f) + .43f * sinf(1.7f * time + a->phase);
+    else if (k == MEADOW_RABBIT)
+        *y += .149f * fabsf(sinf(time * species[k].pace + a->phase));
+    if (a->vx * a->vx + a->vz * a->vz > .04f) {
+        float arc = r * (bird ? .89f : .32f);
+        return atan2f(a->vx + arc * cosf(heading), a->vz - arc * sinf(heading));
+    }
+    return heading + 1.5707963f;
 }
 
-static int life_vert(Vtx *v, int n, float x, float y, float z, float r, float g, float b) {
-    return mesh_vert(v, n, 420, x, y, z, r, g, b, 1.0f);
-}
+typedef struct {
+    const Animal *a;
+    float x, y, z, face, score;
+} Sighting;
 
-static int life_box(Vtx *v, int n, float yaw, float ox, float oy, float oz, float cx, float cy, float cz,
-                    float hx, float hy, float hz, float r, float g, float b) {
-    Vtx local[36];
-    int count = mesh_box(local, 0, 36, cx, cy, cz, hx, hy, hz, r, g, b, 1.0f);
-    float cyaw = cosf(yaw);
-    float syaw = sinf(yaw);
-    int i;
-    for (i = 0; i < count; i++) {
-        float x = local[i].x;
-        float z = local[i].z;
-        n = life_vert(v, n, ox + x * cyaw + z * syaw, oy + local[i].y, oz - x * syaw + z * cyaw, r, g,
-                      b);
-    }
-    return n;
-}
-
-static int wings(Vtx *v, int n, float x, float y, float z, float face, float span, float lift, float r,
-                 float g, float b) {
-    n = mesh_quad(v, n, 420, x, y, z, x + cosf(face) * span, y + lift, z - sinf(face) * span,
-                  x + cosf(face) * span, y + lift * 0.2f, z - sinf(face) * span, x, y + 0.02f, z, r, g,
-                  b, 1);
-    return mesh_quad(v, n, 420, x, y, z, x - cosf(face) * span, y + lift, z + sinf(face) * span,
-                     x - cosf(face) * span, y + lift * 0.2f, z + sinf(face) * span, x, y + 0.02f, z,
-                     r * 0.86f, g * 0.86f, b * 0.86f, 1);
-}
-
-static int build_posed(Vtx *v, int kind, float phase, float time, float x, float y, float z, float face) {
-    int n = 0;
-    if (kind == 2) {
-        float wing = sinf(time * 6.0f + phase) * 0.55f;
-        n = life_box(v, n, face, x, y, z, 0, 0, 0, 0.10f, 0.08f, 0.22f, 0.55f, 0.50f, 0.46f);
-        return wings(v, n, x, y, z, face, 0.7f, wing, 0.72f, 0.70f, 0.64f);
-    }
-    if (kind == 6) {
-        float wing = sinf(time * 2.4f + phase) * 0.35f;
-        n = life_box(v, n, face, x, y, z, 0, 0, 0, 0.16f, 0.14f, 0.18f, 0.42f, 0.36f, 0.28f);
-        n = life_box(v, n, face, x, y, z, -0.07f, 0.08f, 0.16f, 0.035f, 0.035f, 0.02f, 0.95f, 0.86f,
-                     0.35f);
-        n = life_box(v, n, face, x, y, z, 0.07f, 0.08f, 0.16f, 0.035f, 0.035f, 0.02f, 0.95f, 0.86f,
-                     0.35f);
-        return wings(v, n, x, y, z, face, 0.85f, wing, 0.55f, 0.48f, 0.38f);
-    }
-    if (kind == 1 || kind == 8) {
-        float s = kind == 8 ? 0.62f : 1.f;
-        float r = kind == 8 ? 0.55f : 0.62f, g = kind == 8 ? 0.40f : 0.58f, b = kind == 8 ? 0.22f : 0.50f;
-        n = life_box(v, n, face, x, y, z, 0, 0.28f * s, 0, 0.16f * s, 0.12f * s, 0.22f * s, r, g, b);
-        n = life_box(v, n, face, x, y, z, 0, 0.46f * s, 0.20f * s, 0.08f * s, 0.08f * s, 0.10f * s,
-                     r + 0.08f, g + 0.08f, b + 0.08f);
-        n = life_box(v, n, face, x, y, z, -0.05f * s, 0.62f * s, 0.18f * s, 0.03f, 0.12f * s, 0.03f,
-                     0.75f, 0.70f, 0.62f);
-        return life_box(v, n, face, x, y, z, 0.05f * s, 0.62f * s, 0.18f * s, 0.03f, 0.12f * s, 0.03f,
-                        0.75f, 0.70f, 0.62f);
-    }
-    if (kind == 3) {
-        n = life_box(v, n, face, x, y, z, 0, 0.42f, 0, 0.12f, 0.14f, 0.32f, 0.86f, 0.42f, 0.16f);
-        n = life_box(v, n, face, x, y, z, 0, 0.36f, 0.02f, 0.08f, 0.08f, 0.22f, 0.93f, 0.86f, 0.72f);
-        n = life_box(v, n, face, x, y, z, 0, 0.58f, 0.36f, 0.08f, 0.08f, 0.12f, 0.90f, 0.48f, 0.18f);
-        n = life_box(v, n, face, x, y, z, 0, 0.48f, -0.42f, 0.08f, 0.06f, 0.16f, 0.92f, 0.50f, 0.20f);
-        return n;
-    }
-    if (kind == 4) {
-        n = life_box(v, n, face, x, y, z, 0, 0.62f, 0, 0.16f, 0.20f, 0.32f, 0.72f, 0.70f, 0.64f);
-        n = life_box(v, n, face, x, y, z, 0, 0.92f, 0.34f, 0.09f, 0.10f, 0.14f, 0.78f, 0.76f, 0.70f);
-        n = life_box(v, n, face, x, y, z, -0.06f, 1.12f, 0.28f, 0.02f, 0.10f, 0.02f, 0.45f, 0.38f,
-                     0.28f);
-        n = life_box(v, n, face, x, y, z, 0.06f, 1.12f, 0.28f, 0.02f, 0.10f, 0.02f, 0.45f, 0.38f, 0.28f);
-        return n;
-    }
-    if (kind == 7) {
-        n = life_box(v, n, face, x, y, z, 0, 0.85f, 0, 0.32f, 0.28f, 0.55f, 0.24f, 0.16f, 0.11f);
-        n = life_box(v, n, face, x, y, z, 0, 1.05f, 0.62f, 0.16f, 0.14f, 0.18f, 0.28f, 0.18f, 0.12f);
-        n = life_box(v, n, face, x, y, z, 0, 0.42f, 0.28f, 0.08f, 0.16f, 0.08f, 0.16f, 0.11f, 0.08f);
-        n = life_box(v, n, face, x, y, z, 0, 0.42f, -0.28f, 0.08f, 0.16f, 0.08f, 0.16f, 0.11f, 0.08f);
-        return n;
-    }
-    {
-        float s = kind == 5 ? 1.45f : 1.f;
-        float r = kind == 5 ? 0.36f : 0.45f, g = kind == 5 ? 0.24f : 0.30f, b = kind == 5 ? 0.14f : 0.18f;
-        n = life_box(v, n, face, x, y, z, 0, 0.72f * s, 0, 0.18f * s, 0.22f * s, 0.40f * s, r, g, b);
-        n = life_box(v, n, face, x, y, z, 0, 1.05f * s, 0.42f * s, 0.10f * s, 0.12f * s, 0.16f * s,
-                     r + 0.07f, g + 0.06f, b + 0.04f);
-        n = life_box(v, n, face, x, y, z, -0.10f * s, 0.32f * s, 0.22f * s, 0.04f, 0.16f * s, 0.04f,
-                     0.30f, 0.20f, 0.12f);
-        n = life_box(v, n, face, x, y, z, 0.10f * s, 0.32f * s, 0.22f * s, 0.04f, 0.16f * s, 0.04f,
-                     0.30f, 0.20f, 0.12f);
-        n = life_box(v, n, face, x, y, z, -0.10f * s, 0.32f * s, -0.22f * s, 0.04f, 0.16f * s, 0.04f,
-                     0.30f, 0.20f, 0.12f);
-        n = life_box(v, n, face, x, y, z, 0.10f * s, 0.32f * s, -0.22f * s, 0.04f, 0.16f * s, 0.04f,
-                     0.30f, 0.20f, 0.12f);
-        if (kind == 5) {
-            n = life_box(v, n, face, x, y, z, -0.16f, 1.55f, 0.48f, 0.16f, 0.03f, 0.03f, 0.42f, 0.30f,
-                         0.18f);
-            n = life_box(v, n, face, x, y, z, 0.16f, 1.55f, 0.48f, 0.16f, 0.03f, 0.03f, 0.42f, 0.30f,
-                         0.18f);
+/* Limit submissions without losing the animal in the viewfinder to a
+ * more distant one behind the camera. Always keep a visible Bigfoot. */
+static int visible_animals(Sighting *out, float time, float cx, float cz, float fx, float fz) {
+    int count = 0;
+    for (int i = 0; i < herd_count; i++) {
+        const Animal *a = &herd[i];
+        float dx = a->x - cx, dz = a->z - cz;
+        if (dx * dx + dz * dz > 65.f * 65.f) continue;
+        Sighting q = {.a = a};
+        q.face = animal_world(a, time, &q.x, &q.y, &q.z);
+        dx = q.x - cx;
+        dz = q.z - cz;
+        float ahead = dx * fx + dz * fz;
+        if (ahead < -3 || fabsf(dx * fz - dz * fx) > ahead * 1.1f + 4) continue;
+        float u = q.x - g_px, w = q.z - g_pz;
+        if (u * u + w * w > 46.f * 46.f) continue;
+        q.score = a->kind == BIGFOOT ? -1.f : dx * dx + dz * dz;
+        int k = count;
+        while (k > 0 && out[k - 1].score > q.score) {
+            if (k < LIFE_MAX) out[k] = out[k - 1];
+            k--;
         }
-        return n;
+        if (k < LIFE_MAX) {
+            out[k] = q;
+            if (count < LIFE_MAX) count++;
+        }
     }
+    return count;
 }
 
-static int build_animal(Vtx *v, const Animal *a, float time) {
-    float x, y, z;
-    animal_world(a, time, &x, &y, &z);
-    return build_posed(v, a->kind, a->phase, time, x, y, z, a->phase + time * 0.2f);
-}
-
-static void draw_life(float time, Submit submit) {
+static void draw_life(float time, Submit submit, float cx, float cz, float fx, float fz) {
     if (!life) return;
-    int count = 0, n = 0;
-    for (int i = 0; i < PER_LEVEL && count < LIFE_MAX; i++) {
-        Chunk *s = &g_slots[i];
-        for (int j = 0; s->vbo && j < s->animal_count && count < LIFE_MAX; j++) {
-            Animal *a = &s->animals[j];
-            float dx = a->x - g_px, dz = a->z - g_pz;
-            if (dx * dx + dz * dz > 46 * 46) continue;
-            n += build_animal(life + n, a, time);
-            count++;
-        }
-    }
-    for (int i = 0; i < n; i++) {
-        life[i].x -= origin_x;
-        life[i].z -= origin_z;
+    Sighting q[LIFE_MAX];
+    int count = visible_animals(q, time, cx, cz, fx, fz), n = 0;
+    for (int i = 0; i < count; i++) {
+        const Animal *a = q[i].a;
+        n += animal_mesh(life + n, a->kind, a->phase + a->stride, time, q[i].x - origin_x, q[i].y,
+                         q[i].z - origin_z, q[i].face, q[i].score < 21.f * 21.f, false, false);
     }
     if (n) {
         submit(life, n);
@@ -607,7 +610,7 @@ void world_draw(float cx, float cz, float fx, float fz, float far_plane, float t
     for (int i = 0; i < SLOT_N; i++)
         for (int j = 0; j < SLOT_N; j++)
             draw_tile(&view, l, left[l] + i, bottom[l] + j);
-    draw_life(time, submit);
+    draw_life(time, submit, cx, cz, fx, fz);
 }
 int world_obstacle(float x, float z) {
     for (int i = 0; i < PER_LEVEL; i++) {
@@ -618,102 +621,184 @@ int world_obstacle(float x, float z) {
             float dx = s->tree_x[t] - x, dz = s->tree_z[t] - z;
             if (dx * dx + dz * dz < .88f) return 1;
         }
-        for (int r = 0; r < s->rock_count; r++) {
-            float dx = s->rocks[r].x - x, dz = s->rocks[r].z - z;
-            float reach = s->rocks[r].radius;
-            if (dx * dx + dz * dz < reach * reach) return 1;
-        }
     }
     return 0;
 }
+
+/* Smallest axis-aligned square centred on the rock that touches a tread
+ * segment. Project onto X, Z and the normal to the segment. This covers
+ * the full .165 m half-width, even if the apex is between sample points. */
+static inline float tread_distance(float x, float z, float fx, float fz, float inv_span) {
+    float a = fabsf(x) - .165f * fabsf(fz);
+    float b = fabsf(z) - .165f * fabsf(fx);
+    float c = fabsf(x * fx + z * fz) * inv_span;
+    return fmaxf(c, fmaxf(a, b));
+}
+
+static float tyre_contact(const Rock *r, float dx, float dz, float ground, float fx, float fz) {
+    /* Only close rocks reach this loop. At each rolling offset u the
+     * underside of the tyre rises .42 - sqrt(.42^2 - u^2) from its bottom. */
+    static const float rise[] = {0, .007689f, .031670f, .075326f, .147971f, .291938f};
+    float span = fabsf(fx) + fabsf(fz);
+    float top = r->h * (1.f - ROCK_SINK);
+    float peak = r->base_y - ground + top;
+    if (peak <= 0 || span == 0) return 0;
+    float inv_span = 1.f / span, slope = r->h / r->w;
+    float support = 0;
+    for (int i = -5; i <= 5; ++i) {
+        float u = i * .08f, x = dx + u * fx, z = dz + u * fz;
+        float d = tread_distance(x, z, fx, fz, inv_span);
+        if (d >= r->w) continue;
+        float y = peak - d * slope;
+        /* The small dark facet is inside the main pyramid. Only the raised
+         * shoulder protrudes. Blend its open bottom into the main face. */
+        if (r->w > 1.05f) {
+            float s = tread_distance(x - r->w * shoulder.x, z - r->w * shoulder.z, fx, fz, inv_span);
+            float inset = r->w * shoulder.w - s;
+            if (inset > 0) {
+                float lip = r->base_y - ground + r->h * shoulder.y +
+                            inset * slope * (shoulder.h / shoulder.w);
+                y = fmaxf(y, fminf(lip, y + 2.f * inset));
+            }
+        }
+        /* A mesh anchored on a steep drop can overhang the terrain.
+         * Taper its exposed rim to zero and bound lift by the rock itself. */
+        y = fminf(y, fminf(top, 2.f * (r->w - d)));
+        support = fmaxf(support, y - rise[abs(i)]);
+    }
+    return support;
+}
+
+static float rock_contact(float x, float z, bool tyre, float ground, float fx, float fz) {
+    /* A tyre can touch a rock centred across a tile seam. Look up only the
+     * one to four overlapping slots and reject stale entries while streaming. */
+    int x0 = (int)floorf((x - ROCK_REACH) / CHUNK_WORLD);
+    int x1 = (int)floorf((x + ROCK_REACH) / CHUNK_WORLD);
+    int z0 = (int)floorf((z - ROCK_REACH) / CHUNK_WORLD);
+    int z1 = (int)floorf((z + ROCK_REACH) / CHUNK_WORLD);
+    float lift = 0;
+    for (int cz = z0; cz <= z1; ++cz)
+        for (int cx = x0; cx <= x1; ++cx) {
+            if (!ready(0, cx, cz)) continue;
+            const Chunk *s = slot(0, cx, cz);
+            for (int i = 0; i < s->rock_count; ++i) {
+                const Rock *r = &s->rocks[i];
+                float dx = x - r->x, dz = z - r->z;
+                if (tyre) {
+                    /* A .42 m rolling radius and .165 m half-width fit in .46 m. */
+                    if (fabsf(dx) < r->w + .46f && fabsf(dz) < r->w + .46f)
+                        lift = fmaxf(lift, tyre_contact(r, dx, dz, ground, fx, fz));
+                } else {
+                    /* The belly slides over a rounded profile with no sharp rim. */
+                    float k = 1.f - (dx * dx + dz * dz) * r->inv_radius_sq;
+                    float peak = r->h * (1.f - ROCK_SINK) - ROCK_BURIAL;
+                    if (k > 0) lift = fmaxf(lift, peak * k * k * k);
+                }
+            }
+        }
+    return lift;
+}
+
+float world_rock_lift(float x, float z) {
+    return rock_contact(x, z, false, 0, 0, 0);
+}
+
+float world_tyre_lift(float x, float z, float ground, float fx, float fz) {
+    return rock_contact(x, z, true, ground, fx, fz);
+}
+
+static int species_id(int kind) {
+    return kind >= 0 && kind < ANIMAL_KINDS ? kind : VALLEY_DEER;
+}
 const char *world_animal_name(int kind) {
-    switch (kind) {
-    case 1: return "rabbit";
-    case 2: return "bird";
-    case 3: return "fox";
-    case 4: return "goat";
-    case 5: return "elk";
-    case 6: return "owl";
-    case 7: return "bear";
-    case 8: return "marmot";
-    default: return "deer";
-    }
+    return species[species_id(kind)].name;
 }
-
-int world_animal_count(void) {
-    return 9;
-}
-
 const char *world_animal_note(int kind) {
-    switch (kind) {
-    case 1: return "Meadow rabbit    /    Animal";
-    case 2: return "Songbird    /    Bird";
-    case 3: return "Red fox    /    Animal";
-    case 4: return "Alpine goat    /    Animal";
-    case 5: return "High-country elk    /    Animal";
-    case 6: return "Night owl    /    Bird";
-    case 7: return "Trail bear    /    Animal";
-    case 8: return "Rock marmot    /    Animal";
-    default: return "Valley deer    /    Animal";
-    }
+    return species[species_id(kind)].title;
 }
-
-int world_gallery(Vtx *v, int cap, int kind, float time, float x, float y, float z, float facing) {
-    int i, n;
-    float scale, lift, ox, oz;
-    /* build_posed writes at most 420 vertices straight into v. */
-    if (cap < 420) return 0;
-    if (kind < 0 || kind >= world_animal_count()) kind = 0;
-    lift = (kind == 2 || kind == 6) ? 0.9f : 0.f;
-    scale = kind == 8 ? 2.35f : (kind == 1 || kind == 2) ? 2.05f : (kind == 5 || kind == 7) ? 1.28f : 1.65f;
-    n = build_posed(v, kind, 0.4f, time, 0, 0, 0, facing);
-    ox = world_origin_x();
-    oz = world_origin_z();
-    for (i = 0; i < n; i++) {
-        float lx = v[i].x, ly = v[i].y, lz = v[i].z;
-        v[i].x = x - ox + lx * scale;
-        v[i].y = y + lift + ly * scale;
-        v[i].z = z - oz + lz * scale;
-    }
-    for (i = 0; i < 8 && n + 3 <= cap; i++) {
-        float a = i * 0.78539816f, b = a + 0.78539816f;
-        n = mesh_tri(v, n, cap, x - ox, y + 0.02f, z - oz, x - ox + cosf(a) * 1.55f, y + 0.02f,
-                     z - oz + sinf(a) * 1.55f, x - ox + cosf(b) * 1.55f, y + 0.02f,
-                     z - oz + sinf(b) * 1.55f, 0.34f, 0.40f, 0.30f, 1);
+const char *world_animal_fact(int kind) {
+    return species[species_id(kind)].note;
+}
+const char *world_animal_rarity(int kind) {
+    static const char *const names[] = {"Common", "Uncommon", "Rare", "Legendary"};
+    return names[wariness(species_id(kind))];
+}
+int world_animal_count(void) {
+    return ANIMAL_KINDS;
+}
+bool world_animal_flying(int kind) {
+    return kind == SONGBIRD || kind == NIGHT_OWL || kind == BALD_EAGLE;
+}
+static int guide_model(Vtx *v, int cap, int kind, float time, float x, float y, float z, float facing,
+                       bool hidden) {
+    const int sides = 16;
+    if (cap < ANIMAL_CAP + sides * 21) return 0;
+    kind = species_id(kind);
+    x -= origin_x;
+    z -= origin_z;
+    float lift = world_animal_flying(kind) ? 1.45f : 0.f;
+    int n = animal_mesh(v, kind, .4f, time, x, y + lift, z, facing, true, true, hidden);
+    /* Stepped turf base and a compact contact shadow under the feet. */
+    for (int i = 0; i < sides; i++) {
+        float a = i * .39269908f, b = a + .39269908f;
+        float ax = cosf(a), az = sinf(a), bx = cosf(b), bz = sinf(b);
+        float light = .82f + .13f * ax + .03f * (i % 2);
+        n = mesh_tri(v, n, cap, x, y + .012f, z, x + ax * .83f, y + .012f, z + az * .83f, x + bx * .83f,
+                     y + .012f, z + bz * .83f, .18f, .24f, .19f, 1);
+        n = mesh_quad(v, n, cap, x + ax * .83f, y + .012f, z + az * .83f, x + bx * .83f, y + .012f,
+                      z + bz * .83f, x + bx * 1.57f, y, z + bz * 1.57f, x + ax * 1.57f, y,
+                      z + az * 1.57f, .32f, .425f, .275f, 1);
+        n = mesh_quad(v, n, cap, x + ax * 1.57f, y, z + az * 1.57f, x + bx * 1.57f, y, z + bz * 1.57f,
+                      x + bx * 1.61f, y - .091f, z + bz * 1.61f, x + ax * 1.61f, y - .091f,
+                      z + az * 1.61f, .37f * light, .455f * light, .26f * light, 1);
+        n = mesh_quad(v, n, cap, x + ax * 1.61f, y - .091f, z + az * 1.61f, x + bx * 1.61f, y - .091f,
+                      z + bz * 1.61f, x + bx * 1.48f, y - .286f, z + bz * 1.48f, x + ax * 1.48f,
+                      y - .286f, z + az * 1.48f, .315f * light, .231f * light, .154f * light, 1);
     }
     return n;
+}
+int world_gallery(Vtx *v, int cap, int kind, float time, float x, float y, float z, float facing) {
+    return guide_model(v, cap, kind, time, x, y, z, facing, false);
+}
+int world_mystery(Vtx *v, int cap, int kind, float time, float x, float y, float z, float facing) {
+    return guide_model(v, cap, kind, time, x, y, z, facing, true);
+}
+
+float world_photo_range(float cx, float cy, float cz, float fx, float fy, float fz, float time,
+                        int *kind) {
+    float horiz = hypotf(fx, fz), len = hypotf(horiz, fy);
+    if (horiz < .001f || !life) return 0;
+    Sighting q[LIFE_MAX];
+    int count = visible_animals(q, time, cx, cz, fx / horiz, fz / horiz);
+    float best = .91f;
+    float hit = 0;
+    for (int i = 0; i < count; i++) {
+        int k = q[i].a->kind;
+        float dx = q[i].x - cx, dy = q[i].y + species[k].center - cy, dz = q[i].z - cz;
+        float dist = sqrtf(dx * dx + dy * dy + dz * dz);
+        if (dist < 1.6f || dist > PHOTO_RANGE) continue;
+        float dot = (dx * fx + dy * fy + dz * fz) / (len * dist);
+        if (dot > best) {
+            bool blocked = false;
+            for (float d = 1.5f; d < dist - .6f; d += 1.5f) {
+                float u = d / dist;
+                if (world_height(cx + dx * u, cz + dz * u) > cy + dy * u) {
+                    blocked = true;
+                    break;
+                }
+            }
+            if (blocked) continue;
+            *kind = k;
+            best = dot;
+            hit = dist;
+        }
+    }
+    return hit;
 }
 
 int world_spot_animal(float cx, float cy, float cz, float fx, float fy, float fz, float time,
                       int *kind) {
-    float flen = sqrtf(fx * fx + fy * fy + fz * fz);
-    float best = 0.86f;
-    int hit = 0;
-    int slot, i;
-    if (flen < 0.001f) return 0;
-    fx /= flen;
-    fy /= flen;
-    fz /= flen;
-    for (slot = 0; slot < SLOT_N * SLOT_N; slot++) {
-        Chunk *s = &g_slots[slot];
-        if (!s->vbo) continue;
-        for (i = 0; i < s->animal_count; i++) {
-            float x, y, z, dx, dy, dz, dist, dot;
-            animal_world(&s->animals[i], time, &x, &y, &z);
-            dx = x - cx;
-            dy = (y + 0.6f) - cy;
-            dz = z - cz;
-            dist = sqrtf(dx * dx + dy * dy + dz * dz);
-            if (dist < 3.2f || dist > 24.0f) continue;
-            dot = (dx * fx + dy * fy + dz * fz) / dist;
-            if (dot > best) {
-                best = dot;
-                *kind = s->animals[i].kind;
-                hit = 1;
-            }
-        }
-    }
-    return hit;
+    return world_photo_range(cx, cy, cz, fx, fy, fz, time, kind) > 0;
 }
 
 int world_nearest_tree(float x, float z, float max_dist, float *out_x, float *out_z) {

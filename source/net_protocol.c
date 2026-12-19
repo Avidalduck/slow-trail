@@ -13,7 +13,16 @@ static const float interval = 1.0f / 15.0f;
 // Little endian wire format, independent of compiler padding and alignment.
 // All messages begin with "STR", version, seed and room. Beacons end there
 // with a CRC. Snapshots append guest ID, sequence, sender role, ping flag,
-// five binary32 values (x, y, z, yaw, speed), then a CRC.
+// five binary32 values (x, y, z, yaw, speed), pitch and roll, then a CRC.
+static void put16(uint8_t *dst, uint16_t value) {
+    dst[0] = (uint8_t)value;
+    dst[1] = (uint8_t)(value >> 8);
+}
+
+static uint16_t get16(const uint8_t *src) {
+    return (uint16_t)(src[0] | (src[1] << 8));
+}
+
 static void put32(uint8_t *dst, uint32_t value) {
     for (unsigned i = 0; i < 4; ++i)
         dst[i] = (uint8_t)(value >> (8 * i));
@@ -87,11 +96,26 @@ void trail_guest_left(TrailLink *link) {
     }
 }
 
-static float wrap(float yaw) {
-    if (yaw > pi || yaw < -pi) yaw = fmodf(yaw, 2.0f * pi);
-    if (yaw > pi) yaw -= 2.0f * pi;
-    if (yaw < -pi) yaw += 2.0f * pi;
-    return yaw;
+static float wrap(float angle) {
+    if (angle > pi || angle < -pi) angle = fmodf(angle, 2.0f * pi);
+    if (angle > pi) angle -= 2.0f * pi;
+    if (angle < -pi) angle += 2.0f * pi;
+    return angle;
+}
+
+// One full turn spans 65536 steps. Both signs of pi encode as 0x8000.
+static uint16_t pack_angle(float radians) {
+    return (uint16_t)lroundf(wrap(radians) * (32768.0f / pi));
+}
+
+static float read_angle(const uint8_t *src) {
+    int value = get16(src);
+    if (value >= 32768) value -= 65536;
+    return value * (pi / 32768.0f);
+}
+
+static float blend_angle(float from, float to, float a) {
+    return wrap(from + wrap(to - from) * a);
 }
 
 static bool within(float v, float limit) {
@@ -101,7 +125,8 @@ static bool within(float v, float limit) {
 
 static bool sane(const NetPose *pose) {
     return within(pose->x, 1e7f) && within(pose->y, 1e7f) && within(pose->z, 1e7f) &&
-           within(pose->yaw, 1e7f) && within(pose->speed, 200.0f);
+           within(pose->yaw, 1e7f) && within(pose->speed, 200.0f) &&
+           within(pose->pitch, 1e7f) && within(pose->roll, 1e7f);
 }
 
 void trail_step(TrailLink *link, float dt) {
@@ -118,7 +143,9 @@ void trail_step(TrailLink *link, float dt) {
     p->x += (q->x - p->x) * a;
     p->y += (q->y - p->y) * a;
     p->z += (q->z - p->z) * a;
-    p->yaw = wrap(p->yaw + wrap(q->yaw - p->yaw) * a);
+    p->yaw = blend_angle(p->yaw, q->yaw, a);
+    p->pitch = blend_angle(p->pitch, q->pitch, a);
+    p->roll = blend_angle(p->roll, q->roll, a);
     p->speed += (q->speed - p->speed) * a;
 }
 
@@ -135,9 +162,7 @@ bool trail_send(TrailLink *link, uint8_t *dst, const NetPose *local) {
     if (link->send_in <= 0.0f) link->send_in = interval;
     write_header(dst, link->room);
     put32(dst + 12, link->guest);
-    dst[16] = (uint8_t)link->sent;
-    dst[17] = (uint8_t)(link->sent >> 8);
-    ++link->sent;
+    put16(dst + 16, link->sent++);
     dst[18] = link->host;
     dst[19] = link->ping_left > 0.0f;
     put32(dst + 20, bits(local->x));
@@ -145,7 +170,9 @@ bool trail_send(TrailLink *link, uint8_t *dst, const NetPose *local) {
     put32(dst + 28, bits(local->z));
     put32(dst + 32, bits(wrap(local->yaw)));
     put32(dst + 36, bits(local->speed));
-    put32(dst + 40, crc32(dst, 40));
+    put16(dst + 40, pack_angle(local->pitch));
+    put16(dst + 42, pack_angle(local->roll));
+    put32(dst + 44, crc32(dst, 44));
     return true;
 }
 
@@ -158,14 +185,15 @@ bool trail_receive(TrailLink *link, const uint8_t *data, size_t size) {
     if (!guest || guest == link->departed) return false;
     if (guest != link->guest && (!link->host || link->visible)) return false;
 
-    uint16_t seq = (uint16_t)(data[16] | ((uint16_t)data[17] << 8));
+    uint16_t seq = get16(data + 16);
     if (link->received_once && guest == link->guest) {
         uint16_t ahead = (uint16_t)(seq - link->received);
         if (!ahead || ahead >= 0x8000u) return false;
     }
 
     NetPose pose = {read_float(data + 20), read_float(data + 24), read_float(data + 28),
-                    read_float(data + 32), read_float(data + 36), data[19] != 0};
+                    read_float(data + 32), read_float(data + 36), data[19] != 0,
+                    read_angle(data + 40), read_angle(data + 42)};
     if (!sane(&pose) || !within(pose.yaw, pi)) return false;
 
     // Respawns and fast travel should never drag a truck across the map.

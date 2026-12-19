@@ -2,6 +2,7 @@
 #include "model.h"
 #include "save.h"
 #include "world.h"
+#include "wildlife.h"
 #include <assert.h>
 #include <math.h>
 #include <stdio.h>
@@ -89,22 +90,95 @@ static void cabins(void) {
     assert(!strcmp(world_animal_name(6), "owl"));
     assert(!strcmp(world_animal_name(7), "bear"));
     assert(!strcmp(world_animal_name(8), "marmot"));
-    assert(world_animal_count() == 9);
-    assert(strstr(world_animal_note(2), "Bird") && strstr(world_animal_note(6), "Bird"));
-    assert(strstr(world_animal_note(7), "Animal"));
-    {
-        Vtx posed[480];
-        int bird, bear;
-        for (int k = -1; k <= 9; k++) {
-            int n = world_gallery(posed, 480, k, 1.2f, 3, 1, 5, 0);
-            assert(n >= 24 && n % 3 == 0);
-            inspect(posed, n);
-        }
-        bird = world_gallery(posed, 480, 2, 0.4f, 0, 0, 0, 0);
-        bear = world_gallery(posed, 480, 7, 0.4f, 0, 0, 0, 0);
-        assert(bird != bear && world_gallery(posed, 100, 0, 0, 0, 0, 0, 0) == 0);
-    }
+    assert(!strcmp(world_animal_name(LYNX), "lynx"));
+    assert(!strcmp(world_animal_name(BALD_EAGLE), "eagle"));
+    assert(!strcmp(world_animal_name(BIGFOOT), "Bigfoot"));
+    assert(world_animal_count() == 12);
     world_free();
+}
+static void wildlife(void) {
+    /* Sweep a whole roll cycle, including the independent occupancy test. */
+    unsigned count[ANIMAL_KINDS] = {0}, total = 0;
+    for (unsigned n = 0; n < 1000000; n++) {
+        int k = species_roll(n);
+        if (k < 0) continue;
+        assert(k < ANIMAL_KINDS);
+        count[k]++;
+        total++;
+    }
+    assert(total == 220000 && count[BIGFOOT] * 10000 == total);
+    int birds = 0, peak_mesh = 0;
+    static Vtx hidden[MODEL_CAP + 1];
+    for (int k = 0; k < ANIMAL_KINDS; k++) {
+        assert(count[k] && (k == BIGFOOT || count[k] > count[BIGFOOT]));
+        assert(*world_animal_note(k) && *world_animal_fact(k) && *world_animal_rarity(k));
+        if (world_animal_flying(k)) birds++;
+        assert(startle_range(k, 0) == startle_range(k, .5f));
+        assert(startle_range(k, 0) < startle_range(k, 8));
+        assert(startle_range(k, 18) == startle_range(k, -18));
+        assert(startle_range(k, 18) < PHOTO_RANGE);
+        for (int j = 0; j < ANIMAL_KINDS; j++) {
+            if (count[k] > count[j]) assert(wariness(k) <= wariness(j));
+            if (wariness(k) >= wariness(j)) continue;
+            assert(count[k] > count[j]);
+            assert(startle_range(k, 0) < startle_range(j, 0));
+            assert(startle_range(k, 18) < startle_range(j, 18));
+        }
+        for (int pose = 0; pose < 16; pose++) {
+            float t = .17f * pose, face = .39f * pose;
+            model[MODEL_CAP].x = hidden[MODEL_CAP].x = 123456;
+            int detailed = animal_mesh(model, k, .4f, t, 0, 0, 0, face, true, false, false);
+            int distant = animal_mesh(hidden, k, .4f, t, 0, 0, 0, face, false, false, false);
+            assert(distant > 0 && distant < detailed && detailed < ANIMAL_CAP);
+            if (detailed > peak_mesh) peak_mesh = detailed;
+            int n = world_gallery(model, MODEL_CAP, k, t, 0, 0, 0, face);
+            int m = world_mystery(hidden, MODEL_CAP, k, t, 0, 0, 0, face);
+            assert(n == m && n > detailed && n < MODEL_CAP);
+            assert(model[MODEL_CAP].x == 123456 && hidden[MODEL_CAP].x == 123456);
+            inspect(model, n);
+            int shades = 0;
+            for (int v = 0; v < detailed; v++) {
+                assert(model[v].x == hidden[v].x && model[v].y == hidden[v].y &&
+                       model[v].z == hidden[v].z);
+                assert(hidden[v].r == hidden[0].r && hidden[v].g == hidden[0].g &&
+                       hidden[v].b == hidden[0].b);
+                if (v && model[v].r != model[v - 1].r) shades++;
+            }
+            assert(shades > 20);
+        }
+    }
+    assert(birds == 3);
+    assert(world_gallery(model, 100, 0, 0, 0, 0, 0, 0) == 0);
+    assert(world_gallery(model, MODEL_CAP, -1, 0, 0, 0, 0, 0) ==
+           world_gallery(hidden, MODEL_CAP, VALLEY_DEER, 0, 0, 0, 0, 0));
+
+    /* Seed 110 has a clear flat sight line to a legendary encounter.
+     * A quiet approach keeps it in frame. Noise sends it outside 30 m
+     * and a streaming round-trip must not respawn it at the original spot. */
+    world_init(110, true);
+    float x = -2.2321f, z = -1284.847f, y = world_height(x, z) + 1.8f;
+    world_warm(x, z);
+    int kind = -1;
+    float initial = world_photo_range(x, y, z, 0, 0, 1, 0, &kind);
+    assert(kind == BIGFOOT && initial > 18 && initial < 22);
+    for (int i = 0; i < 90; i++)
+        world_wildlife_step(1.f / 30, .5f);
+    assert(world_photo_range(x, y, z, 0, 0, 1, 0, &kind) == initial && kind == BIGFOOT);
+    for (int i = 0; i < 6; i++)
+        world_wildlife_step(1.f / 30, 18);
+    assert(world_photo_range(x, y, z, 0, 0, 1, 0, &kind) == initial && kind == BIGFOOT);
+    for (int i = 0; i < 24; i++)
+        world_wildlife_step(1.f / 30, 18);
+    assert(world_photo_range(x, y, z, 0, 0, 1, 0, &kind) > initial + 2 && kind == BIGFOOT);
+    for (int i = 0; i < 90; i++)
+        world_wildlife_step(1.f / 30, 18);
+    assert(!world_spot_animal(x, y, z, 0, 0, 1, 0, &kind) || kind != BIGFOOT);
+    world_warm(x, z - 200);
+    world_warm(x, z);
+    assert(!world_spot_animal(x, y, z, 0, 0, 1, 0, &kind) || kind != BIGFOOT);
+    world_free();
+    printf("12 wildlife meshes and silhouettes, peak %d vertices, rarity, approach and escape passed\n",
+           peak_mesh);
 }
 static void motion(void) {
     world_init(71, true);
@@ -192,6 +266,7 @@ static void graphics(void) {
 int main(void) {
     streaming();
     cabins();
+    wildlife();
     motion();
     graphics();
     return 0;

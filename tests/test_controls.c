@@ -1,0 +1,101 @@
+#include "controls.h"
+#include <assert.h>
+#include <stdio.h>
+
+static Controls sample(DriveModes *m, DrivePad p, float speed) {
+    return drive_controls(m, p, &(Truck){.speed = speed}, false, 1.f / 60);
+}
+
+static void steering(void) {
+    DriveModes m = {0};
+    float prev = -1;
+    for (int x = -200; x <= 200; x++) {
+        Controls coast = sample(&m, (DrivePad){.circle_x = x}, 0);
+        Controls gas = sample(&m, (DrivePad){.circle_x = x, .a = true}, 3);
+        assert(!coast.throttle && !coast.brake && !coast.winch);
+        assert(gas.throttle == 1 && !gas.brake && gas.steer == coast.steer);
+        assert(coast.steer >= prev && coast.steer <= 1);
+        assert(coast.steer == -pad_axis(-x, 0));
+        assert(pad_axis(x, -1) == -1 && pad_axis(x, 1) == 1);
+        prev = coast.steer;
+    }
+    assert(pad_axis(18, 0) == 0 && pad_axis(19, 0) > 0);
+    assert(pad_axis(156, 0) == 1);
+}
+
+static void pedals(void) {
+    DriveModes m = {0};
+    DrivePad press = {.b = true, .b_pressed = true}, hold = {.b = true};
+    DrivePad gas = {.a = true};
+    assert(sample(&m, press, .01f).brake);
+    assert(sample(&m, hold, 0).brake);
+    for (int speed = -5; speed <= 18; ++speed) {
+        if (!speed) continue;
+        assert(sample(&m, press, speed).brake);
+        for (int i = 0; i < 120; ++i) {
+            Controls c = sample(&m, hold, 0);
+            assert(c.brake && !c.throttle && !c.winch);
+        }
+        assert(!sample(&m, (DrivePad){0}, 0).brake);
+        assert(sample(&m, press, 0).throttle == -1);
+        assert(sample(&m, hold, -4).throttle == -1);
+        assert(sample(&m, gas, -1).brake);
+        assert(sample(&m, gas, 0).throttle == 1);
+    }
+    assert(sample(&m, (DrivePad){.y = true}, 0).winch);
+    assert(sample(&m, (DrivePad){.a = true, .b = true, .b_pressed = true}, 0).brake);
+    assert(sample(&m, hold, 0).brake);
+    /* A little rollback on a hill after releasing the brake must not
+     * make it impossible to select reverse. */
+    Truck stopped = {.brake = true};
+    drive_controls(&m, (DrivePad){0}, &stopped, false, .05f);
+    assert(sample(&m, press, -.3f).throttle == -1);
+    drive_controls(&m, (DrivePad){0}, &stopped, false, .05f);
+    for (int i = 0; i < 30; i++)
+        sample(&m, (DrivePad){0}, -.3f);
+    assert(sample(&m, press, -.3f).brake);
+}
+
+static void cabin(void) {
+    DriveModes m = {0};
+    Truck t = {0};
+    DrivePad p = {.b = true, .b_pressed = true};
+    assert(drive_controls(&m, p, &t, true, .05f).brake);
+    p.b_pressed = false;
+    assert(drive_controls(&m, p, &t, true, .05f).brake);
+    p.a = true;
+    assert(drive_controls(&m, p, &t, true, .05f).brake);
+    p.a = false;
+    for (int i = 0; i < 20; i++)
+        assert(drive_controls(&m, p, &t, true, .05f).brake);
+    p.b_pressed = true;
+    assert(drive_controls(&m, p, &t, true, .05f).brake);
+    p.b_pressed = false;
+    for (int i = 0; i < 10; i++)
+        drive_controls(&m, p, &t, true, .05f);
+    assert(drive_controls(&m, p, &t, true, .05f).throttle == -1);
+}
+
+static void crawl(void) {
+    DriveModes m = {0};
+    Truck t = {.low = true};
+    DrivePad toggle = {.up_pressed = true}, gas = {.a = true, .circle_x = 156};
+    assert(drive_controls(&m, toggle, &t, true, .03f).throttle == 0);
+    Controls c = drive_controls(&m, gas, &t, true, .03f);
+    assert(c.steer == 1 && c.throttle == .28f);
+    drive_controls(&m, toggle, &t, true, .03f);
+    assert(drive_controls(&m, gas, &t, true, .03f).throttle == 1);
+    drive_controls(&m, toggle, &t, true, .03f);
+    assert(m.crawl && sample(&m, gas, 0).throttle == 1 && !m.crawl);
+    sample(&m, toggle, 0);
+    assert(!m.crawl);
+}
+
+int main(void) {
+    steering();
+    pedals();
+    cabin();
+    crawl();
+    puts("Steering, brake hold, reverse, winch, cabin rest and crawl passed");
+    return 0;
+}
