@@ -46,6 +46,13 @@ static void trigger(int channel, ndspWaveBuf *buf) {
 void sound_shutter(void) {
     trigger(SHUTTER, &shutter_buf);
 }
+static float rainfall, rumble_left, rumble_delay, low_noise;
+static bool lightning;
+void sound_weather(float rain, float flash) {
+    rainfall = rain;
+    if (flash > .35f && !lightning) rumble_delay = .72f;
+    lightning = flash > .35f;
+}
 void sound_update(float speed, float throttle, bool low, float depth, bool horn, bool winch) {
     if (!samples) return;
     if (horn) trigger(HORN, &horn_buf);
@@ -64,6 +71,13 @@ void sound_update(float speed, float throttle, bool low, float depth, bool horn,
             float rumble = (pulse * (1.4f - fabsf(pulse)) + (phase < .21f ? .42f : -.11f));
             float signal = rumble * (1120 + 85 * pace + 700 * fabsf(throttle)) +
                            noise * (160 + pace * (106 + 450 * depth));
+            if (rainfall > 0) signal += rainfall * (noise * 1110 + ((state >> 16) / 32768.f - 1) * 410);
+            if (rumble_delay > 0 && (rumble_delay -= 1.f / AUDIO_RATE) <= 0) rumble_left = 1;
+            if (rumble_left > 0) {
+                low_noise += .034f * (noise - low_noise);
+                signal += low_noise * 22800 * rumble_left;
+                rumble_left -= .45f / AUDIO_RATE;
+            }
             if (winch) signal += phase * 9 - (int)(phase * 9) > .5f ? 890 : -890;
             /* Leave headroom for a horn and a shutter on top of a deep ford. */
             if (fabsf(signal) > 15000.f) {

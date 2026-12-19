@@ -10,6 +10,8 @@ Back up `/3ds/slowtrail/` on the SD card before updating. Extract `Slow-Trail.zi
 | --- | --- |
 | Drive | Steer with Circle Pad left/right. A accelerates. Hold B to brake, release and press B again at a stop to reverse. |
 | Climb | D-pad Up selects high range and Down selects low. In low, Select toggles crawl. Press A to move. |
+| Lock axles | Tap the four tyres beside the speed readout to cycle AUTO → REAR → BOTH. Red shows slip. Grey means the wheel is unloaded. |
+| Expeditions | Tap Trips or press Start then Left. L/R change tabs, Up/Down choose a row, A confirms and B returns to driving. |
 | Hold on a hill | D-pad Right enables the drag brake (HOLD). Release the pedals to slow and hold where traction allows. Left selects FREE. |
 | Look around | L/R orbit. The C Stick rotates and tilts up to 80° above the horizon. L + R recentres both axes. ZL zooms in, ZR out. |
 | Get unstuck | Release the pedals and hold Y for a partner or a tree within 23 m. X resets the truck on a nearby trail. |
@@ -17,6 +19,24 @@ Back up `/3ds/slowtrail/` on the SD card before updating. Extract `Slow-Trail.zi
 | Review and save | Press Start, then Up for the field guide, Right for the camera roll, Down for checkpoints, Select for diagnostics or X to quit. |
 
 The master QR points to the current `slow-trail.3dsx` on GitHub. Scan it again on each system to install a new build. Relaunching uses the existing SD card copy.
+
+### First expedition
+
+Try **Roadside rescue** first. From Home follow the road to the stranded blue Scout at the gold pin. Park 4–23 m away. Release the pedals and hold Y until the truck is upright. In range, the rescue takes priority over a partner or a tree. Release Y before attaching to another target.
+
+A solo driver or the host chooses the expedition. Either driver can perform the work. Connected players get the same badge, kept on each handheld. Each distinct job counts once. Free drive ends the current job.
+
+| Trip | How to finish |
+| --- | --- |
+| Supply run | Stop at the cabin pin to load a 260 kg crate. Downshift before the road curves away from the mine. Park by the portal to unload. The driver who picked it up must deliver it. If that guest leaves, reload at the cabin. |
+| Roadside rescue | Hold Y at a standstill. Releasing early resets the pull. |
+| Backcountry survey | Cross the timber bridge, pass the waterfall, drive through the cave and find the hidden camp. Split the checkpoints between trucks. |
+| Wildlife portrait | Use Camera to save a shot of a rare or legendary animal. A qualifying animal anywhere in a group photo counts. |
+| Summit convoy | Follow the fork and ridge to the fire lookout. Park within 19 m for a second. With a partner, both trucks must be there together. |
+
+**Garage** lets you preview every truck and upgrade. Hold Left or Right to rotate. Park to equip. The 1,800 kg wagon starts unlocked. One badge unlocks the lighter Scout. Two unlock 37-inch tyres with 5 cm more clearance and better loose-surface grip. Three unlock an 11.5 cm lift at the cost of stability, four unlock the heavier, higher-torque Hauler and five unlock the roof rack. The rack adds 55 kg up high, speeds up loading and extends the winch from 23 to 32 m.
+
+**Atlas** shows six landmarks in your district with distances and a one-minute forecast at each destination. In free drive, select one and press A to drop a personal pin. New districts repeat the landmark types along the generated route. The mine is a closed portal. The cave runs across the road.
 
 ### Camera roll
 
@@ -26,11 +46,11 @@ Each player sees their own SD card photos. Older captures show their filenames. 
 
 ### Local wireless for two
 
-Install **the same build on both systems** and enable local wireless. This release uses protocol v3. Earlier versions cannot join. Each system runs its own copy. There is no Download Play mode.
+Install **the same build on both systems** and enable local wireless. This release uses protocol v4. Earlier versions cannot join. Each system runs its own copy. There is no Download Play mode.
 
 1. The host presses **Start then Y**. The guest presses **Start then R**. Join scans once and picks the first compatible open room. Use one host at a time and retry if the scan misses it.
-2. The guest starts near the host. Tap **Honk** to alert the other driver or **Meet** to regroup. The blue guest and orange host share the terrain and day/night cycle. The host can stop at a cabin, hold B and tap A to advance the clock a quarter day for both.
-3. Trucks can push each other. For a rescue, park upright on firm ground within 23 m and hold **Y** with the pedals released. Your wheels brake while the cable pulls the other truck towards you. The stuck driver releases both pedals. A slow pull can right a wreck on gentle ground. Release Y to detach.
+2. The guest starts near the host. Tap **Honk** to alert the other driver or **Meet** to regroup. Both drivers share the terrain, day/night cycle and weather fronts. The host can stop at a cabin, hold B and tap A to advance the clock a quarter day for both.
+3. Trucks can push each other. For a rescue, park upright on firm ground within 23 m (32 m with the rack) and hold **Y** with the pedals released. Your wheels brake while the cable pulls the other truck towards you. The stuck driver releases both pedals. A slow pull can right a wreck on gentle ground. Release Y to detach.
 4. Press **Start then Y** to leave. Hosts keep their progress. The guest's solo trip is saved before joining and restored on leaving or losing the connection. Photos and discoveries stay on each system.
 
 ### Saves and compatibility
@@ -40,13 +60,14 @@ The data directory is `/3ds/slowtrail/` without the hyphen. Existing Alpine auto
 | File | Contents |
 | --- | --- |
 | `alpine.bin` | Solo or host autosave every 20 seconds of driving and on Save & quit. Guests keep their solo autosave. |
-| `slot1.bin` through `slot3.bin` | Manual checkpoints. Both drivers may save. Leave local play to load. |
+| `slot1.bin` through `slot3.bin` | Manual checkpoints with trip stage and cargo for the truck carrying it. Both drivers may save. Leave local play to load. |
+| `logbook.bin` | Personal badges, sites visited, fitted truck and gear, plus the active solo or host expedition. |
 | `guide.bin` | Species discoveries, photo counts and closest distances across all trips and slots. |
 | `pic01.bmp` through `pic9999.bmp` | 400 × 240 photos captured before the shutter overlay. |
 
 The viewer reads standard 24-bit BMPs saved by the game. New shots store `STP1` and a little-endian 32-bit species mask between the 54-byte header and the pixels. Existing 54-byte headers still work. The roll reads at most 32 rows per frame so local play can keep exchanging packets. A page uses up to 2.25 MiB of texture memory, released on close.
 
-In **Start → Saves**, choose a slot with Up/Down or a tap. Press A to save, repeating A to replace an occupied slot. Press X twice to load or B to cancel. Save the current trip in another slot first to keep it. Loading writes the old trip to the autosave, which normal driving will replace. The truck resumes parked with its position, heading, distance, terrain seed, camps, time, gear range, drag brake and lights. The game verifies temporary save records before rotating the previous valid copy to `.bak`. Loading checks the backup if the primary record fails validation.
+In **Start → Saves**, choose a slot with Up/Down or a tap. Press A to save, repeating A to replace an occupied slot. Press X twice to load or B to cancel. Save the current trip in another slot first to keep it. Loading writes the old trip to the autosave, which normal driving will replace. The truck resumes parked with its position, heading, distance, terrain seed, camps, time, gear range, drag brake and lights. Earlier checkpoints load in free drive. Gear, badges and the field guide stay with the player. The game verifies temporary save records before rotating the previous valid copy to `.bak`. Loading checks the backup if the primary record fails validation.
 
 ## Building
 
@@ -79,7 +100,9 @@ docker run --rm --platform linux/amd64 -v "$PWD:/work" -w /work \
 
 - A seed drives the valley, three road profiles, cliffs, surface materials, river and crossings. Distances are in metres. Positive Z is forward at spawn. Positive X appears on the left in the chase camera. The fork pattern repeats every 3.6 km with changing terrain. Streaming continues without an authored edge. Floating-point precision eventually limits very long journeys.
 - The steepest mountain faces cost wheel torque. Use low range and aim across the slope, avoiding excessive side lean. Projecting ridges and larger alpine boulders leave fewer straight climbs. Shallow water reduces grip. In deep water the truck floats and can paddle slowly towards shore or take a tow.
-- Four independent springs resolve weight transfer, bump stops, compression and rebound in steps of at most 1/60 s. Each tire samples the rock faces across a 42 cm rolling radius and 33 cm tread. A skid plate supports the chassis between the wheels. The truck carries momentum off ledges and can tumble, land facing backwards or overturn. Contact remains approximate, especially on tall rocks at speed.
+- Four independent springs resolve weight transfer, bump stops, compression and rebound in steps of at most 1/60 s. Each tire samples the rock faces across a 42 or 47 cm rolling radius and 33 cm tread. A skid plate supports the chassis between the wheels. The truck carries momentum off ledges and can tumble, land facing backwards or overturn. Contact remains approximate, especially on tall rocks at speed.
+- The four-wheel-drive model assigns drive force to each contact using suspension load, surface grip and engine demand. AUTO uses clutch preload and limited torque bias. Locking the rear or both axles ties rotation on each locked pair, with a steering penalty on firm ground. The slip and torque outputs are gameplay estimates. A high-centred truck may need another approach even with both axles locked.
+- Clock, seed and local elevation set showers, fog, afternoon storms, lightning and high-country snow. Moisture and fresh cover change traction and rolling resistance after precipitation stops. Resting or joining a convoy evaluates the new conditions immediately. The weather schedule repeats each game day.
 
 ### Rendering, wildlife and sound
 
@@ -91,7 +114,7 @@ docker run --rm --platform linux/amd64 -v "$PWD:/work" -w /work \
 
 ### Wireless behaviour
 
-Local play uses libctru UDS. The beacon supplies the seed and room ID. Each driver sends 64-byte v3 snapshots at 15 Hz, with immediate updates on flag changes and teleports. Each snapshot carries the truck position and orientation, forward and sideways speed, steering, wheel rotation, four spring positions, headlights, horn, towing and driving state, and the clock. The receiver checks the session, role, sequence, checksum and numeric bounds. The room does not authenticate player identities.
+Local play uses libctru UDS. The beacon supplies the seed and room ID. Each driver sends 84-byte v4 snapshots at 15 Hz, with immediate updates on flag changes and teleports. Each snapshot carries the truck position and orientation, forward and sideways speed, steering, wheel rotation, four spring positions, headlights, horn, towing and driving state, per-wheel offsets, rig, upgrades, lockers, trip progress and the clock. The host sends cumulative expedition credit for this guest so a missed completion frame can be recovered. A new guest starts a fresh credit window. The receiver checks the session, role, sequence, checksum and numeric bounds. The room does not authenticate player identities.
 
 Each system simulates its own truck. The display smooths steering and individual spring travel. Between samples, wheels turn at the signed road speed and correct towards the transmitted rotation. This keeps them turning in the right direction even when they roll more than half a turn between packets. Collisions use the latest position and velocity, including sideways motion. A paused driver remains solid but cannot be towed. A newly joined guest cannot collide until positioned. The host wins simultaneous tow requests. A lost tow never silently switches to a tree. Release and press Y again to retarget.
 
@@ -101,6 +124,10 @@ Contact and towing stop when a sample is more than 250 ms old. The truck disappe
 
 | Suite | Coverage |
 | --- | --- |
+| `test_axles`, `test_surface`, `test_crawl` | Split traction, torque, steering, spring contact, surface distribution, two tyre sizes and alternative lines over two real boulders |
+| `test_expedition_drive` | Continuous supply run, rescue, gear fitting, hold and storm climb from spawn with regular controls |
+| `test_weather`, `test_landmarks` | Full weather cycles at multiple elevations, lighting, coverage, mesh bounds and landmark access |
+| `test_trip`, `test_shared` | Progression, cargo, checkpoint upgrades, all five expeditions, packet loss, interruption and guest replacement |
 | `terrain_test` | 160 km of terrain samples, grade, camber, bends, mesh agreement, 4,128 fords and eight ridge traverses |
 | `route_drive_test` | All three routes in both directions with normal inputs, six uphill shortcuts and 26 river crossings |
 | `test_controls` | Steering, pitch limits, gear selection, crawl, drag brake, reverse, cabin rest and winch input |
@@ -124,7 +151,8 @@ Contact and towing stop when a sample is more than 250 ms old. The truck disappe
 3. Watch the other driver steer at a stop, reverse and crawl one tire over a rock. Check the wheels turn, roll and move independently. Try gentle pushes, a glancing impact, a tow off a rock and a pull from water. Release Y, brake, pause, reset and tap Meet during separate pulls. Check for lingering cables or collisions. Repeat with the host and guest roles reversed.
 4. Separate by more than 125 m. Check the map marker, horn, Meet and rejoining. Close and reopen a lid. Interrupt the link and verify the guest's solo save. Save a guest checkpoint, leave, load it and check settings and field guide after a restart.
 5. Try low, high, crawl, both drag settings, reverse, a cliff landing while braking and X recovery. Watch one tire cross a boulder. Check the C Stick tilt, L + R centring and ZL/ZR zoom. Photograph multiple animals, check the shutter sound, review and saved BMP orientation, then zoom a model in the guide.
-6. Record the handheld models, versions, route, worst frame times and any repeatable hitch. Physical radio, audio and frame pacing still require a handheld run.
+6. Choose Supply run. Let the guest load the crate. Leave and rejoin, then reload, deliver and check both garages. Have the host and guest reach the lookout several seconds apart. Check that the badge waits until both park. Restart on each system and verify that gear is retained.
+7. Record the handheld models, versions, route, worst frame times and any repeatable hitch. Physical radio, audio and frame pacing still require a handheld run.
 
 ## Technical references
 

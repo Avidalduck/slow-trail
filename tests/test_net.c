@@ -1,6 +1,7 @@
 // cc -std=c11 -Isource tests/test_net.c source/net_protocol.c -lm -o test_net
 #include "net_protocol.h"
 #include "save.h"
+#include "rig.h"
 
 #include <assert.h>
 #include <math.h>
@@ -9,22 +10,57 @@
 
 static const TrailRoom room = {0xfedcba98u, 0x89abcdefu};
 static const uint32_t guest_id = 0x12345678u;
-static const NetPose truck = {1234.5f, -3.25f, 256.0f, -1.5f,    -20.0f,
-                              false,   0.5f,   -2.5f,  -12.875f, NET_TOW | NET_REVERSE,
-                              255,     .875f,  -.75f,  1.25f,    {-.204f, .002f, .088f, .264f}};
+static const NetPose truck = {.x = 1234.5f,
+                              .y = -3.25f,
+                              .z = 256.0f,
+                              .yaw = -1.5f,
+                              .speed = -20.0f,
+                              .ping = false,
+                              .pitch = 0.5f,
+                              .roll = -2.5f,
+                              .slide = -12.875f,
+                              .flags = NET_TOW | NET_REVERSE,
+                              .warp = 255,
+                              .day = .875f,
+                              .steer = -.75f,
+                              .spin = 1.25f,
+                              .spring = {-.204f, .002f, .088f, .264f},
+                              .rig = RIG_PICKUP,
+                              .kit = KIT_TYRES | KIT_CARGO,
+                              .locks = 1,
+                              .phase = {.22f, -2.75f, 3.10f, -1.02f},
+                              .trip = {.serial = 0x9234,
+                                       .region = -3000,
+                                       .job = JOB_PHOTO,
+                                       .stage = 3,
+                                       .actor = 2,
+                                       .progress = 236,
+                                       .awards = 21,
+                                       .actions = 3}};
 
 // Independent reference vectors from little-endian struct.pack and zlib.crc32.
 static const uint8_t beacon_v1[] = {0x53, 0x54, 0x52, 0x01, 0x98, 0xba, 0xdc, 0xfe,
                                     0xef, 0xcd, 0xab, 0x89, 0x1a, 0x25, 0xa9, 0x76};
 static const uint8_t beacon_v2[] = {0x53, 0x54, 0x52, 0x02, 0x98, 0xba, 0xdc, 0xfe,
                                     0xef, 0xcd, 0xab, 0x89, 0xdf, 0x19, 0x24, 0x4f};
-static const uint8_t beacon[] = {0x53, 0x54, 0x52, 0x03, 0x98, 0xba, 0xdc, 0xfe,
-                                 0xef, 0xcd, 0xab, 0x89, 0x9c, 0x0d, 0x5f, 0x58};
-static const uint8_t packet[] = {
+static const uint8_t beacon_v3[] = {0x53, 0x54, 0x52, 0x03, 0x98, 0xba, 0xdc, 0xfe,
+                                    0xef, 0xcd, 0xab, 0x89, 0x9c, 0x0d, 0x5f, 0x58};
+static const uint8_t packet_v3[] = {
     0x53, 0x54, 0x52, 0x03, 0x98, 0xba, 0xdc, 0xfe, 0xef, 0xcd, 0xab, 0x89, 0x78, 0x56, 0x34, 0x12,
     0x00, 0x00, 0x00, 0x00, 0x00, 0x50, 0x9a, 0x44, 0x00, 0x00, 0x50, 0xc0, 0x00, 0x00, 0x80, 0x43,
     0x00, 0x00, 0xc0, 0xbf, 0x00, 0x00, 0xa0, 0xc1, 0x5f, 0x14, 0x24, 0x9a, 0x90, 0xf9, 0x21, 0xff,
     0x00, 0x00, 0x60, 0x3f, 0x01, 0xa0, 0xee, 0x32, 0x08, 0x6f, 0x9a, 0xf2, 0x04, 0x21, 0xe7, 0x7e,
+};
+
+static const uint8_t beacon[] = {
+    0x53, 0x54, 0x52, 0x04, 0x98, 0xba, 0xdc, 0xfe, 0xef, 0xcd, 0xab, 0x89, 0x55, 0x60, 0x3e, 0x3c,
+};
+static const uint8_t packet[] = {
+    0x53, 0x54, 0x52, 0x04, 0x98, 0xba, 0xdc, 0xfe, 0xef, 0xcd, 0xab, 0x89, 0x78, 0x56, 0x34, 0x12, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0x50, 0x9a, 0x44, 0x00, 0x00, 0x50, 0xc0, 0x00, 0x00, 0x80, 0x43, 0x00, 0x00,
+    0xc0, 0xbf, 0x00, 0x00, 0xa0, 0xc1, 0x5f, 0x14, 0x24, 0x9a, 0x90, 0xf9, 0x21, 0xff, 0x00, 0x00, 0x60,
+    0x3f, 0x01, 0xa0, 0xee, 0x32, 0x08, 0x6f, 0x9a, 0xf2, 0xf7, 0x08, 0xf4, 0x8f, 0x4e, 0x7e, 0x71, 0xd6,
+    0x12, 0x09, 0x34, 0x92, 0x48, 0xf4, 0x04, 0x03, 0x02, 0xec, 0x15, 0x03, 0x14, 0x0f, 0xba, 0xde,
 };
 
 static void discovery(void) {
@@ -32,6 +68,7 @@ static void discovery(void) {
     uint8_t b[TRAIL_BEACON_SIZE];
     assert(!trail_read_beacon(&found, beacon_v1, sizeof beacon_v1));
     assert(!trail_read_beacon(&found, beacon_v2, sizeof beacon_v2));
+    assert(!trail_read_beacon(&found, beacon_v3, sizeof beacon_v3));
     trail_beacon(b, room);
     assert(sizeof b == sizeof beacon && !memcmp(b, beacon, sizeof b));
     assert(trail_read_beacon(&found, b, sizeof b));
@@ -55,6 +92,12 @@ static void patch_word(uint8_t *dst, uint32_t value) {
         dst[i] = (uint8_t)(value >> (8 * i));
 }
 
+static void check_trip(Journey a, Journey b) {
+    assert(a.serial == b.serial && a.region == b.region && a.job == b.job && a.stage == b.stage);
+    assert(a.actor == b.actor && a.progress == b.progress && a.awards == b.awards &&
+           a.actions == b.actions);
+}
+
 static void validation(void) {
     TrailLink host, guest;
     trail_start(&host, room, 0);
@@ -64,6 +107,7 @@ static void validation(void) {
     assert(!trail_send(&host, p, &truck));
     assert(trail_send(&guest, p, &truck));
     assert(sizeof packet == TRAIL_PACKET_SIZE && !memcmp(p, packet, sizeof packet));
+    assert(!trail_receive(&host, packet_v3, sizeof packet_v3));
     assert(!trail_receive(&guest, p, sizeof packet));
     for (size_t n = 0; n <= sizeof packet + 1; ++n)
         if (n != sizeof packet) assert(!trail_receive(&host, p, n));
@@ -75,22 +119,26 @@ static void validation(void) {
         }
     }
     // Internally consistent checksums for invalid versions, roles, flags,
-    // NaN, infinity, coordinates, attitude, speeds, clock, steering and suspension.
+    // nonfinite values, motion, clock, suspension, equipment and job state.
     static const uint32_t bad[][3] = {
-        {3, 0x1u, 0x4fb285ccu},         {3, 0x2u, 0x664df360u},         {18, 0x2u, 0xe7e52e99u},
-        {19, 0x3u, 0x9dae96a6u},        {20, 0x7fc00000u, 0xdae3769au}, {24, 0xff800000u, 0x665ce4e5u},
-        {28, 0x4b189681u, 0x642dd6a7u}, {32, 0x40800000u, 0xa658eac0u}, {36, 0x43490000u, 0x0bc70fd1u},
-        {44, 0x7000u, 0xfcc815bau},     {46, 0x80u, 0xadff5748u},       {46, 0x30u, 0x855afc1eu},
-        {48, 0x7fc00000u, 0x092d28d2u}, {48, 0x3f800000u, 0x49052c75u}, {48, 0xbe800000u, 0x382b3879u},
-        {52, 0x8000u, 0x7df01806u},     {56, 0x4u, 0x34319ebcu},        {57, 0xf6u, 0x8c25a27bu},
-        {58, 0x0u, 0xf5494394u},        {59, 0xffu, 0x00565db9u},
+        {3, 0x1u, 0xae0a20e4u},         {3, 0x2u, 0x374ac78bu},         {3, 0x3u, 0xf6a59891u},
+        {18, 0x2u, 0x69fcc9b5u},        {19, 0x3u, 0x58edd855u},        {20, 0x7fc00000u, 0xb48efac8u},
+        {24, 0xff800000u, 0xc7a39a85u}, {28, 0x4b189681u, 0x8be1b59eu}, {32, 0x40800000u, 0x8eca751du},
+        {36, 0x43490000u, 0x345a6e59u}, {44, 0x7000u, 0x4faef8fau},     {46, 0x30u, 0xdf8e4781u},
+        {48, 0x7fc00000u, 0x7850a555u}, {48, 0x3f800000u, 0x16206dcbu}, {48, 0xbe800000u, 0x9845c941u},
+        {52, 0x8000u, 0x63e6a4a3u},     {56, 0x4u, 0x65b1adf5u},        {57, 0xf6u, 0x4f9612cau},
+        {58, 0x0u, 0xafb3eb1au},        {59, 0xffu, 0x766b8147u},       {68, 0x13u, 0x451f437bu},
+        {68, 0x31u, 0xb115061cu},       {69, 0x10u, 0x0b01f55au},       {72, 0xbb9u, 0x7f4d51f0u},
+        {72, 0xf447u, 0x079a1db8u},     {74, 0x6u, 0x9372ae1fu},        {75, 0x4u, 0x6c9ad304u},
+        {75, 0xfeu, 0x6e1e9bf8u},       {76, 0x3u, 0x66066871u},        {78, 0x20u, 0x7c8bcda2u},
+        {79, 0x4u, 0x40de9ab7u},
     };
     for (size_t i = 0; i < sizeof bad / sizeof *bad; ++i) {
         memcpy(p, packet, sizeof packet);
         unsigned pos = bad[i][0];
-        if (pos < 20 || pos == 46 || pos >= 56)
+        if (pos < 20 || pos == 46 || (pos >= 56 && pos != 72))
             p[pos] = (uint8_t)bad[i][1];
-        else if (pos == 44 || pos == 52) {
+        else if (pos == 44 || pos == 52 || pos == 72) {
             p[pos] = (uint8_t)bad[i][1];
             p[pos + 1] = (uint8_t)(bad[i][1] >> 8);
         } else
@@ -113,8 +161,12 @@ static void validation(void) {
     assert(fabsf(host.shown.roll - truck.roll) < 0.00005f);
     assert(fabsf(host.shown.steer - truck.steer) < .000016f);
     assert(fabsf(host.shown.spin - truck.spin) < .00005f);
-    for (int i = 0; i < 4; ++i)
+    assert(host.shown.rig == truck.rig && host.shown.kit == truck.kit && host.shown.locks == 1);
+    check_trip(host.shown.trip, truck.trip);
+    for (int i = 0; i < 4; ++i) {
         assert(fabsf(host.shown.spring[i] - truck.spring[i]) < .00101f);
+        assert(fabsf(host.shown.phase[i] - truck.phase[i]) < .00005f);
+    }
     assert(trail_send(&host, p, &truck));
     assert(trail_receive(&guest, p, sizeof packet));
     assert(!trail_receive(&guest, p, sizeof packet));
@@ -141,7 +193,28 @@ static void validation(void) {
         pose.spring[i] = .271f;
         assert(!trail_send(&guest, p, &pose));
         pose.spring[i] = truck.spring[i];
+        pose.phase[i] = NAN;
+        assert(!trail_send(&guest, p, &pose));
+        pose.phase[i] = INFINITY;
+        assert(!trail_send(&guest, p, &pose));
+        pose.phase[i] = truck.phase[i];
     }
+    pose.rig = RIG_COUNT;
+    assert(!trail_send(&guest, p, &pose));
+    pose.rig = truck.rig;
+    pose.kit = 16;
+    assert(!trail_send(&guest, p, &pose));
+    pose.kit = truck.kit;
+    pose.locks = 3;
+    assert(!trail_send(&guest, p, &pose));
+    pose.locks = truck.locks;
+    Journey invalid[] = {{.region = -3001}, {.region = 3001}, {.job = JOB_COUNT}, {.stage = 4},
+                         {.stage = 254},    {.actor = 3},     {.awards = 32},     {.actions = 4}};
+    for (size_t i = 0; i < sizeof invalid / sizeof *invalid; ++i) {
+        pose.trip = invalid[i];
+        assert(!trail_send(&guest, p, &pose));
+    }
+    pose.trip = truck.trip;
     pose.day = NAN;
     assert(!trail_send(&guest, p, &pose));
     pose.day = 1;
@@ -165,8 +238,6 @@ static void validation(void) {
     pose.slide = 200.1f;
     assert(!trail_send(&guest, p, &pose));
     pose.slide = truck.slide;
-    pose.flags = 128;
-    assert(!trail_send(&guest, p, &pose));
     pose.flags = NET_GAS | NET_REVERSE;
     assert(!trail_send(&guest, p, &pose));
     pose.flags = 0;
@@ -201,6 +272,62 @@ static void reconnect(void) {
     trail_step(&guest, 5.1f);
     trail_step(&host, 5.1f);
     assert(trail_expired(&guest) && !trail_expired(&host) && !host.visible);
+}
+
+// Lose completion and first receipt, reorder an action release, and wrap
+// both the packet counter and the job serial during the same expedition.
+static void jobs(void) {
+    TrailLink host, guest;
+    trail_start(&host, room, 0);
+    trail_start(&guest, room, guest_id);
+    host.sent = guest.sent = UINT16_MAX - 2;
+    uint8_t p[TRAIL_PACKET_SIZE], delayed[TRAIL_PACKET_SIZE], old[TRAIL_PACKET_SIZE];
+    NetPose echo = {0}, driver = {0}, contact;
+    assert(trail_send(&guest, p, &echo) && trail_receive(&host, p, sizeof p));
+    driver.trip.serial = UINT16_MAX - 1;
+    for (int job = JOB_SUPPLY; job < JOB_COUNT; ++job) {
+        Journey *j = &driver.trip;
+        ++j->serial;
+        j->job = job;
+        j->region = job & 1 ? -3000 : 3000;
+        j->stage = 0;
+        j->actor = 2;
+        j->progress = 0;
+        assert(trail_send(&host, p, &driver) && trail_receive(&guest, p, sizeof p));
+        check_trip(guest.shown.trip, *j);
+        echo.trip = guest.shown.trip;
+        echo.trip.actions = job == JOB_PHOTO ? ACTION_PHOTO : ACTION_PULL;
+        assert(trail_send(&guest, delayed, &echo));
+        trail_step(&guest, .07f);
+        assert(trail_send(&guest, p, &echo) && trail_receive(&host, p, sizeof p));
+        assert(trail_contact(&host, &contact));
+        check_trip(contact.trip, echo.trip);
+        echo.trip.actions = 0;
+        assert(trail_send(&guest, p, &echo) && trail_receive(&host, p, sizeof p));
+        assert(!trail_receive(&host, delayed, sizeof delayed));
+        assert(trail_contact(&host, &contact) && !contact.trip.actions);
+
+        j->stage = 1;
+        j->progress = 254;
+        assert(trail_send(&host, old, &driver));
+        j->stage = JOB_DONE;
+        j->progress = 255;
+        j->awards |= 1u << (job - 1);
+        assert(trail_send(&host, delayed, &driver));
+        for (int i = 0; i < 4; i++) {
+            trail_step(&host, .07f);
+            trail_step(&guest, .07f);
+            assert(trail_send(&host, p, &driver));
+        }
+        assert(!trail_contact(&guest, &contact));
+        assert(trail_receive(&guest, p, sizeof p));
+        assert(!trail_receive(&guest, old, sizeof old));
+        assert(!trail_receive(&guest, delayed, sizeof delayed));
+        assert(trail_contact(&guest, &contact));
+        check_trip(contact.trip, *j);
+        check_trip(guest.shown.trip, *j);
+    }
+    assert(guest.shown.trip.awards == 31 && guest.shown.trip.serial == 3);
 }
 
 static void smoothing(void) {
@@ -245,10 +372,12 @@ static void tumble(void) {
     }
 }
 
-static void wheels(int hz, int direction) {
+static void wheels(int hz, int direction, unsigned kit) {
     const float tau = 6.283185307f, dt = 1.f / hz;
     NetPose pose = {.speed = 34.f * direction,
                     .spin = 3.1f * direction,
+                    .kit = kit,
+                    .phase = {3.12f, -3.12f, -1.8f, .18f},
                     .steer = -1,
                     .spring = {-.205f, .265f, .01f, -.08f}};
     TrailLink host, guest;
@@ -257,7 +386,7 @@ static void wheels(int hz, int direction) {
     trail_start(&guest, room, guest_id);
     assert(trail_send(&guest, p, &pose) && trail_receive(&host, p, sizeof p));
     assert(host.shown.steer == -1);
-    const float stride = pose.speed * dt / .42f;
+    const float stride = pose.speed * dt / tyre_radius(kit);
     int sent = 0;
     for (int i = 1; i <= 3 * hz; ++i) {
         float before = host.shown.spin;
@@ -268,18 +397,23 @@ static void wheels(int hz, int direction) {
         if (i == hz || i == 2 * hz) {
             pose.spin = fmodf(pose.spin + (i == hz ? 2 : -2) * direction, tau);
             pose.steer = -pose.steer;
-            for (int j = 0; j < 4; ++j)
+            for (int j = 0; j < 4; ++j) {
                 pose.spring[j] = .06f - pose.spring[j];
+                pose.phase[j] = -pose.phase[j];
+            }
         }
         if (trail_send(&guest, p, &pose) && ++sent % 4 != 0) {
             assert(trail_receive(&host, p, sizeof p));
             assert(fabsf(remainderf(host.target.spin - pose.spin, tau)) < .000051f);
-            for (int j = 0; j < 4; ++j)
+            for (int j = 0; j < 4; ++j) {
                 assert(fabsf(host.target.spring[j] - pose.spring[j]) <= .00101f);
+                assert(fabsf(host.target.phase[j] - pose.phase[j]) <= .000051f);
+            }
         }
         float delta = remainderf(host.shown.spin - before, tau);
         float error = fabsf(remainderf(host.shown.spin - pose.spin, tau));
         assert(fabsf(host.shown.spin) <= tau * .5f);
+        assert(fabsf(host.shown.phase[0]) > 3.11f && fabsf(host.shown.phase[1]) > 3.11f);
         if (hz >= 30) assert(delta * direction > 0);
         if (i < hz) assert(fabsf(remainderf(delta - stride, tau)) < .0001f);
         // The pose eases into each correction without snapping on receive.
@@ -290,8 +424,10 @@ static void wheels(int hz, int direction) {
         }
         if (i % hz > hz * .75f) {
             assert(error < .001f && fabsf(host.shown.steer - pose.steer) < .001f);
-            for (int j = 0; j < 4; ++j)
+            for (int j = 0; j < 4; ++j) {
                 assert(fabsf(host.shown.spring[j] - pose.spring[j]) < .0011f);
+                assert(fabsf(host.shown.phase[j] - pose.phase[j]) < .0011f);
+            }
         }
     }
     assert(sent >= 44 && sent <= 45);
@@ -479,11 +615,14 @@ int main(void) {
     discovery();
     validation();
     reconnect();
+    jobs();
     smoothing();
     tumble();
     for (int hz = 15; hz <= 60; hz *= 2) {
-        wheels(hz, 1);
-        wheels(hz, -1);
+        for (int kit = 0; kit <= KIT_TYRES; kit++) {
+            wheels(hz, 1, kit);
+            wheels(hz, -1, kit);
+        }
     }
     contacts();
     daylight();

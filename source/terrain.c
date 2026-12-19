@@ -1,4 +1,5 @@
 #include "terrain.h"
+#include "landmarks.h"
 #include <math.h>
 #include <string.h>
 
@@ -22,6 +23,19 @@ static float row_z[ROWS];
 static unsigned char valid[ROWS];
 static int last;
 
+/* One loop off the road, across the trestle, past the falls and home by
+ * the next shallow ford. Both the approach cut and the model use the
+ * same coordinates, even when the river moves between worlds. */
+typedef struct {
+    int region;
+    bool ready;
+    Site sites[SITE_COUNT];
+    TrailPoint junction;
+    float mine_y, camp_y, rescue_x;
+} District;
+static District districts[4];
+#define BRIDGE_UPSTREAM 132.f
+
 /* Inputs are finite. Avoid a libm call in the ARM vertex loop. */
 static inline float smaller(float x, float y) {
     return x < y ? x : y;
@@ -33,6 +47,7 @@ static inline float larger(float x, float y) {
 void terrain_seed(uint32_t seed) {
     world_key = seed;
     memset(valid, 0, sizeof valid);
+    memset(districts, 0, sizeof districts);
 }
 
 static inline float mix(float a, float b, float t) {
@@ -132,6 +147,10 @@ float world_ford_z(float z) {
     return fabsf(z - a) <= fabsf(z - b) ? a : b;
 }
 
+static float return_ford(int region) {
+    return world_ford_z(region * 3600.f + 1300);
+}
+
 /* One climbing road on a much broader meandering valley. Easing both the
  * lateral offset and the progress up the pass gives a gentler landing at
  * a turn. Derivatives describe the local tangent plane of the roadbed. */
@@ -179,12 +198,20 @@ static const Section *section(float z) {
     float half_width = 19 + 6 * wave(z * (1.0f / 152), 0x1b19cb61u);
     float river = center + 87 + half_width + 1.12f * h + 13 * wave(z * (1.0f / 118), 0x327fa8d1u) +
                   3 * wave(z * (1.0f / 46), 0xea5e31c1u);
-    float distance = fabsf(z - world_ford_z(z));
+    float ford = world_ford_z(z), distance = fabsf(z - ford);
     cached->ford = 1 - fade((distance - 10) * (1.0f / 18));
     cached->apron = 1 - fade((distance - 12) * (1.0f / 88));
     /* Leave enough horizontal room for a truck to drive down to the ford. */
     float clearance = x + half_width + 37 + 2.45f * h - river;
-    if (clearance > 0) river += clearance * cached->apron;
+    if (clearance > 0) {
+        float weight = cached->apron;
+        if (z < ford && distance < BRIDGE_UPSTREAM + 84 && distance > BRIDGE_UPSTREAM - 84 &&
+            ford == return_ford(cell(z / 3600))) {
+            float dz = fabsf(distance - BRIDGE_UPSTREAM);
+            weight = larger(weight, 1 - fade((dz - 8) / 76));
+        }
+        river += clearance * weight;
+    }
     float left = river - half_width - x - 12;
     cached->road = (TrailPoint){x, h, tangent};
     cached->center = center;
@@ -265,6 +292,77 @@ float world_river_x(float z) {
     return section(z)->river;
 }
 
+/* Populate before taking a pointer into the section cache. Computing
+ * these anchors visits several rows that might share a cache index. */
+static const District *district(int region) {
+    District *d = &districts[(unsigned)region & 3];
+    if (d->ready && d->region == region) return d;
+    float base = 3600.f * region;
+    d->region = region;
+    d->ready = true;
+    d->rescue_x = world_trail(base + 82).x + 6;
+    float z = base + 132;
+    float ford = world_ford_z(z);
+    if (fabsf(ford - z) < 28) z = ford + (ford < z ? 28 : -28);
+    TrailPoint road = world_trail(z);
+    /* Keep the portal on the uphill side in narrow parts of the valley. */
+    float east = larger(world_trail(z - 12).x, world_trail(z + 12).x) + 16;
+    float west = smaller(world_pass(z - 12).x, world_pass(z + 12).x) - 16;
+    float x =
+        world_river_x(z) - road.x > 78 ? larger(road.x + 30, east) : smaller(world_pass(z).x - 30, west);
+    d->sites[SITE_MINE] = (Site){x, z};
+    d->mine_y = road.height;
+
+    /* The 96 m bends are offset by half a period in alternate regions. */
+    float bend = base + ((region & 1) ? 48 : 0);
+    z = bend + 1248;
+    d->sites[SITE_TOWER] = (Site){world_spur(z).x - 13, z};
+    z = bend + 2208;
+    if (fabsf(world_ford_z(z) - z) < 32) z += 96;
+    d->sites[SITE_CAVE] = (Site){world_trail(z).x, z};
+    z = base + 2976;
+    road = world_trail(z);
+    d->sites[SITE_CAMP] = (Site){road.x - 24, z};
+    d->camp_y = road.height;
+    ford = return_ford(region);
+    z = ford - BRIDGE_UPSTREAM;
+    d->junction = world_trail(z);
+    d->sites[SITE_BRIDGE] = (Site){world_river_x(z), z};
+    z = ford - 68;
+    d->sites[SITE_FALLS] = (Site){world_river_x(z) + 48, z};
+    return d;
+}
+
+Site site_at(int kind, int region) {
+    if ((unsigned)kind >= SITE_COUNT) return (Site){0};
+    return district(region)->sites[kind];
+}
+
+/* Hold the track clear of the railing at the turn and straight through
+ * the falls pullout, even when the river doubles back on those rows. */
+static float bank_track(const Site *p, float river, float z) {
+    float turn = fade((fabsf(z - p[SITE_BRIDGE].z) - 6) / 18);
+    float bend = fade((fabsf(z - p[SITE_FALLS].z) - 13) / 16);
+    float x = mix(p[SITE_BRIDGE].x, river, turn) + 36;
+    return mix(p[SITE_FALLS].x - 12, x, bend);
+}
+
+bool world_reserved(float x, float z) {
+    const District *d = district(cell(z / 3600));
+    const Site *p = d->sites;
+    if (fabsf(z - (d->region * 3600.f + 82)) < 4 && fabsf(x - d->rescue_x) < 4) return true;
+    if (z > p[SITE_MINE].z - 21 && z < p[SITE_MINE].z + 14 && fabsf(x - p[SITE_MINE].x) < 14)
+        return true;
+    if (fabsf(z - p[SITE_TOWER].z) < 9 && fabsf(x - p[SITE_TOWER].x) < 12) return true;
+    if (fabsf(z - p[SITE_CAVE].z) < 14 && fabsf(x - p[SITE_CAVE].x) < 22) return true;
+    float camp = x - p[SITE_CAMP].x;
+    if (fabsf(z - p[SITE_CAMP].z) < 7 && camp > -7 && camp < 24) return true;
+    if (fabsf(z - p[SITE_FALLS].z) < 16 && fabsf(x - p[SITE_FALLS].x) < 20) return true;
+    float run = z - p[SITE_BRIDGE].z;
+    if (fabsf(run) < 7 && x > d->junction.x - 3 && x < p[SITE_BRIDGE].x + 49) return true;
+    return run > -5 && run < BRIDGE_UPSTREAM && fabsf(x - bank_track(p, world_river_x(z), z)) < 7;
+}
+
 /* The valley has a common water datum. Render the same plane through
  * depressions in the high country to reveal small outlying lakes. */
 float world_water(float x, float z) {
@@ -284,8 +382,47 @@ static float highlands(float x, float z, float spur, float rib, float shelf, flo
     return 70 + 435 * ridge + 22 * spur + 9 * rib + 4 * shelf + 46 * ridge * ridge * ridge * buttress;
 }
 
-static inline float surface(float x, float z, WorldSample *material) {
+/* Grade a haul road down to the bridge and a narrow turning shelf above
+ * the far bank. The top of the trestle is a separate driving surface so
+ * the water and the two sets of pilings remain visible underneath. */
+static float river_loop(const District *d, const Section *s, float x, float z, float h,
+                        WorldSample *material, bool deck) {
+    Site p = d->sites[SITE_BRIDGE];
+    float run = z - p.z, side = fabsf(run), span = fabsf(x - p.x);
+    float margin = BRIDGE_LENGTH * .5f;
+    if (deck && side <= BRIDGE_WIDTH * .5f && span <= margin) {
+        if (material) *material = (WorldSample){BRIDGE_HEIGHT, 1, 0, .35f};
+        return BRIDGE_HEIGHT;
+    }
+    float track = 0;
+    if (side < 20 && x < p.x + 64 && x > s->road.x + 7) {
+        float weight = (1 - fade((side - 5) / 15)) * fade((x - s->road.x - 7) / 9);
+        float entry = d->junction.x + 9;
+        float t = unit((x - entry) / (p.x - margin - entry));
+        float y = mix(d->junction.height, BRIDGE_HEIGHT, mix(t, ease(t), .60f));
+        if (x > p.x) weight *= 1 - fade((span - 43) / 21);
+        if (span < margin) y = mix(BRIDGE_HEIGHT, -3.2f, fade((margin - span) / 14));
+        h = mix(h, y, weight);
+        if (span >= margin) track = 1 - fade((side - 1.8f) / 1.8f);
+    }
+    if (run > -6 && run < BRIDGE_UPSTREAM - 10 && x > s->river) {
+        float lane = fabsf(x - bank_track(d->sites, s->river, z));
+        float k = fade((run + 6) / 12) * fade((BRIDGE_UPSTREAM - 10 - run) / 22);
+        h = mix(h, BRIDGE_HEIGHT, k * (1 - fade((lane - 5) / 8)));
+        track = larger(track, k * .7f * (1 - fade((lane - 1.5f) / 2)));
+        Site falls = d->sites[SITE_FALLS];
+        float pad = larger(fabsf(x - falls.x), fabsf(z - falls.z));
+        h = mix(h, BRIDGE_HEIGHT, 1 - fade((pad - 10) / 10));
+    }
+    if (material && track > 0) material->trail = larger(material->trail, track);
+    return h;
+}
+
+static inline float surface(float x, float z, WorldSample *material, bool deck) {
+    const District *sites = district(cell(z / 3600));
     const Section *s = section(z);
+    float run = z - sites->sites[SITE_BRIDGE].z;
+    bool loop = run > -20 && run < BRIDGE_UPSTREAM - 10;
     float dx = x - s->road.x;
     float d = fabsf(dx);
     float across = d * s->across;
@@ -295,7 +432,8 @@ static inline float surface(float x, float z, WorldSample *material) {
             material->trail = material->rock = 0;
             material->moisture = 1;
         }
-        return mix(-3.2f, -0.30f, s->ford) * fade(-bank * 0.105f);
+        float h = mix(-3.2f, -0.30f, s->ford) * fade(-bank * 0.105f);
+        return loop ? river_loop(sites, s, x, z, h, material, deck) : h;
     }
 
     /* Project the grade along the tangent to avoid side slope on traverses.
@@ -396,15 +534,31 @@ static inline float surface(float x, float z, WorldSample *material) {
         material->moisture = unit(0.51f - 0.38f * spur + 0.30f * rib + 0.18f * shelf + 0.13f * grit +
                                   0.4f * (1 - fade(bank * 0.021f)));
     }
-    return h;
+    Site mine = sites->sites[SITE_MINE], camp = sites->sites[SITE_CAMP];
+    if (fabsf(z - mine.z) < 18 && d > 7) {
+        float pad = larger(fabsf(x - mine.x), fabsf(z - mine.z));
+        float k = (1 - fade((pad - 11) / 7)) * fade((d - 7) / 7);
+        h = mix(h, sites->mine_y, k);
+    }
+    if (fabsf(z - camp.z) < 14 && d > 7) {
+        float pad = larger(fabsf(x - camp.x), fabsf(z - camp.z));
+        h = mix(h, sites->camp_y, (1 - fade((pad - 6) / 8)) * fade((d - 7) / 6));
+    }
+    return loop ? river_loop(sites, s, x, z, h, material, deck) : h;
 }
 
 float world_height(float x, float z) {
-    return surface(x, z, 0);
+    return surface(x, z, 0, true);
 }
 
 WorldSample world_sample(float x, float z) {
     WorldSample value;
-    value.height = surface(x, z, &value);
+    value.height = surface(x, z, &value, true);
+    return value;
+}
+
+WorldSample world_ground_sample(float x, float z) {
+    WorldSample value;
+    value.height = surface(x, z, &value, false);
     return value;
 }

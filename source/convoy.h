@@ -2,7 +2,7 @@
 #include "drive.h"
 #include "net.h"
 
-#define HITCH_REACH 23.f
+#include "rig.h"
 /* Each driver advances only their own truck. Snapshots carry intent as
  * well as motion, so a stationary truck can be pushed or winched. */
 typedef struct {

@@ -1,6 +1,7 @@
 #include "convoy.h"
 #include "model.h"
 #include "net_protocol.h"
+#include "rig.h"
 #include "world.h"
 #include <assert.h>
 #include <math.h>
@@ -79,12 +80,48 @@ static void check_mesh(const Truck *sent, const NetPose *target) {
     static Vtx local[MODEL_CAP], remote[MODEL_CAP];
     Truck peer;
     convoy_truck(&peer, target);
+    assert(peer.rig == sent->rig && peer.kit == sent->kit && peer.locks == sent->locks);
+    for (int i = 0; i < 4; ++i)
+        assert(fabsf(remainderf(peer.phase[i] - sent->phase[i], 2 * pi)) < .000051f);
     int n = truck_model(local, sent, false, false);
     assert(n > 0 && truck_model(remote, &peer, true, false) == n);
     for (int i = 0; i < n; i++) {
         float dx = local[i].x - remote[i].x, dy = local[i].y - remote[i].y,
               dz = local[i].z - remote[i].z;
         assert(dx * dx + dy * dy + dz * dz < .002f * .002f);
+    }
+}
+
+/* Force different slip at all four wheels, near the spring stops and at
+ * wrap boundaries. Include every configuration on one live link. */
+static void equipment(void) {
+    Driver driver, viewer;
+    start(&driver, true, 0, 0, .812f);
+    start(&viewer, false, 0, 12, 0);
+    Truck *t = &driver.truck;
+    t->lights = true;
+    t->pitch = .575f;
+    t->roll = -2.135f;
+    t->spin = 5.142f;
+    for (int i = 0; i < 4; i++) {
+        t->spring[i] = i & 1 ? -.205f : .265f;
+        t->phase[i] = pi - i * 2.09f;
+    }
+    for (int rig = 0; rig < RIG_COUNT; rig++) {
+        t->rig = rig;
+        for (int kit = 0; kit < 16; kit++) {
+            t->kit = kit;
+            t->steer = kit & KIT_TYRES ? .01f : -.74623f;
+            for (int locks = 0; locks <= 2; locks++) {
+                t->locks = locks;
+                trail_step(&driver.link, 1.f / 15);
+                NetPose pose = convoy_pose(&driver.hitch, t, false, true, false);
+                assert(trail_send(&driver.link, driver.packet, &pose));
+                assert(trail_receive(&viewer.link, driver.packet, sizeof driver.packet));
+                check_mesh(t, &viewer.link.target);
+                check_mesh(t, &viewer.link.shown);
+            }
+        }
     }
 }
 
@@ -216,15 +253,30 @@ static void release(void) {
     assert(a.truck.winching);
 }
 
+static void long_winch(void) {
+    Driver a, b;
+    for (int rack = 0; rack < 2; ++rack) {
+        start(&a, false, 0, -14, 0);
+        start(&b, true, 0, 14, 0);
+        if (rack) a.truck.kit = KIT_RACK;
+        for (int i = 0; i < 30; i++)
+            tick(&a, coast, &b, coast, 30);
+        for (int i = 0; i < 15; i++)
+            tick(&a, winch, &b, coast, 30);
+        assert(a.hitch.towing == rack && b.hitch.towed == rack);
+    }
+}
 int main(void) {
     world_init(71, true);
     world_warm(0, 0);
+    equipment();
     for (int hz = 15; hz <= 60; hz *= 2)
         for (int guest = 0; guest < 2; guest++)
             for (int type = REAR; type <= MISS; type++)
                 for (int drag = 0; drag < 2; drag++)
                     impact(hz, guest, type, drag);
     release();
+    long_winch();
     river();
     /* Valley and alpine boulders from test_rocks, including a rebased mesh. */
     const float rocks[][2] = {{57.072144f, 31.997681f}, {-724.063110f, 1144.769897f}};
@@ -241,6 +293,7 @@ int main(void) {
                     rescue(hz, guest, x, z, turns * .5f * pi);
     }
     world_free();
-    puts("60 paired collision and clearance checks, peer wheels, 36 boulder rescues, river tow and "
+    puts("60 paired collision and clearance checks, 144 truck setups, peer wheels, 36 boulder rescues, "
+         "river tow and "
          "release passed");
 }

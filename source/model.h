@@ -1,7 +1,7 @@
 #pragma once
 #include "mesh.h"
 #include "drive.h"
-#define MODEL_CAP 3000
+#define MODEL_CAP 3600
 #define SKY_CAP 1800
 int truck_model(Vtx *v, const Truck *truck, bool blue, bool ping);
 int tow_model(Vtx *v, int n, const Truck *a, const Truck *b);

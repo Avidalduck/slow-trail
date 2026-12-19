@@ -1,4 +1,5 @@
 #include "net_protocol.h"
+#include "rig.h"
 
 #include <float.h>
 #include <math.h>
@@ -10,10 +11,10 @@ _Static_assert(sizeof(float) == 4 && FLT_MANT_DIG == 24 && FLT_MAX_EXP == 128,
 static const float pi = 3.14159265358979323846f;
 static const float interval = 1.0f / 15.0f;
 static const float contact_limit = .25f;
-static const float wheel_radius = .42f;
 enum {
     MOTION_FLAGS = NET_TOW | NET_GAS | NET_REVERSE,
-    ALL_FLAGS = MOTION_FLAGS | NET_FIXED | NET_STAGING | NET_WRECK | NET_LIGHTS
+    ALL_FLAGS = MOTION_FLAGS | NET_FIXED | NET_STAGING | NET_WRECK | NET_LIGHTS | NET_UNGROUNDED,
+    ALL_KIT = KIT_TYRES | KIT_LIFT | KIT_RACK | KIT_CARGO
 };
 
 // Little endian wire format, independent of compiler padding and alignment.
@@ -21,7 +22,9 @@ enum {
 // with a CRC. Snapshots append guest ID, sequence, sender role, ping flag,
 // five binary32 values (x, y, z, yaw, speed), pitch and roll, signed lateral
 // speed in 1/128 m/s units, flags, warp counter, binary32 day, signed
-// steering, wheel phase, four 2 mm spring positions (110 = neutral), CRC.
+// steering, spin, four 2 mm spring positions (110 = neutral), four signed
+// angle offsets, rig/locks (low/high nibble), kit, journey (16-bit serial
+// and signed region, then job, stage, actor, progress, awards, actions), CRC.
 static void put16(uint8_t *dst, uint16_t value) {
     dst[0] = (uint8_t)value;
     dst[1] = (uint8_t)(value >> 8);
@@ -135,9 +138,15 @@ static bool within(float v, float limit) {
 }
 
 static bool sane(const NetPose *pose) {
+    const Journey *j = &pose->trip;
+    if (pose->rig >= RIG_COUNT || (pose->kit & ~ALL_KIT) || pose->locks > 2 || j->region < -3000 ||
+        j->region > 3000 || j->job >= JOB_COUNT || (j->stage > 3 && j->stage != JOB_DONE) ||
+        j->actor > 2 || j->awards > 31 || (j->actions & ~(ACTION_PULL | ACTION_PHOTO)))
+        return false;
     // Allow a little headroom around the physical stops (-205 to +265 mm).
     for (int i = 0; i < 4; ++i)
-        if (!within(pose->spring[i], .27f) || pose->spring[i] < -.21f) return false;
+        if (!within(pose->spring[i], .27f) || pose->spring[i] < -.21f || !within(pose->phase[i], 1e7f))
+            return false;
     return within(pose->x, 1e7f) && within(pose->y, 1e7f) && within(pose->z, 1e7f) &&
            within(pose->yaw, 1e7f) && within(pose->speed, 200.0f) && within(pose->slide, 200.f) &&
            within(pose->pitch, 1e7f) && within(pose->roll, 1e7f) && !(pose->flags & ~ALL_FLAGS) &&
@@ -163,7 +172,7 @@ bool trail_contact(const TrailLink *link, NetPose *out) {
     float fx = sinf(out->yaw), fz = cosf(out->yaw);
     out->x += dt * (fx * out->speed + fz * out->slide);
     out->z += dt * (fz * out->speed - fx * out->slide);
-    out->spin = wrap(out->spin + dt * out->speed / wheel_radius);
+    out->spin = wrap(out->spin + dt * out->speed / tyre_radius(out->kit));
     return true;
 }
 
@@ -171,7 +180,7 @@ bool trail_contact(const TrailLink *link, NetPose *out) {
 // shortest arc between samples would make a forward-moving truck reverse
 // its wheels. Integrate signed speed and blend only the residual error.
 static float spin_step(float shown, const NetPose *target, float age, float dt, float blend) {
-    float rate = target->speed / wheel_radius;
+    float rate = target->speed / tyre_radius(target->kit);
     float step = rate * dt;
     float predicted = wrap(shown + step);
     float error = wrap(target->spin + rate * age - predicted);
@@ -196,6 +205,7 @@ void trail_step(TrailLink *link, float dt) {
     // cable or a spinning wheel on a ghost truck.
     if (link->age > contact_limit) {
         stop_motion(p);
+        p->trip.actions = 0;
         return;
     }
     float a = 1.0f - expf(-18.0f * dt);
@@ -208,8 +218,10 @@ void trail_step(TrailLink *link, float dt) {
     p->speed += (q->speed - p->speed) * a;
     p->slide += (q->slide - p->slide) * a;
     p->steer += (q->steer - p->steer) * a;
-    for (int i = 0; i < 4; ++i)
+    for (int i = 0; i < 4; ++i) {
         p->spring[i] += (q->spring[i] - p->spring[i]) * a;
+        p->phase[i] = blend_angle(p->phase[i], q->phase[i], a);
+    }
     if (!(q->flags & (NET_FIXED | NET_STAGING))) p->spin = spin_step(p->spin, q, link->age, dt, a);
 }
 
@@ -223,11 +235,16 @@ bool trail_send(TrailLink *link, uint8_t *dst, const NetPose *local) {
     if ((link->host && !link->visible) || !sane(local)) return false;
     NetPose pose = *local;
     if (pose.flags & (NET_FIXED | NET_STAGING)) stop_motion(&pose);
-    // Transmit state changes immediately, including a release of the winch.
-    if (link->send_in > 0.0f && pose.flags == link->sent_flags && pose.warp == link->sent_warp)
+    // Send both edges of an action immediately. Continuous motion and
+    // progress still update at the normal snapshot rate.
+    const Journey *j = &pose.trip, *last = &link->sent_trip;
+    if (link->send_in > 0.0f && pose.flags == link->sent_flags && pose.warp == link->sent_warp &&
+        j->serial == last->serial && j->stage == last->stage && j->actions == last->actions &&
+        j->awards == last->awards)
         return false;
     link->sent_flags = pose.flags;
     link->sent_warp = pose.warp;
+    link->sent_trip = *j;
 
     link->send_in = fminf(link->send_in, 0.f) + interval;
     if (link->send_in <= 0.0f) link->send_in = interval;
@@ -249,9 +266,21 @@ bool trail_send(TrailLink *link, uint8_t *dst, const NetPose *local) {
     put32(dst + 48, bits(pose.day));
     put16(dst + 52, (uint16_t)lroundf(pose.steer * 32767.f));
     put16(dst + 54, pack_angle(pose.spin));
-    for (int i = 0; i < 4; ++i)
+    for (int i = 0; i < 4; ++i) {
         dst[56 + i] = (uint8_t)(110 + lroundf(pose.spring[i] * 500.f));
-    put32(dst + 60, crc32(dst, 60));
+        put16(dst + 60 + 2 * i, pack_angle(pose.phase[i]));
+    }
+    dst[68] = pose.rig | (pose.locks << 4);
+    dst[69] = pose.kit;
+    put16(dst + 70, j->serial);
+    put16(dst + 72, (uint16_t)j->region);
+    dst[74] = j->job;
+    dst[75] = j->stage;
+    dst[76] = j->actor;
+    dst[77] = j->progress;
+    dst[78] = j->awards;
+    dst[79] = j->actions;
+    put32(dst + 80, crc32(dst, 80));
     return true;
 }
 
@@ -270,23 +299,35 @@ bool trail_receive(TrailLink *link, const uint8_t *data, size_t size) {
         if (!ahead || ahead >= 0x8000u) return false;
     }
 
-    NetPose pose = {read_float(data + 20),
-                    read_float(data + 24),
-                    read_float(data + 28),
-                    read_float(data + 32),
-                    read_float(data + 36),
-                    data[19] != 0,
-                    read_angle(data + 40),
-                    read_angle(data + 42),
-                    signed16(data + 44) / 128.f,
-                    data[46],
-                    data[47],
-                    read_float(data + 48),
-                    signed16(data + 52) / 32767.f,
-                    read_angle(data + 54),
-                    {0}};
-    for (int i = 0; i < 4; ++i)
+    NetPose pose = {.x = read_float(data + 20),
+                    .y = read_float(data + 24),
+                    .z = read_float(data + 28),
+                    .yaw = read_float(data + 32),
+                    .speed = read_float(data + 36),
+                    .ping = data[19] != 0,
+                    .pitch = read_angle(data + 40),
+                    .roll = read_angle(data + 42),
+                    .slide = signed16(data + 44) / 128.f,
+                    .flags = data[46],
+                    .warp = data[47],
+                    .day = read_float(data + 48),
+                    .steer = signed16(data + 52) / 32767.f,
+                    .spin = read_angle(data + 54),
+                    .rig = data[68] & 15,
+                    .locks = data[68] >> 4,
+                    .kit = data[69],
+                    .trip = {.serial = get16(data + 70),
+                             .region = signed16(data + 72),
+                             .job = data[74],
+                             .stage = data[75],
+                             .actor = data[76],
+                             .progress = data[77],
+                             .awards = data[78],
+                             .actions = data[79]}};
+    for (int i = 0; i < 4; ++i) {
         pose.spring[i] = (data[56 + i] - 110) / 500.f;
+        pose.phase[i] = read_angle(data + 60 + 2 * i);
+    }
     if (!sane(&pose) || !within(pose.yaw, pi)) return false;
     if (pose.flags & (NET_FIXED | NET_STAGING)) stop_motion(&pose);
 
@@ -294,6 +335,7 @@ bool trail_receive(TrailLink *link, const uint8_t *data, size_t size) {
     float dx = pose.x - link->shown.x, dy = pose.y - link->shown.y;
     float dz = pose.z - link->shown.z;
     if (!link->visible || link->age > contact_limit || pose.warp != link->shown.warp ||
+        pose.rig != link->shown.rig || pose.kit != link->shown.kit ||
         ((pose.flags ^ link->shown.flags) & (NET_STAGING | NET_FIXED)) ||
         dx * dx + dy * dy + dz * dz > 25.0f * 25.0f)
         link->shown = pose;
@@ -308,6 +350,8 @@ bool trail_receive(TrailLink *link, const uint8_t *data, size_t size) {
     }
     link->shown.ping = pose.ping;
     link->shown.flags = pose.flags;
+    link->shown.locks = pose.locks;
+    link->shown.trip = pose.trip;
     // Keep the clock exact through midnight and skips after a cabin rest.
     link->shown.day = pose.day;
     link->target = pose;

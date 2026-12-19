@@ -2,6 +2,7 @@
 #define SLOW_TRAIL_TERRAIN_H
 
 #include <stdint.h>
+#include <stdbool.h>
 
 /* Coordinates are in metres. Y is up, +Z follows the route at the origin.
  * The sampler has no chunk boundaries. Use the same seed for drawing and
@@ -28,6 +29,10 @@ TrailPoint world_spur(float z);
 TrailPoint nearest_trail(float x, float z);
 WorldSample world_sample(float x, float z);
 float world_height(float x, float z);
+/* The rendered riverbed continues uninterrupted underneath the bridge.
+ * Driving and the dashboard use world_sample, including the deck. */
+WorldSample world_ground_sample(float x, float z);
+bool world_reserved(float x, float z);
 float world_river_x(float z);
 float world_water(float x, float z);
 /* The nearest shallow crossing spans both banks at this z. */

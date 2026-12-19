@@ -3,7 +3,7 @@
 #include "net.h"
 #include <stddef.h>
 
-enum { TRAIL_VERSION = 3, TRAIL_BEACON_SIZE = 16, TRAIL_PACKET_SIZE = 64 };
+enum { TRAIL_VERSION = 4, TRAIL_BEACON_SIZE = 16, TRAIL_PACKET_SIZE = 84 };
 
 typedef struct {
     uint32_t seed, id;
@@ -14,6 +14,7 @@ typedef struct {
     uint32_t guest, departed;
     uint16_t sent, received;
     uint8_t sent_flags, sent_warp;
+    Journey sent_trip;
     bool host, visible, received_once;
     float age, send_in, ping_left;
     NetPose target, shown;

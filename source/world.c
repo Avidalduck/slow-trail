@@ -1,4 +1,5 @@
 #include "world.h"
+#include "surface.h"
 #include "wildlife.h"
 #include <math.h>
 #include <stdlib.h>
@@ -12,7 +13,7 @@
 
 #define TREE_MAX 7
 #define ROCK_MAX 4
-#define ROCK_REACH 3.8f /* 2.66 m radius + .61 m shear + .46 m tyre corner */
+#define ROCK_REACH 3.8f /* 2.66 m radius + .61 m shear + .50 m tyre corner */
 #define ROCK_SINK .18f
 #define ROCK_BURIAL .08f
 #define SCRATCH_MAX 3000
@@ -62,7 +63,10 @@ static int left[LAYERS], bottom[LAYERS], levels, pending, triangles, clipped;
 static float origin_x, origin_z, g_px, g_pz, g_home_x, g_home_z;
 static Vtx scratch[SCRATCH_MAX], *life;
 static const Vtx *photo_peer;
-static int peer_vertices;
+static int peer_vertices,site_vertices,wreck_vertices;
+static const Vtx *photo_sites,*photo_wreck;
+void world_photo_sites(const Vtx *mesh,int n){photo_sites=mesh;site_vertices=n;}
+void world_photo_wreck(const Vtx *mesh,int n){photo_wreck=mesh;wreck_vertices=n;}
 static bool rendered;
 static Cabin g_cabins[MAX_CABINS];
 static int g_cabin_count;
@@ -292,7 +296,7 @@ static int props(Chunk *s, int n, float ox, float oz, int level) {
                 float near_x = world_trail(near_z).x - 11;
                 if ((fabsf(z - world_ford_z(z)) < 10 && x >= world_trail(z).x - 2 &&
                      x <= world_river_x(z) + 65) ||
-                    a.trail > 0 || y < .7f || (fabsf(x - near_x) < 4 && fabsf(z - near_z) < 4))
+                    world_reserved(x,z) || a.trail > 0 || y < .7f || (fabsf(x - near_x) < 4 && fabsf(z - near_z) < 4))
                     continue;
                 int placed_animal = 0;
                 if (i == 0 && level == 0 && y > 1.f && y < 195) {
@@ -350,13 +354,25 @@ typedef struct {
 static Point grid[CHUNK_N + 1][CHUNK_N + 1];
 
 static Point sample(float x, float z, int level) {
-    WorldSample a = world_sample(x, z);
+    WorldSample a = world_ground_sample(x, z);
+    SurfaceKind ground = surface_ground(a);
     Color meadow = mix((Color){.78f, .68f, .37f}, (Color){.24f, .48f, .31f}, a.moisture);
     Color stone = mix((Color){.55f, .48f, .43f}, (Color){.34f, .39f, .46f}, a.moisture);
     Color c = mix(meadow, stone, sat(a.rock * 1.4f - .23f));
-    c = mix(c, (Color){.94f, .95f, .93f}, sat((a.height - 262) * .015f + (a.moisture - .5f) * 1.2f));
-    if (a.height < 2) c = mix((Color){.78f, .71f, .53f}, c, sat(a.height * .5f));
-    if (level < 3) c = mix(c, (Color){.76f, .52f, .32f}, a.trail * (1 - .16f * level));
+    /* The same seeded patches drive the tyres. Vertex interpolation softens
+     * their edges while the exposed gravel and river bars stay legible. */
+    if (ground == SURF_MUD)
+        c = mix((Color){.43f, .30f, .20f}, (Color){.29f, .20f, .16f}, sat((a.moisture - .76f) * 4));
+    else if (ground == SURF_SAND)
+        c = mix((Color){.92f, .79f, .51f}, (Color){.78f, .68f, .50f}, a.moisture);
+    else if (ground == SURF_ROCK)
+        c = stone;
+    float snow = sat(surface_snow(a));
+    c = mix(c, (Color){.94f, .95f, .93f}, snow);
+    if (level < 3) {
+        Color track = mix((Color){.76f, .52f, .32f}, (Color){.74f, .78f, .81f}, snow);
+        c = mix(c, track, a.trail * (1 - .16f * level));
+    }
     return (Point){x, a.height, z, c};
 }
 static int triangle(int n, Point a, Point b, Point c, float dx, float dz, float step, float facet) {
@@ -734,6 +750,8 @@ static void draw_tile(const View *v, int l, int x, int z) {
 }
 void world_draw(float cx, float cz, float fx, float fz, float far_plane, float time, Submit submit) {
     world_photo_peer(NULL, 0);
+    world_photo_sites(NULL,0);
+    world_photo_wreck(NULL,0);
     View view = {cx, cz, fx, fz, far_plane, submit};
     triangles = 0;
     int l = levels - 1;
@@ -765,17 +783,22 @@ static inline float tread_distance(float x, float z, float fx, float fz, float i
     return fmaxf(c, fmaxf(a, b));
 }
 
-static float tyre_contact(const Rock *r, float dx, float dz, float ground, float fx, float fz) {
-    /* Only close rocks reach this loop. At each rolling offset u the
-     * underside of the tyre rises .42 - sqrt(.42^2 - u^2) from its bottom. */
-    static const float rise[] = {0, .007689f, .031670f, .075326f, .147971f, .291938f};
+static float tyre_contact(const Rock *r, float dx, float dz, float ground, float fx, float fz,
+                          float radius) {
+    /* Tabulate R - sqrt(R^2 - u^2) for both tyres. Shared offsets keep a
+     * larger tyre from missing a narrow peak reached by the stock tread. */
+    static const float offset[] = {0, .08f, .16f, .24f, .32f, .40f, .46f};
+    static const float stock[] = {0, .007689f, .031670f, .075326f, .147971f, .291938f};
+    static const float large[] = {0, .006859f, .028072f, .065896f, .125762f, .223221f, .373563f};
+    const float *rise = radius > .42f ? large : stock;
+    int end = radius > .42f ? 6 : 5;
     if (r->inv_width > 0) {
         /* Sample both edges and the middle of the tread. Alpine heights
          * already follow the ground beneath the wheel. */
         float best = 0;
         if (fx == 0 && fz == 0) return 0;
-        for (int i = -5; i <= 5; i++) {
-            float u = i * .08f;
+        for (int i = -end; i <= end; i++) {
+            float u = i < 0 ? -offset[-i] : offset[i];
             for (int j = -1; j <= 1; j++) {
                 float v = j * .165f;
                 float y = outcrop_height(r, dx + u * fx + v * fz, dz + u * fz - v * fx);
@@ -791,8 +814,9 @@ static float tyre_contact(const Rock *r, float dx, float dz, float ground, float
     if (peak <= 0 || span == 0) return 0;
     float inv_span = 1.f / span, slope = r->h / r->w;
     float support = 0;
-    for (int i = -5; i <= 5; ++i) {
-        float u = i * .08f, x = dx + u * fx, z = dz + u * fz;
+    for (int i = -end; i <= end; ++i) {
+        float u = i < 0 ? -offset[-i] : offset[i];
+        float x = dx + u * fx, z = dz + u * fz;
         float d = tread_distance(x, z, fx, fz, inv_span);
         if (d >= r->w) continue;
         float y = peak - d * slope;
@@ -815,7 +839,7 @@ static float tyre_contact(const Rock *r, float dx, float dz, float ground, float
     return support;
 }
 
-static float rock_contact(float x, float z, bool tyre, float ground, float fx, float fz) {
+static float rock_contact(float x, float z, float radius, float ground, float fx, float fz) {
     /* A tyre can touch a rock centred across a tile seam. Look up only the
      * one to four overlapping slots and reject stale entries while streaming. */
     int x0 = (int)floorf((x - ROCK_REACH) / CHUNK_WORLD);
@@ -830,10 +854,10 @@ static float rock_contact(float x, float z, bool tyre, float ground, float fx, f
             for (int i = 0; i < s->rock_count; ++i) {
                 const Rock *r = &s->rocks[i];
                 float dx = x - r->x, dz = z - r->z;
-                if (tyre) {
-                    /* A .42 m rolling radius and .165 m half-width fit in .46 m. */
-                    if (fabsf(dx) < r->w + .46f && fabsf(dz) < r->w + .46f)
-                        lift = fmaxf(lift, tyre_contact(r, dx, dz, ground, fx, fz));
+                if (radius > 0) {
+                    /* A .47 m rolling radius and .165 m half-width fit in .50 m. */
+                    if (fabsf(dx) < r->w + .50f && fabsf(dz) < r->w + .50f)
+                        lift = fmaxf(lift, tyre_contact(r, dx, dz, ground, fx, fz, radius));
                 } else {
                     if (r->inv_width > 0) {
                         if (fabsf(dx) < r->w && fabsf(dz) < r->w)
@@ -851,11 +875,15 @@ static float rock_contact(float x, float z, bool tyre, float ground, float fx, f
 }
 
 float world_rock_lift(float x, float z) {
-    return rock_contact(x, z, false, 0, 0, 0);
+    return rock_contact(x, z, 0, 0, 0, 0);
+}
+
+float world_tyre_lift_sized(float x, float z, float ground, float fx, float fz, float radius) {
+    return rock_contact(x, z, radius, ground, fx, fz);
 }
 
 float world_tyre_lift(float x, float z, float ground, float fx, float fz) {
-    return rock_contact(x, z, true, ground, fx, fz);
+    return world_tyre_lift_sized(x, z, ground, fx, fz, .42f);
 }
 
 static int species_id(int kind) {
@@ -880,6 +908,7 @@ int world_animal_count(void) {
 bool world_animal_flying(int kind) {
     return kind == SONGBIRD || kind == NIGHT_OWL || kind == BALD_EAGLE || kind == GREAT_BLUE_HERON;
 }
+bool world_animal_rare(int kind) {return wariness(species_id(kind))>=WILD_RARE;}
 bool world_animal_secret(int kind) {
     return wariness(species_id(kind)) == WILD_LEGENDARY;
 }
@@ -969,7 +998,9 @@ static bool clear_shot(Lens *lens, const Sighting *target, Joint ray, float dept
      * and extremities. Never hold a VBO pointer past this frame. */
     if (lens->blocker && obstructs(lens->blocker->vbo, lens->blocker->n, eye, ray, near)) return false;
     if (lens->drawn) {
-        if (obstructs(photo_peer, peer_vertices, eye, ray, near)) return false;
+        if (obstructs(photo_peer, peer_vertices, eye, ray, near) ||
+            obstructs(photo_sites, site_vertices, eye, ray, near) ||
+            obstructs(photo_wreck, wreck_vertices, eye, ray, near)) return false;
         /* Test only animals close to the shot line. */
         for (int i = 0; i < seen.count; ++i) {
             const Sighting *other = &seen.animal[i];

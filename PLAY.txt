@@ -1,4 +1,4 @@
-SLOW TRAIL   /   ALPINE CONVOY
+SLOW TRAIL   /   EXPEDITIONS
 New Nintendo 3DS, New Nintendo 3DS XL and New Nintendo 2DS XL
 
 INSTALL OR UPDATE
@@ -20,6 +20,8 @@ Select in low           Toggle crawl. Hold A for a slow approach
 D-pad Right / Left      Drag brake on (HOLD) / off (FREE)
 Hold Y                  Winch a partner or pull yourself toward a tree
 X                       Reset on a nearby trail
+Tap AUTO by the speed   Lock rear, then both axles, then back to AUTO
+Tap Trips / Start, Left  Expeditions, Garage and Atlas
 Tap Lights              Toggle headlights
 Tap Horn / Honk         Sound the horn. Your partner hears it too
 
@@ -30,6 +32,33 @@ ZL / ZR                 Zoom in / out
 Start                   Pause. Press A, B or Start to resume
 Start then Select       Toggle the performance display
 Start then X            Save and quit. Guests keep their solo autosave
+
+EXPEDITIONS
+Tap Trips or press Start then Left. L/R switches tabs. Pick a row with
+Up/Down or a tap. A confirms, B closes. In a convoy the host chooses
+the job. Follow the gold pin. Choosing Free drive ends the active job.
+
+Supply run       Stop at the marked cabin to load, then at the mine.
+                 Use low before the road turns away from the portal.
+                 If a guest leaves with the crate, reload at the cabin.
+Roadside rescue  Park 4 to 23 m away, release the pedals and hold Y.
+                 The wreck takes priority. Release Y before retargeting.
+Survey           Cross the bridge, visit the falls, cave and wild camp.
+Portrait         Save a photo of a rare or legendary animal.
+Summit convoy    Park by the lookout. Both trucks must be there together.
+
+Both drivers earn a badge for each different trip. Gear stays with your
+handheld. In Garage use Left/Right to rotate the preview. Park to equip.
+1 badge   Scout       Quicker steering, lighter body
+2 badges  37 in tires Better loose grip, 5 cm more clearance
+3 badges  Lift        11.5 cm more clearance, watch the side lean
+4 badges  Hauler      Heavier pickup with higher engine torque
+5 badges  Roof rack   32 m cable, faster loading, more weight up high
+
+In Atlas check conditions one minute ahead at each destination.
+In free drive press A to mark one on the map. Visit all six.
+A storm in the valley can bring snow above the pass. Rain soaks the
+ground. Even after the sky clears, watch your grip on wet rock and mud.
 
 PICK A LINE
 Follow the pale road past the cabin. Look left for the first ford and
@@ -45,6 +74,9 @@ pulling, but watch the downhill side. Too much lean can roll the truck.
 HOLD slows and holds the truck when you release the pedals. Select FREE
 to coast. Hold B to brake manually on a slope.
 
+Red tires are slipping. Grey tires are unloaded. Tap the diagram to
+lock the rear axle. Tap again to lock both if a front wheel lifts.
+Return to AUTO for tighter turns. Locks cannot lift the skid plate.
 Try crawl on a boulder. Ease one front tire onto the rock, then let
 the rear tire follow. Watch the springs compress and rebound with L/R.
 If stuck, release the pedals and hold Y near a tree within 23 m.
@@ -56,7 +88,7 @@ DRIVE TOGETHER
 2. The host presses Start then Y. The guest presses Start then R.
    You can also tap Local, then Host or Join. Retry Join if needed.
    The first compatible open room is selected. No Download Play.
-3. The blue guest truck starts near the orange host. Tap Honk to call
+3. The guest starts near the host. Tap Honk to call
    your partner. Tap Meet to move your own truck near theirs.
 4. Press Start then Y to leave. The host keeps driving progress. Guests
    return to their own solo trip when leaving or losing the connection.
@@ -117,12 +149,15 @@ Start then D-pad Down opens three separate checkpoint slots.
   B                     Cancel a confirmation or go back
 Both drivers can save checkpoints. Leave local play before loading.
 Loading parks the truck with its saved gear, drag brake, lights, camps
-and time. Save your current trip to a slot first if you want to keep it.
+and time. New checkpoints include trip stage and any cargo you carry.
+Old checkpoints load in free drive. Save your current trip to a slot
+first if you want to keep it.
 
 YOUR SD CARD
 The game keeps data in /3ds/slowtrail/ (no hyphen).
   alpine.bin                Solo or host autosave
   slot1.bin to slot3.bin    Manual checkpoints
+  logbook.bin               Garage, badges, landmarks and active trip
   guide.bin                 Discoveries shared across your saves
   pic01.bmp to pic9999.bmp  Top-screen photos without shutter effects
 Previous Alpine saves still load. The original valley save.bin is

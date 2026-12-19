@@ -3,6 +3,7 @@
 // source/net_protocol.c -lm -o test_uds
 #include <3ds.h>
 #include "net_protocol.h"
+#include "rig.h"
 
 #include <assert.h>
 #include <math.h>
@@ -28,15 +29,41 @@ enum Fault {
 };
 
 static const TrailRoom room = {98765, 12};
-static const NetPose truck = {1,     2,      3,    1,      4,
-                              false, -0.65f, 2.8f, -0.5f,  NET_TOW | NET_GAS | NET_LIGHTS,
-                              13,    .75f,   1,    -2.15f, {-.205f, .265f, 0, -.093f}};
+static const NetPose truck = {.x = 1,
+                              .y = 2,
+                              .z = 3,
+                              .yaw = 1,
+                              .speed = 4,
+                              .ping = false,
+                              .pitch = -0.65f,
+                              .roll = 2.8f,
+                              .slide = -0.5f,
+                              .flags = NET_TOW | NET_GAS | NET_LIGHTS,
+                              .warp = 13,
+                              .day = .75f,
+                              .steer = 1,
+                              .spin = -2.15f,
+                              .spring = {-.205f, .265f, 0, -.093f},
+                              .rig = RIG_SCOUT,
+                              .kit = KIT_LIFT | KIT_TYRES,
+                              .locks = 2,
+                              .phase = {1.24f, -2.8f, .124f, 2.7f},
+                              .trip = {.region = 3000,
+                                       .serial = 17,
+                                       .job = JOB_RESCUE,
+                                       .stage = 1,
+                                       .actor = 2,
+                                       .actions = ACTION_PULL,
+                                       .awards = 1}};
 
 static void wheels(const NetPose *other) {
     assert(other->steer == truck.steer);
     assert(fabsf(other->spin - truck.spin) < .00005f);
-    for (int i = 0; i < 4; ++i)
+    assert(other->rig == truck.rig && other->kit == truck.kit && other->locks == truck.locks);
+    for (int i = 0; i < 4; ++i) {
         assert(fabsf(other->spring[i] - truck.spring[i]) < .00101f);
+        assert(fabsf(other->phase[i] - truck.phase[i]) < .000051f);
+    }
 }
 
 static struct {
@@ -75,6 +102,7 @@ void udsGenerateDefaultNetworkStruct(udsNetworkStruct *n, u32 id, u8 version, u8
 Result udsCreateNetwork(const udsNetworkStruct *n, const void *key, size_t bytes, udsBindContext *ctx,
                         u8 channel, u32 capacity) {
     assert(sim.initialized && !sim.bound && n->max_nodes == 2 && key && bytes > 0);
+    assert(bytes == sizeof "Slow Trail local drive v4" && !strcmp(key, "Slow Trail local drive v4"));
     assert(channel == 1 && capacity == UDS_DEFAULT_RECVBUFSIZE && ctx);
     if (sim.fault == CREATE) return -1;
     sim.bound = sim.hosted = true;
@@ -109,6 +137,7 @@ Result udsScanBeacons(void *buf, size_t size, udsNetworkScanInfo **results, size
 Result udsConnectNetwork(const udsNetworkStruct *n, const void *key, size_t bytes, udsBindContext *ctx,
                          u16 source, udsConnectionType type, u8 channel, u32 capacity) {
     assert(sim.initialized && !sim.bound && n->total_nodes == 1 && key && bytes);
+    assert(bytes == sizeof "Slow Trail local drive v4" && !strcmp(key, "Slow Trail local drive v4"));
     assert(ctx && source == UDS_HOST_NETWORKNODEID && type == UDSCONTYPE_Client);
     assert(channel == 1 && capacity == UDS_DEFAULT_RECVBUFSIZE);
     if (sim.fault == JOIN) return -1;
@@ -181,7 +210,7 @@ Result udsSendTo(u16 dest, u8 channel, u8 flags, const void *src, size_t bytes) 
 static void closed(void) {
     NetPose previous;
     assert(!net_active() && !net_is_host() && !net_remote(&previous));
-    assert(!net_contact(&previous));
+    assert(!net_contact(&previous) && !net_partner_id());
     assert(!sim.initialized && !sim.bound && !sim.hosted && !sim.joined);
     net_close(); // Repeated cleanup must be safe, including on partial failures.
 }
@@ -203,12 +232,14 @@ static void startup_failures(void) {
 
 static void host(void) {
     NetPose other;
+    NetPose welcome = truck;
+    welcome.trip.actor = welcome.trip.awards = 0;
     TrailLink guest;
     assert(net_host(123) && net_is_host() && sim.advertised.seed == 123);
     uint32_t seed = 0;
     assert(!net_host(999) && !net_join(&seed));
     net_tick(6.0f, &truck);
-    assert(net_is_host() && !sim.sends && !net_remote(&other));
+    assert(net_is_host() && !sim.sends && !net_remote(&other) && !net_partner_id());
 
     trail_start(&guest, sim.advertised, 110);
     assert(trail_send(&guest, sim.in, &truck));
@@ -220,20 +251,22 @@ static void host(void) {
     assert(!net_remote(&other) && sim.pulls - before == 8);
     sim.pending = 1;
     sim.sender = 2;
-    net_tick(0.1f, &truck);
+    net_tick(0.1f, &welcome);
     assert(net_remote(&other) && other.x == truck.x && sim.sends == 1);
+    assert(net_partner_id() == 110 && other.trip.actions == ACTION_PULL);
     wheels(&other);
     assert(net_contact(&other) && other.warp == 13 && other.flags == truck.flags);
     wheels(&other);
     assert(!net_contact(NULL) && other.slide == truck.slide);
     assert(fabsf(other.pitch - truck.pitch) < 0.00005f && fabsf(other.roll - truck.roll) < 0.00005f);
     assert(trail_receive(&guest, sim.out, sizeof sim.out));
+    assert(!guest.target.trip.awards && guest.target.trip.serial == 17);
 
     sim.paired = false;
     sim.changed = true;
     sim.pending = 1;
     net_tick(0.01f, &truck);
-    assert(net_is_host() && !net_remote(&other) && !net_contact(&other));
+    assert(net_is_host() && !net_remote(&other) && !net_contact(&other) && !net_partner_id());
     sim.paired = sim.changed = true;
     sim.pending = 1; // Queued packet from departed guest.
     net_tick(0.01f, &truck);
@@ -242,17 +275,71 @@ static void host(void) {
     NetPose staging = {.flags = NET_STAGING};
     assert(trail_send(&guest, sim.in, &staging));
     sim.pending = 1;
-    net_tick(0.1f, &truck);
+    net_tick(0.1f, &welcome);
     assert(!net_remote(&other) && !net_contact(&other));
+    assert(net_partner_id() == 111);
     assert(trail_receive(&guest, sim.out, sizeof sim.out));
+    assert(!guest.target.trip.awards);
     assert(trail_send(&guest, sim.in, &truck));
     sim.pending = 1;
     net_tick(0.1f, &truck);
     assert(net_remote(&other));
+    assert(trail_receive(&guest, sim.out, sizeof sim.out) && guest.target.trip.awards == 1);
     sim.fault = LEAVE_DURING_SEND;
     net_tick(0.1f, &truck);
     assert(net_is_host() && !net_remote(&other) && !net_contact(&other));
     sim.fault = NONE;
+    net_close();
+    closed();
+}
+
+// A one-way loss can hide the guest without a UDS leave event. Now compare
+// the original guest's next snapshot with a fresh join on the same node.
+static void rejoin(void) {
+    TrailLink first, next;
+    NetPose other;
+    NetPose welcome = truck;
+    welcome.trip.actor = welcome.trip.awards = 0;
+    assert(net_host(123));
+    sim.paired = sim.changed = true;
+    sim.sender = 2;
+    trail_start(&first, sim.advertised, 123);
+    assert(trail_send(&first, sim.in, &truck));
+    sim.pending = 1;
+    net_tick(.1f, &welcome);
+    assert(net_partner_id() == 123 && trail_receive(&first, sim.out, sizeof sim.out));
+
+    net_tick(1.6f, &truck);
+    assert(!net_remote(&other) && net_partner_id() == 123);
+    trail_step(&first, 1.7f);
+    assert(trail_send(&first, sim.in, &truck));
+    sim.pending = 1;
+    net_tick(.1f, &truck);
+    assert(net_partner_id() == 123 && trail_receive(&first, sim.out, sizeof sim.out));
+    assert(first.target.trip.awards == truck.trip.awards);
+
+    // Disconnect and rejoin between status polls. The host sees no change
+    // in the node count and the old reward is still in its local snapshot.
+    trail_start(&next, sim.advertised, 456);
+    assert(!trail_receive(&next, sim.out, sizeof sim.out));
+    assert(trail_send(&next, sim.in, &(NetPose){.flags = NET_STAGING}));
+    sim.pending = 1;
+    unsigned sends = sim.sends;
+    net_tick(1.6f, &truck);
+    assert(net_partner_id() == 456 && !net_contact(&other));
+    assert(sim.sends == sends);
+    net_tick(.01f, &welcome);
+    assert(trail_receive(&next, sim.out, sizeof sim.out));
+    assert(next.target.trip.serial == truck.trip.serial && !next.target.trip.awards &&
+           !next.target.trip.actor);
+    assert(!trail_receive(&first, sim.out, sizeof sim.out));
+
+    // Even a later sequence number cannot resurrect the departed nonce.
+    trail_step(&first, 1.7f);
+    assert(trail_send(&first, sim.in, &truck));
+    sim.pending = 1;
+    net_tick(1.6f, &truck);
+    assert(net_partner_id() == 456 && !net_remote(&other));
     net_close();
     closed();
 }
@@ -262,6 +349,7 @@ static void join(void) {
     NetPose other;
     TrailLink server;
     assert(net_join(&seed) && seed == room.seed && net_active() && !net_is_host());
+    assert(!net_partner_id());
     net_tick(0.02f, &truck);
     assert(sim.sends == 1 && !net_remote(&other));
     trail_start(&server, room, 0);
@@ -271,12 +359,14 @@ static void join(void) {
     sim.sender = UDS_HOST_NETWORKNODEID;
     net_tick(0.02f, &truck);
     assert(net_remote(&other) && other.z == truck.z && other.day == truck.day);
+    assert(other.trip.serial == 17 && other.trip.awards == 1 && other.trip.actions == ACTION_PULL);
     assert(fabsf(other.pitch - truck.pitch) < 0.00005f && fabsf(other.roll - truck.roll) < 0.00005f);
     wheels(&other);
     assert(net_contact(&other) && other.flags == truck.flags && other.day == truck.day);
     wheels(&other);
     net_tick(.26f, &truck);
     assert(net_remote(&other) && other.flags == NET_LIGHTS && !net_contact(&other));
+    assert(other.trip.awards == 1 && !other.trip.actions);
     wheels(&other);
     net_tick(1.6f, &truck);
     assert(net_active() && !net_remote(&other));
@@ -302,6 +392,7 @@ static void join(void) {
 int main(void) {
     startup_failures();
     host();
+    rejoin();
     join();
     puts("UDS transport simulation passed");
     return 0;

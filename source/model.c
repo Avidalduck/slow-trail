@@ -1,4 +1,5 @@
 #include "model.h"
+#include "rig.h"
 #include "world.h"
 #include <math.h>
 
@@ -7,17 +8,17 @@ static int box(Vtx *v, int n, float x, float y, float z, float a, float b, float
     return mesh_box(v, n, MODEL_CAP, x, y, z, a, b, c, ((rgb >> 16) & 255) / 255.f,
                     ((rgb >> 8) & 255) / 255.f, (rgb & 255) / 255.f, 1);
 }
-static int wheel(Vtx *v, int n, float x, float y, float z, float spin, bool spare) {
+static int wheel(Vtx *v, int n, float x, float y, float z, float spin, bool spare, float radius) {
     float sign = x > 0 ? 1 : -1;
     int start = n;
     for (int i = 0; i < 10; i++) {
         float a = spin + .2f * PI * i, b = a + .2f * PI;
         float c = cosf(a), s = sinf(a), d = cosf(b), t = sinf(b);
         float l = i % 2 ? .095f : .16f;
-        n = mesh_quad(v, n, MODEL_CAP, -.165f, .42f * c, .42f * s, .165f, .42f * c, .42f * s, .165f,
-                      .42f * d, .42f * t, -.165f, .42f * d, .42f * t, l, l, .025f + l, 1);
+        n = mesh_quad(v, n, MODEL_CAP, -.165f, radius * c, radius * s, .165f, radius * c, radius * s,
+                      .165f, radius * d, radius * t, -.165f, radius * d, radius * t, l, l, .025f + l, 1);
         float u = sign * .165f;
-        n = mesh_quad(v, n, MODEL_CAP, u, .42f * c, .42f * s, u, .42f * d, .42f * t, u, .22f * d,
+        n = mesh_quad(v, n, MODEL_CAP, u, radius * c, radius * s, u, radius * d, radius * t, u, .22f * d,
                       .22f * t, u, .22f * c, .22f * s, .105f, .105f, .13f, 1);
         /* Contrast between the five spokes and the recesses, with one
          * painted balance mark so slow wheel rotation reads at 400 px. */
@@ -25,8 +26,8 @@ static int wheel(Vtx *v, int n, float x, float y, float z, float spin, bool spar
         n = mesh_tri(v, n, MODEL_CAP, u, .22f * c, .22f * s, u, .22f * d, .22f * t, u, 0, 0, l, l * .97f,
                      l * .87f, 1);
         if (!spare) {
-            n = mesh_tri(v, n, MODEL_CAP, -u, .42f * c, .42f * s, -u, .42f * d, .42f * t, -u, 0, 0, .10f,
-                         .105f, .12f, 1);
+            n = mesh_tri(v, n, MODEL_CAP, -u, radius * c, radius * s, -u, radius * d, radius * t, -u, 0,
+                         0, .10f, .105f, .12f, 1);
             if (i == 0) {
                 float edge = sign * .17f;
                 n = mesh_quad(v, n, MODEL_CAP, edge, .35f * c, .35f * s, edge, .35f * d, .35f * t, edge,
@@ -45,38 +46,68 @@ static int wheel(Vtx *v, int n, float x, float y, float z, float spin, bool spar
 
 int truck_model(Vtx *v, const Truck *t, bool blue, bool ping) {
     int n = 0;
-    unsigned paint = blue ? 0x227f9c : 0xd55526;
+    bool pickup = t->rig == RIG_PICKUP, scout = t->rig == RIG_SCOUT;
+    unsigned paint = blue ? (pickup  ? 0x2456a0
+                             : scout ? 0x358e78
+                                     : 0x227f9c)
+                          : (pickup  ? 0xa52e28
+                             : scout ? 0xe9a231
+                                     : 0xd55526);
     unsigned glass = 0x223e49, steel = 0x343943, trim = 0xffe6ae;
-    /* Short wheelbase expedition wagon, roof rails and tied-down canvas. */
+    unsigned roof = scout ? 0x57553f : (pickup ? paint : trim);
+    float back = pickup ? -.39f : scout ? -.68f : -1.45f;
+    float length = (.59f - back) * .5f, centre = .59f - length;
     n = box(v, n, 0, .49f, 0, .66f, .14f, 1.42f, steel);
     n = box(v, n, 0, .82f, 0, .82f, .28f, 1.54f, paint);
-    n = box(v, n, 0, 1.09f, -.42f, .81f, .08f, 1.12f, trim);
-    n = box(v, n, 0, 1.44f, -.42f, .746f, .29f, 1.04f, glass);
-    n = box(v, n, 0, 1.78f, -.42f, .82f, .07f, 1.12f, trim);
+    n = box(v, n, 0, 1.09f, centre, .81f, .08f, length + .1f, roof);
+    n = box(v, n, 0, 1.44f, centre, .746f, .29f, length + .01f, glass);
+    n = box(v, n, 0, 1.78f, centre, .82f, .07f, length + .09f, roof);
+    if (pickup || scout) {
+        float bed = (back - 1.54f) * .5f;
+        n = box(v, n, 0, 1.105f, bed, .75f, .016f, back - bed, steel);
+        for (int k = -1; k <= 1; k += 2) {
+            n = box(v, n, .76f * k, 1.21f, bed, .054f, .11f, back - bed, paint);
+            if (scout) n = box(v, n, .68f * k, 1.46f, -1.25f, .05f, .33f, .051f, steel);
+        }
+        n = box(v, n, 0, 1.21f, -1.5f, .79f, .11f, .04f, paint);
+        if (scout) n = box(v, n, 0, 1.77f, -1.25f, .73f, .05f, .051f, steel);
+    }
     n = box(v, n, 0, 1.13f, 1.09f, .77f, .048f, .44f, paint);
     n = box(v, n, 0, .8f, 1.548f, .45f, .127f, .025f, steel);
+    /* Thin slats, side steps and spring seats stay readable in the garage
+     * without a texture atlas. Keep detail behind each wheel's inner face. */
+    for (int j = -1; j <= 1; j++)
+        n = box(v, n, 0, .825f + j * .075f, 1.577f, .385f, .012f, .012f, 0x939997);
+    n = box(v, n, 0, .83f, 1.602f, .088f, .056f, .022f, 0xe7be6a);
     n = box(v, n, 0, .56f, -1.57f, .91f, .09f, .12f, steel);
     n = box(v, n, 0, .56f, 1.57f, .91f, .09f, .12f, steel);
     n = box(v, n, -.37f, .82f, -1.55f, .17f, .078f, .02f, trim);
     for (int k = -1; k <= 1; k += 2) {
-        n = box(v, n, .74f * k, 1.44f, -1.45f, .055f, .3f, .055f, trim);
+        n = box(v, n, .74f * k, 1.44f, back, .055f, .3f, .055f, roof);
         n = box(v, n, .74f * k, 1.44f, .59f, .055f, .3f, .055f, trim);
-        n = box(v, n, .76f * k, 1.44f, -.35f, .03f, .3f, .055f, trim);
+        if (!pickup && !scout) n = box(v, n, .76f * k, 1.44f, -.35f, .03f, .3f, .055f, trim);
+        n = box(v, n, .85f * k, .57f, 0, .085f, .048f, .515f, steel);
+        n = box(v, n, .828f * k, 1.015f, back + .24f, .014f, .025f, .113f, steel);
         n = box(v, n, .94f * k, 1.32f, .5f, .12f, .09f, .07f, steel);
         n = box(v, n, .65f * k, .87f, 1.55f, .13f, .112f, .04f, t->lights ? 0xfff4c4 : 0x6d6450);
         if (t->lights) n = box(v, n, .65f * k, .87f, 1.62f, .07f, .06f, .02f, 0xfffbe8);
         n = box(v, n, .68f * k, .86f, -1.56f, .095f, .115f, .045f, t->brake ? 0xff442a : 0xa21c1a);
         n = box(v, n, .68f * k, 1.02f, -1.56f, .095f, .039f, .045f, 0xffbf43);
-        n = box(v, n, .69f * k, 1.94f, -.42f, .038f, .066f, 1.01f, steel);
-        n = box(v, n, 0, 1.92f, -.42f + .78f * k, .72f, .048f, .033f, steel);
+        if (t->kit & KIT_RACK) {
+            n = box(v, n, .69f * k, 1.94f, centre, .038f, .081f, length + .04f, steel);
+            n = box(v, n, 0, 1.92f, centre + .86f * length * k, .72f, .048f, .033f, steel);
+        }
         for (int j = -1; j <= 1; j += 2) {
             /* k > 0 is local +X (left). j > 0 is local +Z (nose). */
             int slot = (k > 0 ? 0 : 1) + (j > 0 ? 0 : 2);
-            float drop = t->spring[slot];
+            float drop = t->spring[slot] + lift_height(t->kit);
             n = box(v, n, .8f * k, .89f - drop * .35f, j * 1.04f, .117f, .075f, .49f, steel);
+            n = box(v, n, .59f * k, .485f - .5f * drop, j * 1.06f, .058f, .155f + .5f * drop, .066f,
+                    (t->kit & KIT_LIFT) ? 0xd7a639 : steel);
             int start = n;
-            n = wheel(v, n, k * .84f, .4f - drop, j * 1.06f, t->spin, false);
-            if (j > 0 && fabsf(t->steer) > .01f) {
+            n = wheel(v, n, k * .84f, .4f - drop, j * 1.06f, t->spin + t->phase[slot], false,
+                      tyre_radius(t->kit));
+            if (j > 0 && t->steer != 0.f) {
                 float a = -.46f * t->steer, c = cosf(a), s = sinf(a);
                 for (int i = start; i < n; i++) {
                     float x = v[i].x - k * .84f, z = v[i].z - 1.06f;
@@ -91,11 +122,25 @@ int truck_model(Vtx *v, const Truck *t, bool blue, bool ping) {
         n = box(v, n, 0, .58f, k * 1.703f, .14f, .065f, .10f, steel);
         n = box(v, n, 0, .58f, k * 1.804f, .084f, .047f, .032f, 0xeea436);
     }
-    n = box(v, n, -.14f, 2.025f, -.73f, .47f, .139f, .38f, 0x897343);
-    for (int k = -1; k <= 1; k += 2)
-        n = box(v, n, -.14f + .27f * k, 2.03f, -.73f, .039f, .151f, .392f, steel);
-    n = wheel(v, n, .18f, 1.028f, -1.722f, 0, true);
-    if (ping) n = box(v, n, 0, 2.2f, .18f, .39f, .1f, .13f, 0xffef52);
+    if (t->kit & KIT_RACK) {
+        n = box(v, n, -.14f, 2.025f, centre, .44f, .139f, .37f, 0x897343);
+        n = box(v, n, .48f, 2.03f, centre, .13f, .14f, .35f, 0xb44120);
+        for (int k = -1; k <= 1; k += 2)
+            n = box(v, n, -.14f + .27f * k, 2.03f, centre, .039f, .151f, .38f, steel);
+    }
+    if (t->kit & KIT_CARGO) {
+        float y = pickup ? 1.44f : (t->kit & KIT_RACK) ? 2.46f : 2.15f;
+        float z = pickup ? -.94f : centre;
+        n = box(v, n, 0, y, z, .56f, .29f, .39f, 0xe0953b);
+        for (int k = -1; k <= 1; k += 2)
+            n = box(v, n, .39f * k, y, z, .05f, .30f, .40f, steel);
+        n = box(v, n, 0, y, z - .396f, .17f, .12f, .01f, trim);
+    }
+    if (!pickup)
+        n = wheel(v, n, .18f, 1.028f, -1.722f, 0, true, tyre_radius(t->kit));
+    else
+        n = box(v, n, 0, 1.04f, -1.55f, .36f, .04f, .016f, trim);
+    if (ping) n = box(v, n, 0, (t->kit & KIT_CARGO) ? 2.91f : 2.28f, centre, .39f, .1f, .13f, 0xffef52);
     float cp = cosf(t->pitch), sp = sinf(t->pitch), cr = cosf(t->roll), sr = sinf(t->roll);
     float cy = cosf(t->yaw), sy = sinf(t->yaw), ox = world_origin_x(), oz = world_origin_z();
     for (int i = 0; i < n; i++) {

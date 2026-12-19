@@ -61,6 +61,8 @@ typedef struct {
 /* Supply the optional peer truck's submitted vertices after world_draw.
  * The pointer is borrowed until the next frame. */
 void world_photo_peer(const Vtx *mesh, int n);
+void world_photo_sites(const Vtx *mesh,int n);
+void world_photo_wreck(const Vtx *mesh,int n);
 PhotoFrame world_photo_frame(float cx, float cy, float cz, float fx, float fy, float fz, float time,
                              float zoom);
 const char *world_animal_name(int kind);
@@ -70,6 +72,7 @@ const char *world_animal_fact(int kind);
 const char *world_animal_rarity(int kind);
 bool world_animal_flying(int kind);
 bool world_animal_secret(int kind);
+bool world_animal_rare(int kind);
 /* Posed creature for the field guide. Vertices are relative to the streaming origin.
  * facing uses the drive frame: 0 looks along +Z, forward is (sin facing, cos facing). */
 int world_gallery(Vtx *v, int cap, int kind, float time, float x, float y, float z, float facing);
@@ -81,6 +84,8 @@ int world_obstacle(float x, float z);
 float world_rock_lift(float x, float z);
 /* Height above bare ground under a rolling tyre. (fx,fz) is unit forward. */
 float world_tyre_lift(float x, float z, float ground, float fx, float fz);
+/* Use the fitted tyre radius (.42 or .47 m). The stock wrapper above uses .42 m. */
+float world_tyre_lift_sized(float x, float z, float ground, float fx, float fz, float radius);
 int world_cabin_count(void);
 void world_cabin_at(int index, float *x, float *z);
 void world_set_cabins(const float *xs, const float *zs, int count);

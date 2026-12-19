@@ -1,5 +1,6 @@
 #pragma once
 #include <stdbool.h>
+#include <stdint.h>
 /* y is the upright ride datum. The chassis rotates about its mass centre. */
 #define TRUCK_PIVOT .94f
 typedef struct {
@@ -14,6 +15,11 @@ typedef struct {
     float spring[4], spring_v[4];
     bool low, winching, brake, tipped, lights, airborne;
     bool drag, floating, towed;
+    uint8_t rig, kit, locks, surface; /* 0 limited slip, 1 rear locked, 2 both locked */
+    float wetness, snow;
+    /* slip 0..1, delivered torque in N m, additional wheel angle in radians */
+    float slip[4], torque[4], phase[4];
+    float friction[4], resistance; /* contact coefficients and rolling drag in m/s^2 */
 } Truck;
 typedef struct {
     float steer, throttle;

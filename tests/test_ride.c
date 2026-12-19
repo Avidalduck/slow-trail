@@ -273,3 +273,12 @@ int main(void) {
     }
     puts("432 rendered wheel/rock crossings and 750 mid-rock restarts passed");
 }
+
+WorldSample world_ground_sample(float x, float z) {
+    return world_sample(x, z);
+}
+bool world_reserved(float x, float z) {
+    (void)x;
+    (void)z;
+    return false;
+}

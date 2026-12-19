@@ -37,3 +37,20 @@ static inline double advance_day(double day, float elapsed) {
     day += elapsed / (double)DAY_SECONDS;
     return day >= 1.0 ? day - 1.0 : day;
 }
+
+/* Independent of the three checkpoints. Gear belongs to the handheld.
+ * Only a solo/host trip is resumed. Never persist guest input or awards in transit. */
+typedef struct {
+    uint32_t magic, seed;
+    uint8_t badges, sites, rig, kit;
+    int16_t region;
+    uint8_t job, stage;
+    uint32_t checksum;
+} Logbook;
+bool book_load(const char *path, Logbook *out);
+bool book_save(const char *path, const Logbook *book);
+
+/* Checkpoints bind the expedition stage to a specific truck position.
+ * Older slots contain the unextended SaveData record. */
+bool checkpoint_save(const char *path, const SaveData *drive, const Logbook *trip);
+bool checkpoint_load(const char *path, SaveData *drive, Logbook *trip);

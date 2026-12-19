@@ -9,6 +9,7 @@ void convoy_reset(Convoy *c) {
 NetPose convoy_pose(const Convoy *c, const Truck *t, bool ping, bool fixed, bool staging) {
     uint8_t flags = staging ? NET_STAGING : fixed ? NET_FIXED : c->power;
     if (t->tipped) flags |= NET_WRECK;
+    if (t->airborne || t->floating) flags |= NET_UNGROUNDED;
     if (t->lights) flags |= NET_LIGHTS;
     if (c->towing && !staging && !fixed) flags |= NET_TOW;
     NetPose p = {.x = t->x,
@@ -23,9 +24,14 @@ NetPose convoy_pose(const Convoy *c, const Truck *t, bool ping, bool fixed, bool
                  .flags = flags,
                  .warp = c->warp,
                  .steer = t->steer,
-                 .spin = t->spin};
-    for (int i = 0; i < 4; ++i)
+                 .spin = t->spin,
+                 .rig = t->rig,
+                 .kit = t->kit,
+                 .locks = t->locks};
+    for (int i = 0; i < 4; ++i) {
         p.spring[i] = t->spring[i];
+        p.phase[i] = t->phase[i];
+    }
     return p;
 }
 
@@ -42,10 +48,15 @@ void convoy_truck(Truck *out, const NetPose *p) {
                    .slide = p->slide,
                    .steer = p->steer,
                    .spin = p->spin,
+                   .rig = p->rig,
+                   .kit = p->kit,
+                   .locks = p->locks,
                    .lights = (p->flags & NET_LIGHTS) != 0,
                    .tipped = (p->flags & NET_WRECK) != 0};
-    for (int i = 0; i < 4; ++i)
+    for (int i = 0; i < 4; ++i) {
         out->spring[i] = p->spring[i];
+        out->phase[i] = p->phase[i];
+    }
 }
 
 typedef struct {
@@ -198,28 +209,32 @@ DriveResult convoy_step(Convoy *c, Truck *t, Controls pad, const NetPose *p, boo
     c->release = fmaxf(0, c->release - dt);
     bool warp = p && c->tracked && c->previous.warp != p->warp;
     bool eligible = p && !(p->flags & (NET_FIXED | NET_STAGING)) && !warp;
-    float dist2 = 0;
+    float dist2 = 0, reach = winch_range(t->kit);
     if (eligible) {
         float dx = t->x - p->x, dy = t->y - p->y, dz = t->z - p->z;
         dist2 = dx * dx + dy * dy + dz * dz;
-        eligible = dist2 <= 25 * 25;
+        float max_range = fmaxf(reach, winch_range(p->kit)) + 2;
+        eligible = dist2 <= max_range * max_range;
     }
     /* Latch at the button edge. A lost partner must never silently
      * retarget the held winch to a roadside tree. Host wins simultaneous Y. */
     if (!pad.winch) c->hitch = false;
     if (pad.winch && !c->key_down) {
-        c->hitch = eligible && dist2 <= HITCH_REACH * HITCH_REACH && !t->tipped && !t->airborne;
+        c->hitch = eligible && dist2 <= reach * reach && !t->tipped && !t->airborne;
         c->towing = c->hitch;
     }
     c->key_down = pad.winch;
-    if (!eligible || !c->hitch || t->tipped || t->airborne || (guest && (p->flags & NET_TOW)))
+    if (!eligible || dist2 > (reach + 2) * (reach + 2) || !c->hitch || t->tipped || t->airborne ||
+        (guest && (p->flags & NET_TOW)))
         c->towing = false;
     if (c->hitch) pad.winch = false;
     if (c->towing) {
         pad.brake = true;
         pad.throttle = 0;
     }
-    c->towed = eligible && !c->towing && !c->release && (p->flags & NET_TOW);
+    float partner_range = eligible ? winch_range(p->kit) + 2 : 0;
+    c->towed = eligible && dist2 <= partner_range * partner_range && !c->towing && !c->release &&
+               (p->flags & NET_TOW);
     if (c->towed) pad.winch = false;
     c->power = pad.throttle > 0 ? NET_GAS : pad.throttle < 0 ? NET_REVERSE : 0;
     t->towed = c->towed || c->touching;

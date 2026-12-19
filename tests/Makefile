@@ -9,7 +9,7 @@ TERRAIN := source/terrain.c
 WORLD := source/world.c $(TERRAIN)
 DRIVE := source/drive.c $(WORLD)
 NET := source/net_protocol.c
-BINS := test_convoy test_sound test_ride test_drops test_controls test_rocks terrain_test route_drive_test test_net test_game test_save test_guide test_photos
+BINS := test_shared test_expedition_drive test_weather test_landmarks test_trip test_axles test_surface test_crawl test_convoy test_sound test_ride test_drops test_controls test_rocks terrain_test route_drive_test test_net test_game test_save test_guide test_photos
 ifneq ($(wildcard $(DEVKITPRO)/libctru/include/3ds/services/uds.h),)
 BINS += test_uds
 else
@@ -18,6 +18,13 @@ endif
 .PHONY: check
 check: $(addprefix $(OUT)/,$(BINS))
 	@set -e; for test in $^; do echo "-- $$test"; "$$test"; done
+$(OUT)/test_axles $(OUT)/test_crawl: $(DRIVE)
+$(OUT)/test_surface: $(WORLD)
+$(OUT)/test_weather: source/weather.c
+$(OUT)/test_landmarks: $(DRIVE) source/landmarks.c
+$(OUT)/test_trip: $(DRIVE) source/save.c source/trip.c source/model.c
+$(OUT)/test_shared: $(DRIVE) $(NET) source/trip.c source/convoy.c
+$(OUT)/test_expedition_drive: $(DRIVE) source/trip.c source/landmarks.c source/weather.c
 $(OUT)/terrain_test: $(TERRAIN)
 $(OUT)/route_drive_test: $(DRIVE)
 $(OUT)/test_rocks: $(DRIVE)

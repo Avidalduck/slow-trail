@@ -7,8 +7,9 @@
 
 // Shared application identifiers for discovery, not private credentials.
 static const uint32_t wlan_id = UINT32_C(0x534c5452);
-static const char passphrase[] = "Slow Trail local drive v3";
+static const char passphrase[] = "Slow Trail local drive v4";
 enum { DATA_CHANNEL = 1, SCAN_SIZE = 0x4000, MAX_PULLS = 8, UDS_OFFLINE = 3 };
+_Static_assert(TRAIL_PACKET_SIZE <= UDS_DATAFRAME_MAXSIZE, "Snapshot exceeds UDS frame");
 
 static struct {
     bool initialized, bound, paired;
@@ -23,6 +24,10 @@ bool net_active(void) {
 }
 bool net_is_host(void) {
     return radio.bound && radio.link.host;
+}
+
+uint32_t net_partner_id(void) {
+    return net_is_host() ? radio.link.guest : 0;
 }
 
 const char *net_status(void) {
@@ -139,6 +144,7 @@ static bool refresh_peers(void) {
 
 void net_tick(float dt, const NetPose *local) {
     if (!radio.bound) return;
+    uint32_t partner = net_partner_id();
     trail_step(&radio.link, dt);
     radio.status_in -= dt;
     if (radio.status_in <= 0.0f || udsWaitConnectionStatusEvent(false, false)) {
@@ -165,6 +171,9 @@ void net_tick(float dt, const NetPose *local) {
         return;
     }
 
+    // The local snapshot predates this receive loop. Let the game reclaim
+    // the previous guest's cargo and reset their awards before replying.
+    if (partner != net_partner_id() && local && (local->trip.awards || local->trip.actor == 2)) return;
     _Alignas(4) uint8_t tx[TRAIL_PACKET_SIZE];
     if (local && radio.paired && trail_send(&radio.link, tx, local)) {
         Result r =

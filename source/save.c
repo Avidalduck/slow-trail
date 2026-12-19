@@ -1,4 +1,6 @@
 #include "save.h"
+#include "rig.h"
+#include "journey.h"
 #include <stdio.h>
 #include <string.h>
 #include <math.h>
@@ -57,11 +59,37 @@ static bool valid(const SaveData *s) {
 }
 #define GUIDE_MAGIC 0x31475453u
 _Static_assert(ANIMAL_KINDS <= GUIDE_SLOTS, "Extend the guide save format");
+typedef struct {
+    SaveData drive;
+    int16_t region;
+    uint8_t job, stage;
+    uint32_t checksum;
+} Checkpoint;
+static bool valid_trip(int region, int job, int stage) {
+    return region >= -3000 && region <= 3000 && job < JOB_COUNT &&
+           stage <= (job == JOB_SURVEY   ? 3
+                     : job == JOB_SUPPLY ? 1
+                                         : 0);
+}
 typedef union {
+    Checkpoint checkpoint;
     SaveData drive;
     Guide guide;
+    Logbook book;
 } Record;
+#define BOOK_MAGIC 0x31425453u
 static bool valid_record(const Record *r, size_t size) {
+    if (size == sizeof(Checkpoint)) {
+        const Checkpoint *c = &r->checkpoint;
+        return c->checksum == digest(c, offsetof(Checkpoint, checksum)) && valid(&c->drive) &&
+               valid_trip(c->region, c->job, c->stage);
+    }
+    if (size == sizeof(Logbook)) {
+        const Logbook *b = &r->book;
+        return b->magic == BOOK_MAGIC && b->checksum == digest(b, offsetof(Logbook, checksum)) &&
+               b->rig < RIG_COUNT && b->kit < KIT_CARGO && b->badges < 32 && b->sites < 64 &&
+               valid_trip(b->region, b->job, b->stage);
+    }
     if (size == sizeof(SaveData)) return valid(&r->drive);
     return size == sizeof(Guide) && r->guide.magic == GUIDE_MAGIC &&
            r->guide.checksum == digest(&r->guide, offsetof(Guide, checksum));
@@ -93,7 +121,8 @@ static bool commit_record(const char *path, const Record *data, size_t size) {
         remove(temp);
         return false;
     }
-    if (read_one(path, &probe, size)) {
+    if (read_one(path, &probe, size) ||
+        (size == sizeof(Checkpoint) && read_one(path, &probe, sizeof(SaveData)))) {
         remove(bak);
         if (rename(path, bak)) return false;
     } else
@@ -145,4 +174,46 @@ bool guide_record(const char *path, Guide *guide, int kind, float range) {
     frame.range[kind] = range;
     frame.number[kind] = 1;
     return guide_record_frame(path, guide, &frame);
+}
+bool book_load(const char *path, Logbook *out) {
+    Record r;
+    if (!read_backup(path, &r, sizeof *out)) return false;
+    *out = r.book;
+    return true;
+}
+bool book_save(const char *path, const Logbook *book) {
+    Record r = {.book = *book};
+    r.book.magic = BOOK_MAGIC;
+    r.book.checksum = digest(&r.book, offsetof(Logbook, checksum));
+    return commit_record(path, &r, sizeof *book);
+}
+
+bool checkpoint_save(const char *path, const SaveData *drive, const Logbook *trip) {
+    Record r = {
+        .checkpoint = {.drive = *drive, .region = trip->region, .job = trip->job, .stage = trip->stage}};
+    r.checkpoint.checksum = digest(&r.checkpoint, offsetof(Checkpoint, checksum));
+    return commit_record(path, &r, sizeof(Checkpoint));
+}
+bool checkpoint_load(const char *path, SaveData *drive, Logbook *trip) {
+    if (strlen(path) > 180) return false;
+    char bak[192];
+    snprintf(bak, sizeof bak, "%s.bak", path);
+    for (int i = 0; i < 2; i++) {
+        const char *file = i ? bak : path;
+        Record r;
+        if (read_one(file, &r, sizeof(Checkpoint))) {
+            *drive = r.checkpoint.drive;
+            *trip = (Logbook){.seed = drive->seed,
+                              .job = r.checkpoint.job,
+                              .stage = r.checkpoint.stage,
+                              .region = r.checkpoint.region};
+            return true;
+        }
+        if (read_one(file, &r, sizeof(SaveData))) {
+            *drive = r.drive;
+            *trip = (Logbook){.seed = drive->seed};
+            return true;
+        }
+    }
+    return false;
 }
