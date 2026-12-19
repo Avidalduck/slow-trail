@@ -38,7 +38,8 @@ static Truck car;
 static NetPose peer;
 static SaveData solo;
 static bool guest, present, meet, ping, honk, new_hw, diagnostics;
-static bool paused, photo_mode, cam_ready, by_camp;
+static bool paused, photo_mode, cam_ready, by_camp, gallery;
+static int gallery_kind;
 static float time_of_day = .35f, anim_t, autosave_t, toast_t;
 static float cam_x, cam_y, cam_z, cam_orbit, cam_dist = 8.05f, photo_yaw, photo_pitch;
 static float trail_x[TRAIL_MAX], trail_z[TRAIL_MAX], gas;
@@ -226,6 +227,10 @@ static void drive(float dt, u32 down) {
     if ((held & KEY_L) && (held & KEY_R)) cam_orbit = 0;
     cam_dist =
         clampf(cam_dist + dt * (-dy * 7 + ((!!(held & KEY_ZR)) - (!!(held & KEY_ZL))) * 7), 5.5f, 16);
+    if (tap(82, 204, 74, 30)) {
+        car.lights = !car.lights;
+        toast_set(car.lights ? "Lights on." : "Lights off.");
+    }
     if (down & KEY_SELECT) {
         car.low = !car.low;
         toast_set(car.low ? "Low range for climbs and water." : "High range for open ground.");
@@ -248,11 +253,11 @@ static void drive(float dt, u32 down) {
             return;
         }
     }
-    if (tap(113, 204, 94, 32)) {
+    if (tap(160, 204, 74, 32)) {
         ping = honk = true;
         if (net_active()) toast_set("Convoy call sent.");
     }
-    if (tap(212, 204, 102, 32)) {
+    if (tap(238, 204, 78, 32)) {
         if (present) {
             regroup();
             return;
@@ -280,7 +285,8 @@ static void drive(float dt, u32 down) {
         drive_step(&car, (Controls){steer, throttle, (held & KEY_B) != 0, (held & KEY_Y) != 0}, dt);
     if (r == SUBMERGED) toast_set("Deep water. Look for the ford on the map.");
     if (r == NO_ANCHOR && (down & KEY_Y)) toast_set("No tree within 23 m.");
-    if (r == BLOCKED && toast_t <= 0) toast_set("Reverse or press X to recover.");
+    if (r == BLOCKED && toast_t <= 0) toast_set("Rock or tree. Reverse, or press X.");
+    if (car.tipped && toast_t <= 0) toast_set("On its side. Press X to get back on the wheels.");
     if (car.grade > .32f && !car.low && throttle > 0 && toast_t <= 0)
         toast_set("Steep ground. Select shifts to low.");
     remember_trail();
@@ -309,35 +315,43 @@ static void blend_keys(float t, const float *times, const float colors[][3], int
     *b = colors[count - 1][2];
 }
 
+static int day_phase(float t) {
+    if (t < 0.14f || t >= 0.96f) return 0;
+    if (t < 0.62f) return 1;
+    if (t < 0.74f) return 2;
+    return 3;
+}
+
 static const char *time_name(float t) {
-    if (t < 0.18f) return "Dawn";
-    if (t < 0.62f) return "Day";
-    if (t < 0.78f) return "Dusk";
+    int phase = day_phase(t);
+    if (phase == 0) return "Dawn";
+    if (phase == 1) return "Day";
+    if (phase == 2) return "Dusk";
     return "Night";
 }
 
 static void sky_and_tint(float *sr, float *sg, float *sb, float *tr, float *tg, float *tb) {
-    static const float times[5] = {0.00f, 0.16f, 0.40f, 0.74f, 1.00f};
-    static const float sky[5][3] = {{0.95f, 0.62f, 0.42f},
-                                    {0.98f, 0.72f, 0.50f},
-                                    {0.67f, 0.85f, 0.97f},
-                                    {0.86f, 0.40f, 0.28f},
-                                    {0.07f, 0.09f, 0.16f}};
-    static const float tint[5][3] = {{1.00f, 0.78f, 0.62f},
-                                     {1.00f, 0.86f, 0.74f},
-                                     {1.00f, 1.00f, 1.00f},
-                                     {1.00f, 0.68f, 0.52f},
-                                     {0.42f, 0.48f, 0.72f}};
+    static const float times[5] = {0.00f, 0.16f, 0.36f, 0.68f, 0.80f};
+    static const float sky[5][3] = {{0.95f, 0.55f, 0.36f},
+                                    {0.62f, 0.80f, 0.96f},
+                                    {0.42f, 0.66f, 0.90f},
+                                    {0.78f, 0.34f, 0.26f},
+                                    {0.012f, 0.016f, 0.04f}};
+    static const float tint[5][3] = {{1.00f, 0.74f, 0.56f},
+                                     {1.00f, 0.96f, 0.90f},
+                                     {0.92f, 0.94f, 1.00f},
+                                     {1.00f, 0.62f, 0.46f},
+                                     {0.16f, 0.18f, 0.30f}};
     float wrapped = time_of_day;
     if (wrapped >= 1.0f) wrapped = 0.99f;
     blend_keys(wrapped, times, sky, 5, sr, sg, sb);
     blend_keys(wrapped, times, tint, 5, tr, tg, tb);
-    /* The night key sits at the wrap. Blend the last step back toward dawn. */
-    if (time_of_day > 0.90f) {
-        float u = (time_of_day - 0.90f) / 0.10f;
+    /* Hold night, then blend the last stretch back toward dawn. */
+    if (time_of_day > 0.94f) {
+        float u = (time_of_day - 0.94f) / 0.06f;
         *sr = *sr + (0.95f - *sr) * u;
-        *sg = *sg + (0.62f - *sg) * u;
-        *sb = *sb + (0.42f - *sb) * u;
+        *sg = *sg + (0.55f - *sg) * u;
+        *sb = *sb + (0.36f - *sb) * u;
         *tr = *tr + (1.00f - *tr) * u;
         *tg = *tg + (0.78f - *tg) * u;
         *tb = *tb + (0.62f - *tb) * u;
@@ -433,7 +447,8 @@ static int save_photo_bmp(u8 *fb, u16 fw, u16 fh) {
         return 0;
     }
     if (snap_hit) {
-        snprintf(photo_msg, sizeof(photo_msg), "Saved pic%02d.bmp. A %s is in it.", n,
+        const char *article = (snap_kind == 5 || snap_kind == 6) ? "An" : "A";
+        snprintf(photo_msg, sizeof(photo_msg), "Saved pic%02d.bmp. %s %s is in it.", n, article,
                  world_animal_name(snap_kind));
     } else {
         snprintf(photo_msg, sizeof(photo_msg), "Saved pic%02d.bmp. Just the valley.", n);
@@ -556,6 +571,19 @@ static void chart(void) {
     }
     marker(MX, MY, car.yaw, guest ? hud_rgb(6, 72, 137) : RUST);
 }
+static void field_guide(void) {
+    int n = world_animal_count();
+    int i;
+    C2D_DrawRectSolid(0, 0, .12f, 320, 24, INK);
+    draw_text(12, 3, .52f, PAPER, "FIELD GUIDE");
+    label(196, 5, 116, .42f, GOLD, "L/R    D-pad", true);
+    for (i = 0; i < n; i++) {
+        int y = 28 + i * 19;
+        bool on = i == gallery_kind;
+        button(6, y, 308, 18, world_animal_note(i), on ? GOLD : HAZE, INK);
+    }
+    button(6, 204, 308, 30, "B    Close", INK, PAPER);
+}
 static void dashboard(void) {
     char s[96];
     C2D_DrawRectSolid(0, 0, .12f, 320, 24, INK);
@@ -588,7 +616,7 @@ static void dashboard(void) {
             label(9, 133, 302, .44f, INK, "Pad drive    B brake    Y winch    X recover", false);
             label(9, 150, 302, .44f, INK, "Select gear    L/R orbit    ZL/ZR zoom", false);
         }
-        label(9, 173, 302, .40f, INK, "Tap camp to travel    Select here for stats", false);
+        button(8, 172, 304, 24, "Gallery    birds and animals", INK, GOLD);
         button(8, 200, 149, 34, "A   Resume", INK, PAPER);
         button(163, 200, 149, 34, guest ? "X   Quit" : "X   Save & quit", RUST, PAPER);
         return;
@@ -615,9 +643,11 @@ static void dashboard(void) {
             snprintf(s, sizeof s, "%c%02d   %.0f m", id < 0 ? 'S' : 'N', abs(id), rows[i].dist);
         button(CAMP_X, CAMP_Y + i * CAMP_H, 117, CAMP_H - 2, s, HAZE, INK);
     }
-    const char *hint = car.winching       ? "Pulling cable. Release Y to stop."
-                       : car.depth > .05f ? (car.low ? "Fording   /   Keep a steady throttle"
-                                                     : "Fording   /   Select for low range")
+    const char *hint = car.tipped          ? "On its side. X puts the wheels back down."
+                       : car.winching      ? "Pulling cable. Release Y to stop."
+                       : car.depth > .05f  ? (car.low ? "Fording   /   Keep a steady throttle"
+                                                      : "Fording   /   Select for low range")
+                       : day_phase(time_of_day) == 3 && !car.lights ? "Night. Tap Lights for the headlamps."
                                           : "Pad drives    B brake    Y winch    X recover";
     float split = world_trail(car.z).x - world_pass(car.z).x;
     if (split > 1 && split < 29 && fabsf(car.x - nearest_trail(car.x, car.z).x) < 14)
@@ -636,9 +666,11 @@ static void dashboard(void) {
     if (photo_mode)
         button(6, 204, 308, 30, "Close camera", INK, GOLD);
     else {
-        button(6, 204, 102, 30, "Camera", INK, PAPER);
-        button(113, 204, 94, 30, present ? "Call" : "Horn", INK, PAPER);
-        button(212, 204, 102, 30, present ? "Meet" : "Local play", RUST, PAPER);
+        button(4, 204, 74, 30, "Camera", INK, PAPER);
+        button(82, 204, 74, 30, car.lights ? "Lights on" : "Lights", car.lights ? GOLD : INK,
+               car.lights ? INK : PAPER);
+        button(160, 204, 74, 30, present ? "Call" : "Horn", INK, PAPER);
+        button(238, 204, 78, 30, present ? "Meet" : "Local", RUST, PAPER);
     }
 }
 /* Gravel and ford spray move in short parabolic arcs, one burst per
@@ -671,7 +703,23 @@ static void render(float dt) {
     float heading = photo_mode ? photo_yaw : car.yaw + cam_orbit;
     float fx = sinf(heading), fz = cosf(heading);
     float tx = car.x, tz = car.z, ty = car.y + 2.66f;
-    if (photo_mode) {
+    float sky_clock = time_of_day;
+    if (gallery) {
+        float ay = world_height(car.x, car.z);
+        /* Nose is local +Z. Park the camera on that side so the face points at the lens. */
+        cam_x = car.x;
+        cam_z = car.z + 6.6f;
+        cam_y = ay + 1.9f;
+        tx = car.x;
+        tz = car.z;
+        ty = ay + 1.05f;
+        if (gallery_kind == 2 || gallery_kind == 6) ty += .7f;
+        sr = .62f;
+        sg = .78f;
+        sb = .86f;
+        sky_clock = .36f;
+        cam_ready = false;
+    } else if (photo_mode) {
         cam_x = car.x;
         cam_z = car.z;
         cam_y = car.y + 1.8f;
@@ -705,33 +753,49 @@ static void render(float dt) {
     C3D_FVUnifSet(GPU_VERTEX_SHADER, u_tint, 1, 1, 1, 1);
     C3D_FVUnifSet(GPU_VERTEX_SHADER, u_fog_range, 1600, 1.f / 400, 0, 0);
     C3D_DepthTest(false, GPU_ALWAYS, GPU_WRITE_COLOR);
-    int n = sky_model(models, cam_x - ox, cam_y, cam_z - oz, sr, sg, sb, time_of_day);
+    int n = sky_model(models, cam_x - ox, cam_y, cam_z - oz, sr, sg, sb, sky_clock);
     submit(models, n);
     C3D_DepthTest(true, GPU_GREATER, GPU_WRITE_ALL);
-    float far_plane = new_hw ? 1800 : 900;
-    C3D_FVUnifSet(GPU_VERTEX_SHADER, u_tint, tr, tg, tb, 1);
-    C3D_FVUnifSet(GPU_VERTEX_SHADER, u_fog_range, 18, 1.f / (far_plane - 18), 0, 0);
-    world_draw(cam_x, cam_z, sinf(heading), cosf(heading), far_plane, anim_t, submit);
-    Vtx *truck = models + SKY_CAP;
-    if (!photo_mode) {
-        n = truck_model(truck, &car, guest, ping);
-        n = spray(truck, n);
-        submit(truck, n);
-    }
-    if (present && hypotf(peer.x - car.x, peer.z - car.z) < 125) {
-        Truck other = {0};
-        park(&other, peer.x, peer.z, peer.yaw);
-        other.spin = peer_spin;
-        if (fabsf(other.y - peer.y) < 2) other.y = peer.y;
-        truck += MODEL_CAP;
-        n = truck_model(truck, &other, !guest, peer.ping);
-        submit(truck, n);
+    if (gallery) {
+        C3D_FVUnifSet(GPU_VERTEX_SHADER, u_tint, 1, 1, 1, 1);
+        C3D_FVUnifSet(GPU_VERTEX_SHADER, u_fog_range, 30, 1.f / 500.f, 0, 0);
+        n = world_gallery(models + SKY_CAP, MODEL_CAP, gallery_kind, anim_t, car.x,
+                          world_height(car.x, car.z), car.z, 0);
+        if (n) submit(models + SKY_CAP, n);
+    } else {
+        float far_plane = new_hw ? 1800 : 900;
+        C3D_FVUnifSet(GPU_VERTEX_SHADER, u_tint, tr, tg, tb, 1);
+        C3D_FVUnifSet(GPU_VERTEX_SHADER, u_fog_range, 18, 1.f / (far_plane - 18), 0, 0);
+        world_draw(cam_x, cam_z, sinf(heading), cosf(heading), far_plane, anim_t, submit);
+        Vtx *truck = models + SKY_CAP;
+        if (!photo_mode) {
+            n = truck_model(truck, &car, guest, ping);
+            n = spray(truck, n);
+            submit(truck, n);
+        }
+        if (present && hypotf(peer.x - car.x, peer.z - car.z) < 125) {
+            Truck other = {0};
+            park(&other, peer.x, peer.z, peer.yaw);
+            other.spin = peer_spin;
+            if (fabsf(other.y - peer.y) < 2) other.y = peer.y;
+            truck += MODEL_CAP;
+            n = truck_model(truck, &other, !guest, peer.ping);
+            submit(truck, n);
+        }
+        if (car.lights && !car.tipped) {
+            C3D_FVUnifSet(GPU_VERTEX_SHADER, u_tint, 1.f, .92f, .62f, 1.f);
+            n = headlight_beam(models + SKY_CAP + 2 * MODEL_CAP, &car);
+            if (n) submit(models + SKY_CAP + 2 * MODEL_CAP, n);
+        }
     }
     C2D_Prepare();
     C2D_TargetClear(target_bot, PAPER);
     C2D_SceneBegin(target_bot);
     C2D_TextBufClear(text_buf);
-    dashboard();
+    if (gallery)
+        field_guide();
+    else
+        dashboard();
     if (snap_request) {
         snap_fb = gfxGetFramebuffer(GFX_TOP, GFX_LEFT, &snap_fw, &snap_fh);
         snap_request = 0;
@@ -750,7 +814,7 @@ static void scene_init(void) {
     u_fog_range = shaderInstanceGetUniformLocation(program.vertexShader, "fogRange");
     Mtx_PerspTilt(&projection, C3D_AngleFromDegrees(52.0f), C3D_AspectRatioTop, 0.27f, 2600.0f, false);
     text_buf = C2D_TextBufNew(2048);
-    models = linearAlloc((SKY_CAP + 2 * MODEL_CAP) * sizeof(Vtx));
+    models = linearAlloc((SKY_CAP + 2 * MODEL_CAP + 48) * sizeof(Vtx));
     if (!models || !text_buf) svcBreak(USERBREAK_PANIC);
 }
 static void camera(void) {
@@ -777,7 +841,20 @@ static bool update(float dt) {
     ping = honk = false;
     gas = 0;
     if (toast_t > 0) toast_t -= dt;
-    if (paused) {
+    if (gallery) {
+        int count = world_animal_count();
+        if ((down & (KEY_B | KEY_START)) || tap(6, 204, 308, 30))
+            gallery = false;
+        else if (down & (KEY_L | KEY_DLEFT | KEY_DUP))
+            gallery_kind = (gallery_kind + count - 1) % count;
+        else if (down & (KEY_R | KEY_DRIGHT | KEY_DDOWN))
+            gallery_kind = (gallery_kind + 1) % count;
+        else {
+            int i;
+            for (i = 0; i < count; i++)
+                if (tap(6, 28 + i * 19, 308, 18)) gallery_kind = i;
+        }
+    } else if (paused) {
         if ((down & (KEY_A | KEY_START | KEY_B)) || tap(8, 200, 149, 34))
             paused = false;
         else if ((down & KEY_X) || tap(163, 200, 149, 34)) {
@@ -788,6 +865,8 @@ static bool update(float dt) {
             convoy(true);
         else if ((down & KEY_R) || tap(163, 73, 149, 33))
             convoy(false);
+        else if (tap(8, 172, 304, 24))
+            gallery = true;
     } else if (photo_mode) {
         float steer, throttle;
         sample_stick(&steer, &throttle);
@@ -804,11 +883,18 @@ static bool update(float dt) {
     } else if (down & KEY_START) {
         paused = true;
         toast_t = 0;
-    } else if (tap(6, 204, 102, 30))
+    } else if (tap(4, 204, 74, 30))
         camera();
     else if (!meet) {
         drive(dt, down);
-        time_of_day = fmodf(time_of_day + dt / 540, 1);
+        {
+            int phase = day_phase(time_of_day);
+            time_of_day = fmodf(time_of_day + dt / 480.f, 1.f);
+            if (phase != 3 && day_phase(time_of_day) == 3 && !car.lights)
+                toast_set("Night fell. Tap Lights.");
+            else if (phase == 3 && day_phase(time_of_day) == 0)
+                toast_set("Dawn.");
+        }
         autosave_t += dt;
         if (autosave_t > 20) {
             save_game();
@@ -816,7 +902,7 @@ static bool update(float dt) {
         }
     }
     network(dt);
-    if (!paused) anim_t += dt;
+    if (!paused || gallery) anim_t += dt;
     sound_update(paused ? 0 : car.speed, gas, car.low, car.depth, honk, car.winching && !paused);
     return true;
 }

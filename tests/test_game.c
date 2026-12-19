@@ -83,6 +83,27 @@ static void cabins(void) {
     assert(!strcmp(world_animal_name(0), "deer"));
     assert(!strcmp(world_animal_name(1), "rabbit"));
     assert(!strcmp(world_animal_name(2), "bird"));
+    assert(!strcmp(world_animal_name(3), "fox"));
+    assert(!strcmp(world_animal_name(4), "goat"));
+    assert(!strcmp(world_animal_name(5), "elk"));
+    assert(!strcmp(world_animal_name(6), "owl"));
+    assert(!strcmp(world_animal_name(7), "bear"));
+    assert(!strcmp(world_animal_name(8), "marmot"));
+    assert(world_animal_count() == 9);
+    assert(strstr(world_animal_note(2), "Bird") && strstr(world_animal_note(6), "Bird"));
+    assert(strstr(world_animal_note(7), "Animal"));
+    {
+        Vtx posed[480];
+        int bird, bear;
+        for (int k = -1; k <= 9; k++) {
+            int n = world_gallery(posed, 480, k, 1.2f, 3, 1, 5, 0);
+            assert(n >= 24 && n % 3 == 0);
+            inspect(posed, n);
+        }
+        bird = world_gallery(posed, 480, 2, 0.4f, 0, 0, 0, 0);
+        bear = world_gallery(posed, 480, 7, 0.4f, 0, 0, 0, 0);
+        assert(bird != bear && world_gallery(posed, 100, 0, 0, 0, 0, 0, 0) == 0);
+    }
     world_free();
 }
 static void motion(void) {
@@ -90,6 +111,8 @@ static void motion(void) {
     world_warm(0, 0);
     Truck a = {0}, b = {0};
     park(&a, 0, 0, 0);
+    for (int i = 0; i < 4; i++)
+        assert(fabsf(a.spring[i]) < .2f && fabsf(a.wheel) < .2f);
     b = a;
     Controls gas = {.throttle = 1};
     for (int i = 0; i < 120; i++)

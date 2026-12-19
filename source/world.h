@@ -26,6 +26,11 @@ typedef void (*Submit)(const Vtx *, int);
 void world_draw(float cx, float cz, float fx, float fz, float far_plane, float time, Submit submit);
 int world_spot_animal(float cx, float cy, float cz, float fx, float fy, float fz, float time, int *kind);
 const char *world_animal_name(int kind);
+int world_animal_count(void);
+const char *world_animal_note(int kind);
+/* Posed creature for the field guide. Vertices are relative to the streaming origin.
+ * facing uses the drive frame: 0 looks along +Z, forward is (sin facing, cos facing). */
+int world_gallery(Vtx *v, int cap, int kind, float time, float x, float y, float z, float facing);
 int world_nearest_tree(float x, float z, float max_dist, float *out_x, float *out_z);
 int world_touch_cabin(float x, float z, float max_dist, float *out_x, float *out_z);
 int world_obstacle(float x, float z);

@@ -14,6 +14,16 @@ B                     Brake
 Select                Toggle high or low range
 Y held                Winch toward the nearest tree within 23 m
 X                     Recover on the closest trail at your current latitude
+Touch Lights          Headlights on or off. Night lasts long enough to need them
+
+The truck can leave the ground on a sharp crest. A hard landing or a
+steep side slope can leave it on its side. X puts the wheels back down.
+Rocks come in several sizes and stop the truck. Foxes, goats, elk,
+owls, bears and marmots are rarer than deer, rabbits and birds.
+Each wheel has its own spring. A dip lets that wheel drop, and a
+rise pushes it up into the arch.
+Start, then Gallery    Field guide of every bird and animal
+L / R or the D-pad     Step through the guide. Tap a row. B closes it
 L / R                 Orbit camera. Hold both to look forward again
 ZL / ZR               Zoom. The C Stick controls orbit and zoom too
 Start                 Pause, local play and save options

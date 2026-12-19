@@ -5,7 +5,10 @@ typedef struct {
     float pitch, roll, wheel;
     float steer, heave, pitch_v, roll_v, grade, depth, spin, distance;
     float anchor_x, anchor_z;
-    bool low, winching, brake;
+    /* Per-wheel spring travel. 0 front-left, 1 front-right, 2 rear-left, 3 rear-right.
+     * Local +X is left and local +Z is the nose, matching the mesh. */
+    float spring[4], spring_v[4];
+    bool low, winching, brake, tipped, lights;
 } Truck;
 typedef struct {
     float steer, throttle;

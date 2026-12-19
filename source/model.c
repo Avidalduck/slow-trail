@@ -52,14 +52,19 @@ int truck_model(Vtx *v, const Truck *t, bool blue, bool ping) {
         n = box(v, n, .74f * k, 1.44f, .59f, .055f, .3f, .055f, trim);
         n = box(v, n, .76f * k, 1.44f, -.35f, .03f, .3f, .055f, trim);
         n = box(v, n, .94f * k, 1.32f, .5f, .12f, .09f, .07f, steel);
-        n = box(v, n, .65f * k, .87f, 1.55f, .13f, .112f, .04f, 0xffedba);
+        n = box(v, n, .65f * k, .87f, 1.55f, .13f, .112f, .04f, t->lights ? 0xfff4c4 : 0x6d6450);
+        if (t->lights)
+            n = box(v, n, .65f * k, .87f, 1.62f, .07f, .06f, .02f, 0xfffbe8);
         n = box(v, n, .68f * k, .86f, -1.56f, .095f, .115f, .045f, t->brake ? 0xff442a : 0xa21c1a);
         n = box(v, n, .68f * k, 1.02f, -1.56f, .095f, .039f, .045f, 0xffbf43);
         n = box(v, n, .69f * k, 1.94f, -.42f, .038f, .066f, 1.01f, steel);
         n = box(v, n, 0, 1.92f, -.42f + .78f * k, .72f, .048f, .033f, steel);
         for (int j = -1; j <= 1; j += 2) {
-            n = box(v, n, .8f * k, .89f, j * 1.04f, .117f, .075f, .49f, steel);
-            n = wheel(v, n, k * .84f, .4f - t->wheel, j * 1.06f, t->spin, false);
+            /* k > 0 is local +X (left). j > 0 is local +Z (nose). */
+            int slot = (k > 0 ? 0 : 1) + (j > 0 ? 0 : 2);
+            float drop = t->spring[slot];
+            n = box(v, n, .8f * k, .89f - drop * .35f, j * 1.04f, .117f, .075f, .49f, steel);
+            n = wheel(v, n, k * .84f, .4f - drop, j * 1.06f, t->spin, false);
         }
     }
     n = box(v, n, -.14f, 2.025f, -.73f, .47f, .139f, .38f, 0x897343);
@@ -97,6 +102,27 @@ int truck_model(Vtx *v, const Truck *t, bool blue, bool ping) {
     return n;
 }
 
+/* Ground pool in front of the nose. Drawn with its own tint so night does not swallow it.
+ * Forward matches drive: yaw 0 looks along +Z, (sin yaw, cos yaw). */
+int headlight_beam(Vtx *v, const Truck *t) {
+    if (!t->lights || t->tipped) return 0;
+    int n = 0;
+    float ox = world_origin_x(), oz = world_origin_z();
+    float nose_x = t->x - ox + sinf(t->yaw) * 1.7f;
+    float nose_z = t->z - oz + cosf(t->yaw) * 1.7f;
+    float nose_y = t->y + .82f;
+    for (int i = 0; i < 6; i++) {
+        float a0 = (i - 3.f) * .14f, a1 = a0 + .14f;
+        float ax = t->x - ox + sinf(t->yaw + a0) * 12.f, az = t->z - oz + cosf(t->yaw + a0) * 12.f;
+        float bx = t->x - ox + sinf(t->yaw + a1) * 12.f, bz = t->z - oz + cosf(t->yaw + a1) * 12.f;
+        float ay = world_height(ax + ox, az + oz) + .07f, by = world_height(bx + ox, bz + oz) + .07f;
+        float hot = i == 2 || i == 3 ? 1.f : .72f;
+        n = mesh_tri(v, n, 48, nose_x, nose_y, nose_z, ax, ay, az, bx, by, bz, hot, hot * .84f,
+                     hot * .42f, 1);
+    }
+    return n;
+}
+
 /* Camera-centred backdrop rendered without depth writes or fog. */
 int sky_model(Vtx *v, float x, float y, float z, float r, float g, float b, float clock) {
     float light = .5f + .5f * cosf((clock - .38f) * 2 * PI);
@@ -124,11 +150,22 @@ int sky_model(Vtx *v, float x, float y, float z, float r, float g, float b, floa
     }
     float az = clock * 2 * PI - 1.35f, sx = sinf(az), sz = cosf(az);
     float h = 50 + 110 * light;
+    float sun = .12f + .88f * light;
     for (int i = 0; i < 18; i++) {
         float a = i * PI / 9, d = (i + 1) * PI / 9, xx = x + sx * 395, zz = z + sz * 395;
         n = mesh_tri(v, n, SKY_CAP, xx, y + h, zz, xx + sz * 23 * cosf(a), y + h + 23 * sinf(a),
                      zz - sx * 23 * cosf(a), xx + sz * 23 * cosf(d), y + h + 23 * sinf(d),
-                     zz - sx * 23 * cosf(d), 1, .94f, .76f, 1);
+                     zz - sx * 23 * cosf(d), sun, sun * .94f, sun * .76f, 1);
+    }
+    if (light < .45f) {
+        float mx = sinf(az + PI), mz = cosf(az + PI), mh = 90 + 70 * (.45f - light);
+        float pale = .55f + .35f * (.45f - light);
+        for (int i = 0; i < 14; i++) {
+            float a = i * PI / 7, d = (i + 1) * PI / 7, xx = x + mx * 390, zz = z + mz * 390;
+            n = mesh_tri(v, n, SKY_CAP, xx, y + mh, zz, xx + mz * 16 * cosf(a), y + mh + 16 * sinf(a),
+                         zz - mx * 16 * cosf(a), xx + mz * 16 * cosf(d), y + mh + 16 * sinf(d),
+                         zz - mx * 16 * cosf(d), pale, pale, pale * 1.05f, 1);
+        }
     }
     return n;
 }

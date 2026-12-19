@@ -11,6 +11,7 @@
 
 #define TREE_MAX 7
 #define ANIMAL_MAX 2
+#define ROCK_MAX 4
 #define SCRATCH_MAX 3000
 #define LIFE_MAX 8
 #define PER_LEVEL (SLOT_N * SLOT_N)
@@ -19,6 +20,9 @@ typedef struct {
     float x, z, phase;
     uint8_t kind;
 } Animal;
+typedef struct {
+    float x, z, radius;
+} Rock;
 
 typedef struct {
     int cx, cz;
@@ -29,6 +33,8 @@ typedef struct {
     float cabin_x, cabin_z;
     Animal animals[ANIMAL_MAX];
     int animal_count;
+    Rock rocks[ROCK_MAX];
+    int rock_count;
 } Chunk;
 typedef struct {
     float x, z;
@@ -60,6 +66,17 @@ static uint32_t mix_hash(int x, int z, int salt) {
     n ^= n >> 13;
     return n;
 }
+static int pick_animal(uint32_t key) {
+    unsigned roll = key % 100u;
+    if (roll < 1) return 7;
+    if (roll < 2) return 6;
+    if (roll < 4) return 5;
+    if (roll < 7) return 3;
+    if (roll < 10) return 4;
+    if (roll < 13) return 8;
+    if (roll < 22) return (int)((key >> 16) % 3u);
+    return -1;
+}
 static int pyramid(Vtx *v, int n, float x, float y, float z, float w, float h, Color c) {
     const float dx[5] = {-1, 1, 1, -1, -1}, dz[5] = {-1, -1, 1, 1, -1};
     const float light[4] = {.88f, 1.14f, .75f, .62f};
@@ -68,6 +85,15 @@ static int pyramid(Vtx *v, int n, float x, float y, float z, float w, float h, C
         n = mesh_tri(v, n, SCRATCH_MAX, x + dx[i] * w, y, z + dz[i] * w, x + dx[i + 1] * w, y,
                      z + dz[i + 1] * w, x, y + h, z, s.r, s.g, s.b, 1);
     }
+    return n;
+}
+static int add_rock(Vtx *v, int n, float x, float y, float z, float w, float h, uint32_t key) {
+    Color c = mix((Color){.40f, .36f, .32f}, (Color){.66f, .62f, .56f}, (key & 255) / 255.f);
+    n = pyramid(v, n, x, y - h * .18f, z, w, h, c);
+    if (w > .55f)
+        n = pyramid(v, n, x + w * .22f, y - h * .05f, z - w * .16f, w * .48f, h * .55f, shade(c, .82f));
+    if (w > 1.05f)
+        n = pyramid(v, n, x - w * .18f, y + h * .22f, z + w * .12f, w * .58f, h * .46f, shade(c, 1.08f));
     return n;
 }
 static int add_tree(Vtx *v, int n, float x, float y, float z, float h, uint32_t key, int level) {
@@ -169,19 +195,36 @@ static int props(Chunk *s, int n, float ox, float oz, int level) {
                      x <= world_river_x(z) + 65) ||
                     a.trail > 0 || y < .7f || (fabsf(x - near_x) < 4 && fabsf(z - near_z) < 4))
                     continue;
-                if (i == 0 && level == 0 && key % 3 == 0 && y < 195) {
-                    s->animals[s->animal_count++] = (Animal){x, z, (key & 255) / 40.f, (key >> 16) % 3};
+                int placed_animal = 0;
+                if (i == 0 && level == 0 && s->animal_count < ANIMAL_MAX && y > 1.f && y < 195) {
+                    int kind = pick_animal(key);
+                    if (kind >= 0) {
+                        s->animals[s->animal_count++] =
+                            (Animal){x, z, (key & 255) / 40.f, (uint8_t)kind};
+                        placed_animal = 1;
+                    }
+                }
+                if (placed_animal) {
+                    continue;
                 } else if (key % 5 < 2 && y < 185 + (key % 32) && a.rock < .52f &&
                            fabsf(x - nearest_trail(x, z).x) > 5) {
-                    if (!level) {
+                    if (!level && s->tree_count < TREE_MAX) {
                         int j = s->tree_count++;
                         s->tree_x[j] = x;
                         s->tree_z[j] = z;
                     }
                     n = add_tree(scratch, n, x, y, z, 4.3f + (key >> 24) * .024f, key, level);
-                } else if (level == 0 && key % 4 == 0) {
-                    n = pyramid(scratch, n, x, y - .13f, z, .36f + (key >> 24) * .002f, .45f,
-                                (Color){.49f, .45f, .39f});
+                } else if (level == 0 && s->rock_count < ROCK_MAX && (key % 3) != 1 && y > .8f &&
+                           y < 240 && fabsf(x - nearest_trail(x, z).x) > 7.5f) {
+                    unsigned sz = key % 9u;
+                    float w = sz < 4 ? .26f + (key & 7) * .025f
+                              : sz < 7 ? .62f + (key & 7) * .05f
+                                       : 1.15f + (key & 7) * .07f;
+                    float h = sz < 4 ? .20f + ((key >> 3) & 7) * .02f
+                              : sz < 7 ? .40f + ((key >> 3) & 7) * .035f
+                                       : .78f + ((key >> 3) & 7) * .05f;
+                    s->rocks[s->rock_count++] = (Rock){x, z, w * .90f + .38f};
+                    n = add_rock(scratch, n, x, y - .08f, z, w, h, key);
                 }
             }
     return n;
@@ -389,15 +432,18 @@ void world_warm(float x, float z) {
     stream(x, z, TILE_COUNT);
 }
 static void animal_world(const Animal *a, float time, float *x, float *y, float *z) {
-    float span = (a->kind == 2) ? 2.6f : 0.65f;
+    int kind = a->kind;
+    float span = kind == 2 ? 2.6f : kind == 6 ? 1.5f : kind == 8 ? 0.35f : 0.7f;
     float wander = sinf(time * 0.45f + a->phase) * span;
     *x = a->x + cosf(a->phase) * wander;
     *z = a->z + sinf(a->phase) * wander;
     *y = world_height(*x, *z);
-    if (a->kind == 2)
+    if (kind == 2)
         *y += 4.4f + sinf(time * 2.1f + a->phase) * 0.7f;
-    else if (a->kind == 1)
-        *y += fabsf(sinf(time * 3.2f + a->phase)) * 0.18f;
+    else if (kind == 6)
+        *y += 6.5f + sinf(time * 1.1f + a->phase) * 0.35f;
+    else if (kind == 1 || kind == 8)
+        *y += fabsf(sinf(time * 3.2f + a->phase)) * (kind == 8 ? 0.08f : 0.18f);
 }
 
 static int life_vert(Vtx *v, int n, float x, float y, float z, float r, float g, float b) {
@@ -420,44 +466,93 @@ static int life_box(Vtx *v, int n, float yaw, float ox, float oy, float oz, floa
     return n;
 }
 
-static int build_animal(Vtx *v, const Animal *a, float time) {
-    float x, y, z;
-    float face = a->phase + time * 0.2f;
-    animal_world(a, time, &x, &y, &z);
-    if (a->kind == 2) {
-        float wing = sinf(time * 6.0f + a->phase) * 0.55f;
-        int n = 0;
-        n = life_box(v, n, face, x, y, z, 0.0f, 0.0f, 0.0f, 0.10f, 0.08f, 0.22f, 0.55f, 0.50f, 0.46f);
-        n = mesh_quad(v, n, 420, x, y, z, x + cosf(face) * 0.7f, y + wing, z - sinf(face) * 0.7f,
-                      x + cosf(face) * 0.7f, y + wing * 0.2f, z - sinf(face) * 0.7f, x, y + 0.02f, z,
-                      0.72f, 0.70f, 0.64f, 1);
-        n = mesh_quad(v, n, 420, x, y, z, x - cosf(face) * 0.7f, y + wing, z + sinf(face) * 0.7f,
-                      x - cosf(face) * 0.7f, y + wing * 0.2f, z + sinf(face) * 0.7f, x, y + 0.02f, z,
-                      0.62f, 0.60f, 0.55f, 1);
+static int wings(Vtx *v, int n, float x, float y, float z, float face, float span, float lift, float r,
+                 float g, float b) {
+    n = mesh_quad(v, n, 420, x, y, z, x + cosf(face) * span, y + lift, z - sinf(face) * span,
+                  x + cosf(face) * span, y + lift * 0.2f, z - sinf(face) * span, x, y + 0.02f, z, r, g,
+                  b, 1);
+    return mesh_quad(v, n, 420, x, y, z, x - cosf(face) * span, y + lift, z + sinf(face) * span,
+                     x - cosf(face) * span, y + lift * 0.2f, z + sinf(face) * span, x, y + 0.02f, z,
+                     r * 0.86f, g * 0.86f, b * 0.86f, 1);
+}
+
+static int build_posed(Vtx *v, int kind, float phase, float time, float x, float y, float z, float face) {
+    int n = 0;
+    if (kind == 2) {
+        float wing = sinf(time * 6.0f + phase) * 0.55f;
+        n = life_box(v, n, face, x, y, z, 0, 0, 0, 0.10f, 0.08f, 0.22f, 0.55f, 0.50f, 0.46f);
+        return wings(v, n, x, y, z, face, 0.7f, wing, 0.72f, 0.70f, 0.64f);
+    }
+    if (kind == 6) {
+        float wing = sinf(time * 2.4f + phase) * 0.35f;
+        n = life_box(v, n, face, x, y, z, 0, 0, 0, 0.16f, 0.14f, 0.18f, 0.42f, 0.36f, 0.28f);
+        n = life_box(v, n, face, x, y, z, -0.07f, 0.08f, 0.16f, 0.035f, 0.035f, 0.02f, 0.95f, 0.86f,
+                     0.35f);
+        n = life_box(v, n, face, x, y, z, 0.07f, 0.08f, 0.16f, 0.035f, 0.035f, 0.02f, 0.95f, 0.86f,
+                     0.35f);
+        return wings(v, n, x, y, z, face, 0.85f, wing, 0.55f, 0.48f, 0.38f);
+    }
+    if (kind == 1 || kind == 8) {
+        float s = kind == 8 ? 0.62f : 1.f;
+        float r = kind == 8 ? 0.55f : 0.62f, g = kind == 8 ? 0.40f : 0.58f, b = kind == 8 ? 0.22f : 0.50f;
+        n = life_box(v, n, face, x, y, z, 0, 0.28f * s, 0, 0.16f * s, 0.12f * s, 0.22f * s, r, g, b);
+        n = life_box(v, n, face, x, y, z, 0, 0.46f * s, 0.20f * s, 0.08f * s, 0.08f * s, 0.10f * s,
+                     r + 0.08f, g + 0.08f, b + 0.08f);
+        n = life_box(v, n, face, x, y, z, -0.05f * s, 0.62f * s, 0.18f * s, 0.03f, 0.12f * s, 0.03f,
+                     0.75f, 0.70f, 0.62f);
+        return life_box(v, n, face, x, y, z, 0.05f * s, 0.62f * s, 0.18f * s, 0.03f, 0.12f * s, 0.03f,
+                        0.75f, 0.70f, 0.62f);
+    }
+    if (kind == 3) {
+        n = life_box(v, n, face, x, y, z, 0, 0.42f, 0, 0.12f, 0.14f, 0.32f, 0.86f, 0.42f, 0.16f);
+        n = life_box(v, n, face, x, y, z, 0, 0.36f, 0.02f, 0.08f, 0.08f, 0.22f, 0.93f, 0.86f, 0.72f);
+        n = life_box(v, n, face, x, y, z, 0, 0.58f, 0.36f, 0.08f, 0.08f, 0.12f, 0.90f, 0.48f, 0.18f);
+        n = life_box(v, n, face, x, y, z, 0, 0.48f, -0.42f, 0.08f, 0.06f, 0.16f, 0.92f, 0.50f, 0.20f);
         return n;
     }
-    if (a->kind == 1) {
-        int n = 0;
-        n = life_box(v, n, face, x, y, z, 0.0f, 0.28f, 0.0f, 0.16f, 0.12f, 0.22f, 0.62f, 0.58f, 0.50f);
-        n = life_box(v, n, face, x, y, z, 0.0f, 0.46f, 0.20f, 0.08f, 0.08f, 0.10f, 0.70f, 0.66f, 0.58f);
-        n = life_box(v, n, face, x, y, z, -0.05f, 0.62f, 0.18f, 0.03f, 0.12f, 0.03f, 0.75f, 0.70f,
-                     0.62f);
-        n = life_box(v, n, face, x, y, z, 0.05f, 0.62f, 0.18f, 0.03f, 0.12f, 0.03f, 0.75f, 0.70f, 0.62f);
+    if (kind == 4) {
+        n = life_box(v, n, face, x, y, z, 0, 0.62f, 0, 0.16f, 0.20f, 0.32f, 0.72f, 0.70f, 0.64f);
+        n = life_box(v, n, face, x, y, z, 0, 0.92f, 0.34f, 0.09f, 0.10f, 0.14f, 0.78f, 0.76f, 0.70f);
+        n = life_box(v, n, face, x, y, z, -0.06f, 1.12f, 0.28f, 0.02f, 0.10f, 0.02f, 0.45f, 0.38f,
+                     0.28f);
+        n = life_box(v, n, face, x, y, z, 0.06f, 1.12f, 0.28f, 0.02f, 0.10f, 0.02f, 0.45f, 0.38f, 0.28f);
+        return n;
+    }
+    if (kind == 7) {
+        n = life_box(v, n, face, x, y, z, 0, 0.85f, 0, 0.32f, 0.28f, 0.55f, 0.24f, 0.16f, 0.11f);
+        n = life_box(v, n, face, x, y, z, 0, 1.05f, 0.62f, 0.16f, 0.14f, 0.18f, 0.28f, 0.18f, 0.12f);
+        n = life_box(v, n, face, x, y, z, 0, 0.42f, 0.28f, 0.08f, 0.16f, 0.08f, 0.16f, 0.11f, 0.08f);
+        n = life_box(v, n, face, x, y, z, 0, 0.42f, -0.28f, 0.08f, 0.16f, 0.08f, 0.16f, 0.11f, 0.08f);
         return n;
     }
     {
-        int n = 0;
-        n = life_box(v, n, face, x, y, z, 0.0f, 0.72f, 0.0f, 0.18f, 0.22f, 0.40f, 0.45f, 0.30f, 0.18f);
-        n = life_box(v, n, face, x, y, z, 0.0f, 1.05f, 0.42f, 0.10f, 0.12f, 0.16f, 0.52f, 0.36f, 0.22f);
-        n = life_box(v, n, face, x, y, z, -0.10f, 0.32f, 0.22f, 0.04f, 0.16f, 0.04f, 0.30f, 0.20f,
-                     0.12f);
-        n = life_box(v, n, face, x, y, z, 0.10f, 0.32f, 0.22f, 0.04f, 0.16f, 0.04f, 0.30f, 0.20f, 0.12f);
-        n = life_box(v, n, face, x, y, z, -0.10f, 0.32f, -0.22f, 0.04f, 0.16f, 0.04f, 0.30f, 0.20f,
-                     0.12f);
-        n = life_box(v, n, face, x, y, z, 0.10f, 0.32f, -0.22f, 0.04f, 0.16f, 0.04f, 0.30f, 0.20f,
-                     0.12f);
+        float s = kind == 5 ? 1.45f : 1.f;
+        float r = kind == 5 ? 0.36f : 0.45f, g = kind == 5 ? 0.24f : 0.30f, b = kind == 5 ? 0.14f : 0.18f;
+        n = life_box(v, n, face, x, y, z, 0, 0.72f * s, 0, 0.18f * s, 0.22f * s, 0.40f * s, r, g, b);
+        n = life_box(v, n, face, x, y, z, 0, 1.05f * s, 0.42f * s, 0.10f * s, 0.12f * s, 0.16f * s,
+                     r + 0.07f, g + 0.06f, b + 0.04f);
+        n = life_box(v, n, face, x, y, z, -0.10f * s, 0.32f * s, 0.22f * s, 0.04f, 0.16f * s, 0.04f,
+                     0.30f, 0.20f, 0.12f);
+        n = life_box(v, n, face, x, y, z, 0.10f * s, 0.32f * s, 0.22f * s, 0.04f, 0.16f * s, 0.04f,
+                     0.30f, 0.20f, 0.12f);
+        n = life_box(v, n, face, x, y, z, -0.10f * s, 0.32f * s, -0.22f * s, 0.04f, 0.16f * s, 0.04f,
+                     0.30f, 0.20f, 0.12f);
+        n = life_box(v, n, face, x, y, z, 0.10f * s, 0.32f * s, -0.22f * s, 0.04f, 0.16f * s, 0.04f,
+                     0.30f, 0.20f, 0.12f);
+        if (kind == 5) {
+            n = life_box(v, n, face, x, y, z, -0.16f, 1.55f, 0.48f, 0.16f, 0.03f, 0.03f, 0.42f, 0.30f,
+                         0.18f);
+            n = life_box(v, n, face, x, y, z, 0.16f, 1.55f, 0.48f, 0.16f, 0.03f, 0.03f, 0.42f, 0.30f,
+                         0.18f);
+        }
         return n;
     }
+}
+
+static int build_animal(Vtx *v, const Animal *a, float time) {
+    float x, y, z;
+    animal_world(a, time, &x, &y, &z);
+    return build_posed(v, a->kind, a->phase, time, x, y, z, a->phase + time * 0.2f);
 }
 
 static void draw_life(float time, Submit submit) {
@@ -468,7 +563,7 @@ static void draw_life(float time, Submit submit) {
         for (int j = 0; s->vbo && j < s->animal_count && count < LIFE_MAX; j++) {
             Animal *a = &s->animals[j];
             float dx = a->x - g_px, dz = a->z - g_pz;
-            if (dx * dx + dz * dz > 32 * 32) continue;
+            if (dx * dx + dz * dz > 46 * 46) continue;
             n += build_animal(life + n, a, time);
             count++;
         }
@@ -523,13 +618,70 @@ int world_obstacle(float x, float z) {
             float dx = s->tree_x[t] - x, dz = s->tree_z[t] - z;
             if (dx * dx + dz * dz < .88f) return 1;
         }
+        for (int r = 0; r < s->rock_count; r++) {
+            float dx = s->rocks[r].x - x, dz = s->rocks[r].z - z;
+            float reach = s->rocks[r].radius;
+            if (dx * dx + dz * dz < reach * reach) return 1;
+        }
     }
     return 0;
 }
 const char *world_animal_name(int kind) {
-    if (kind == 1) return "rabbit";
-    if (kind == 2) return "bird";
-    return "deer";
+    switch (kind) {
+    case 1: return "rabbit";
+    case 2: return "bird";
+    case 3: return "fox";
+    case 4: return "goat";
+    case 5: return "elk";
+    case 6: return "owl";
+    case 7: return "bear";
+    case 8: return "marmot";
+    default: return "deer";
+    }
+}
+
+int world_animal_count(void) {
+    return 9;
+}
+
+const char *world_animal_note(int kind) {
+    switch (kind) {
+    case 1: return "Meadow rabbit    /    Animal";
+    case 2: return "Songbird    /    Bird";
+    case 3: return "Red fox    /    Animal";
+    case 4: return "Alpine goat    /    Animal";
+    case 5: return "High-country elk    /    Animal";
+    case 6: return "Night owl    /    Bird";
+    case 7: return "Trail bear    /    Animal";
+    case 8: return "Rock marmot    /    Animal";
+    default: return "Valley deer    /    Animal";
+    }
+}
+
+int world_gallery(Vtx *v, int cap, int kind, float time, float x, float y, float z, float facing) {
+    int i, n;
+    float scale, lift, ox, oz;
+    /* build_posed writes at most 420 vertices straight into v. */
+    if (cap < 420) return 0;
+    if (kind < 0 || kind >= world_animal_count()) kind = 0;
+    lift = (kind == 2 || kind == 6) ? 0.9f : 0.f;
+    scale = kind == 8 ? 2.35f : (kind == 1 || kind == 2) ? 2.05f : (kind == 5 || kind == 7) ? 1.28f : 1.65f;
+    n = build_posed(v, kind, 0.4f, time, 0, 0, 0, facing);
+    ox = world_origin_x();
+    oz = world_origin_z();
+    for (i = 0; i < n; i++) {
+        float lx = v[i].x, ly = v[i].y, lz = v[i].z;
+        v[i].x = x - ox + lx * scale;
+        v[i].y = y + lift + ly * scale;
+        v[i].z = z - oz + lz * scale;
+    }
+    for (i = 0; i < 8 && n + 3 <= cap; i++) {
+        float a = i * 0.78539816f, b = a + 0.78539816f;
+        n = mesh_tri(v, n, cap, x - ox, y + 0.02f, z - oz, x - ox + cosf(a) * 1.55f, y + 0.02f,
+                     z - oz + sinf(a) * 1.55f, x - ox + cosf(b) * 1.55f, y + 0.02f,
+                     z - oz + sinf(b) * 1.55f, 0.34f, 0.40f, 0.30f, 1);
+    }
+    return n;
 }
 
 int world_spot_animal(float cx, float cy, float cz, float fx, float fy, float fz, float time,
