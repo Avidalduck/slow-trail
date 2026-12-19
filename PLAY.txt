@@ -1,0 +1,43 @@
+SLOW TRAIL   /   ALPINE CONVOY
+New Nintendo 3DS, New Nintendo 3DS XL and New Nintendo 2DS XL
+
+GET ON THE ROAD
+Extract the ZIP and copy the 3ds folder to the root of the SD card.
+Open Slow Trail from the Homebrew Launcher. Each driver needs this build.
+If a Slow Trail installation is already there, back it up before copying.
+The earlier valley save stays in save.bin. This build uses alpine.bin.
+
+AT THE WHEEL
+Circle Pad or D-pad   Steer, drive and reverse
+A                     Accelerate while steering
+B                     Brake
+Select                Toggle high or low range
+Y held                Winch toward the nearest tree within 23 m
+X                     Recover on the closest trail at your current latitude
+L / R                 Orbit camera. Hold both to look forward again
+ZL / ZR               Zoom. The C Stick controls orbit and zoom too
+Start                 Pause, local play and save options
+Start then Select     Performance display
+Start then X          Save and quit. Guests keep their own solo save
+
+Follow the pale line past the first cabin. The marked ford is to the
+left near the first valley floor. Aim between the orange posts and use
+low range. Take the gold fork to the right for a climb above the trees.
+Both roads meet again on the way down.
+
+CAMP AND CAMERA
+Drive near a cabin to add it to the map. Tap a listed camp to return.
+Stop near a cabin, hold B and tap A to rest until the light changes.
+Tap Camera, aim with the Circle Pad and press A. Exit with B.
+Snapshots go to /3ds/slowtrail/pic01.bmp through pic99.bmp.
+The game can run silently if audio is unavailable.
+
+DRIVE TOGETHER
+Enable local wireless on both systems. One driver presses Start then Y
+to host. The other presses Start then R to join. Alternatively tap Local
+play and then Host or Join. Join scans once. Retry if the host was missed.
+The guest starts near the lead truck. Tap Call to signal and Meet to
+regroup. The blue truck is the guest. Your trucks can pass through one
+another. Pause stops only your own controls.
+Use Start then Y to leave. Guests return to their own solo progress.
+A host can keep driving while waiting for a replacement guest.

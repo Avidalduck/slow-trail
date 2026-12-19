@@ -1,3 +1,10 @@
+ifneq ($(filter test sanitize,$(MAKECMDGOALS)),)
+.PHONY: test sanitize
+test:
+	@$(MAKE) -f tests/Makefile check
+sanitize:
+	@$(MAKE) -f tests/Makefile SAN=1 check
+else
 #---------------------------------------------------------------------------------
 .SUFFIXES:
 #---------------------------------------------------------------------------------
@@ -7,13 +14,14 @@ $(error "Please set DEVKITARM in your environment. export DEVKITARM=<path to>dev
 endif
 
 TOPDIR ?= $(CURDIR)
+APP_ICON := $(TOPDIR)/art/icon.png
 include $(DEVKITARM)/3ds_rules
 
 APP_TITLE		:=	Slow Trail
-APP_DESCRIPTION	:=	A cozy valley drive
+APP_DESCRIPTION	:=	Alpine trails and two-player local drives
 APP_AUTHOR		:=	Slow Trail
 
-TARGET		:=	$(notdir $(CURDIR))
+TARGET		:=	slow-trail
 BUILD		:=	build
 SOURCES		:=	source
 DATA		:=
@@ -23,7 +31,7 @@ GFXBUILD	:=	$(BUILD)
 
 ARCH	:=	-march=armv6k -mtune=mpcore -mfloat-abi=hard -mtp=soft
 
-CFLAGS	:=	-g -Wall -O2 -mword-relocations \
+CFLAGS	:=	-g -Wall -Wextra -O2 -mword-relocations \
 			-ffunction-sections \
 			$(ARCH)
 
@@ -117,5 +125,7 @@ $(OUTPUT).elf	:	$(OFILES)
 	$(bin2o)
 
 -include $(DEPSDIR)/*.d
+
+endif
 
 endif

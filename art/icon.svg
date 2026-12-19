@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="48" height="48" viewBox="0 0 48 48" shape-rendering="crispEdges">
+ <path fill="#ef9b58" d="M0 0h48v48H0z"/>
+ <circle fill="#ffe9a4" cx="31" cy="14" r="10"/>
+ <path fill="#657573" d="M0 23L12 5l13 18 6-9 4 4 8-10 5 8v23H0z"/>
+ <path fill="#ffeed5" d="M4 17L12 5l8 11-6-2-2 4-3-6zM38 14l5-6 5 8-5-3-2 3z"/>
+ <path fill="#2a5351" d="M0 25l8-5 15 6 25-9v31H0z"/>
+ <path fill="#142e2d" d="M0 35l4-10H2l3-7H4l3-8 4 10H9l4 7h-2l2 5h24l4-8h-2l4-10 4 10h-2l3 7v17H0z"/>
+ <path fill="#efad68" d="M17 34h14l13 14H4z"/>
+ <path fill="#141f26" d="M12 30h24v13h-6v-4H18v4h-6zM16 20h16v3H16zM19 17h10v3H19z"/>
+ <path fill="#fdf0c9" d="M14 23h20v10H14z"/>
+ <path fill="#224253" d="M16 25h16v6H16z"/>
+ <path fill="#e35428" d="M13 31h22v6H13z"/>
+ <path fill="#ffecb0" d="M14 32h3v3h-3zM31 32h3v3h-3z"/>
+ <path fill="#85918e" d="M12 37h24v2H12z"/>
+ <circle fill="#19262d" cx="24" cy="34" r="6"/>
+ <circle fill="#d0b282" cx="24" cy="34" r="3"/>
+ <circle fill="#293638" cx="24" cy="34" r="1"/>
+</svg>

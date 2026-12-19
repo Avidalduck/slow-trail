@@ -1,0 +1,30 @@
+# All paths relative to the repository root. Run make test or make sanitize.
+HOST_CC ?= cc
+OUT := build-tests/$(if $(SAN),sanitized,normal)
+FLAGS := -std=c11 -Wall -Wextra -Werror -O2 -g -Isource
+ifneq ($(SAN),)
+FLAGS += -O1 -fno-omit-frame-pointer -fsanitize=address,undefined -fno-sanitize-recover=all -no-pie
+endif
+TERRAIN := source/terrain.c
+WORLD := source/world.c $(TERRAIN)
+DRIVE := source/drive.c $(WORLD)
+NET := source/net_protocol.c
+BINS := terrain_test route_drive_test test_net test_game test_save
+ifneq ($(wildcard $(DEVKITPRO)/libctru/include/3ds/services/uds.h),)
+BINS += test_uds
+else
+$(info SDK headers unavailable. To include the UDS transport suite, set DEVKITPRO.)
+endif
+.PHONY: check
+check: $(addprefix $(OUT)/,$(BINS))
+	@set -e; for test in $^; do echo "-- $$test"; "$$test"; done
+$(OUT)/terrain_test: $(TERRAIN)
+$(OUT)/route_drive_test: $(DRIVE)
+$(OUT)/test_game: $(DRIVE) source/model.c
+$(OUT)/test_save: $(WORLD) source/save.c
+$(OUT)/test_net: $(NET)
+$(OUT)/test_uds: $(NET) source/net.c tests/mock/3ds.h
+$(OUT)/test_uds: FLAGS += -Itests/mock -isystem "$(DEVKITPRO)/libctru/include"
+$(OUT)/%: tests/%.c $(wildcard source/*.h) tests/Makefile
+	@mkdir -p $(OUT)
+	$(HOST_CC) $(FLAGS) $(filter %.c,$^) -lm -o $@

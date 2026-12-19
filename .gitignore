@@ -3,3 +3,5 @@ build/
 *.o
 *.d
 *.shbin
+build-tests/
+__pycache__/
