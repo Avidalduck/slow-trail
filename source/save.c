@@ -1,7 +1,4 @@
 #include "save.h"
-#include <dirent.h>
-#include <sys/stat.h>
-#include <errno.h>
 #include <stdio.h>
 #include <string.h>
 #include <math.h>
@@ -148,33 +145,4 @@ bool guide_record(const char *path, Guide *guide, int kind, float range) {
     frame.range[kind] = range;
     frame.number[kind] = 1;
     return guide_record_frame(path, guide, &frame);
-}
-
-/* Find the first free photo slot with one SD directory pass. This keeps
- * pic01.bmp through pic99.bmp and avoids opening every old photo. */
-int photo_path(const char *dir, char *path, size_t capacity) {
-    enum { MAX_PHOTOS = 9999 };
-    unsigned char used[MAX_PHOTOS / 8 + 1] = {0};
-    DIR *d = opendir(dir);
-    if (!d) return 0;
-    struct dirent *entry;
-    while ((entry = readdir(d))) {
-        const char *name = entry->d_name;
-        if (strncmp(name, "pic", 3)) continue;
-        int n = 0, i = 3;
-        while (i < 7 && name[i] >= '0' && name[i] <= '9')
-            n = n * 10 + (name[i++] - '0');
-        if (i >= 5 && !strcmp(name + i, ".bmp")) used[n / 8] |= 1u << (n % 8);
-    }
-    closedir(d);
-    for (int n = 1; n <= MAX_PHOTOS; n++) {
-        if (used[n / 8] & (1u << (n % 8))) continue;
-        int len = snprintf(path, capacity, "%s/pic%02d.bmp", dir, n);
-        if (len < 0 || (size_t)len >= capacity) return 0;
-        /* FAT can match a file whose spelling differs in case. */
-        struct stat st;
-        if (!stat(path, &st)) continue;
-        return errno == ENOENT ? n : 0;
-    }
-    return 0;
 }

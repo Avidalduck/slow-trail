@@ -7,6 +7,8 @@ and merge its 3ds folder into the card root. Check that this file exists.
     /3ds/slow-trail/slow-trail.3dsx
 Open Slow Trail in the Homebrew Launcher. For local play, install the
 same build on both systems. Older wireless versions cannot join.
+If you installed from the master QR, scan it again to download updates.
+Restarting the game only opens the copy already on the SD card.
 
 AT THE WHEEL
 Circle Pad left/right   Steer
@@ -96,6 +98,15 @@ or a tap. ZL/ZR zoom the model. Press B to go back. Look for 15
 silhouettes and one secret. A photo reveals each visible species in
 range, its model, rarity and field note. Two of the same species in
 one frame count as one photo. The closest animal sets the distance.
+
+CAMERA ROLL
+Press X in Camera, or press Start then D-pad Right while driving.
+Tap a thumbnail to see the original on the top screen. L/R or D-pad
+Left/Right browse across pages. Hold ZL to zoom in or ZR to zoom out.
+Move the Circle Pad to pan. A toggles between 2x and fit. B returns.
+New photos show the species recorded in the shot. Earlier pictures
+show the filename. Each driver sees their own SD card photos.
+Time stays in sync. If the host opens the roll, time pauses for both.
 
 SAVE A TRIP
 Solo drivers and hosts autosave about every 20 seconds of driving.

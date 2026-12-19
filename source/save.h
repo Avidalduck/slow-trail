@@ -32,8 +32,6 @@ bool guide_load(const char *path, Guide *out);
 bool guide_record(const char *path, Guide *guide, int kind, float range);
 bool guide_record_frame(const char *path, Guide *guide, const PhotoFrame *frame);
 
-int photo_path(const char *dir, char *path, size_t capacity);
-
 #define DAY_SECONDS 900
 static inline double advance_day(double day, float elapsed) {
     day += elapsed / (double)DAY_SECONDS;

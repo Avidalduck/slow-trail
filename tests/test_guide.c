@@ -1,5 +1,6 @@
 #define _POSIX_C_SOURCE 200809L
 #include "save.h"
+#include "photos.h"
 #include <stdlib.h>
 #include <assert.h>
 #include <math.h>

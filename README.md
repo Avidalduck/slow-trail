@@ -14,7 +14,15 @@ Back up `/3ds/slowtrail/` on the SD card before updating. Extract `Slow-Trail.zi
 | Look around | L/R orbit. The C Stick rotates and tilts up to 80° above the horizon. L + R recentres both axes. ZL zooms in, ZR out. |
 | Get unstuck | Release the pedals and hold Y for a partner or a tree within 23 m. X resets the truck on a nearby trail. |
 | Photograph wildlife | Tap Camera. Aim with either stick. Pan with L/R or D-pad Left/Right and centre with L + R. Zoom in with ZL or D-pad Up, out with ZR or D-pad Down. A shoots, B returns to driving. |
-| Review and save | Press Start, then Up for the field guide, Down for checkpoints, Select for diagnostics or X to quit. |
+| Review and save | Press Start, then Up for the field guide, Right for the camera roll, Down for checkpoints, Select for diagnostics or X to quit. |
+
+The master QR points to the current `slow-trail.3dsx` on GitHub. Scan it again on each system to install a new build. Relaunching uses the existing SD card copy.
+
+### Camera roll
+
+Press **X** in Camera or **Start → Right** while driving. Tap a thumbnail to view it on the top screen. Browse with L/R or the D-pad, including across six-photo pages. Zoom with ZL/ZR, pan with the Circle Pad and press A to switch between 2× and fit. B returns to the screen you came from.
+
+Each player sees their own SD card photos. Older captures show their filenames. New captures include a species list or a landscape label. Damaged photos show as unavailable and can be skipped. Browsing leaves the original files untouched.
 
 ### Local wireless for two
 
@@ -35,6 +43,8 @@ The data directory is `/3ds/slowtrail/` without the hyphen. Existing Alpine auto
 | `slot1.bin` through `slot3.bin` | Manual checkpoints. Both drivers may save. Leave local play to load. |
 | `guide.bin` | Species discoveries, photo counts and closest distances across all trips and slots. |
 | `pic01.bmp` through `pic9999.bmp` | 400 × 240 photos captured before the shutter overlay. |
+
+The viewer reads standard 24-bit BMPs saved by the game. New shots store `STP1` and a little-endian 32-bit species mask between the 54-byte header and the pixels. Existing 54-byte headers still work. The roll reads at most 32 rows per frame so local play can keep exchanging packets. A page uses up to 2.25 MiB of texture memory, released on close.
 
 In **Start → Saves**, choose a slot with Up/Down or a tap. Press A to save, repeating A to replace an occupied slot. Press X twice to load or B to cancel. Save the current trip in another slot first to keep it. Loading writes the old trip to the autosave, which normal driving will replace. The truck resumes parked with its position, heading, distance, terrain seed, camps, time, gear range, drag brake and lights. The game verifies temporary save records before rotating the previous valid copy to `.bak`. Loading checks the backup if the primary record fails validation.
 
@@ -100,6 +110,7 @@ Contact and towing stop when a sample is more than 250 ms old. The truck disappe
 | `test_convoy` | 60 paired collision and clearance checks, peer wheels, 36 boulder rescues, river towing and release |
 | `test_game` | Streaming, mesh bounds, wildlife movement, silhouettes, multi-animal photos, zoom, cropping and occlusion |
 | `test_guide` | Batch discoveries, distance records, photo numbering, write failures, backups and the 15-minute clock |
+| `test_photos` | Directory scanning, gaps, previous and current BMP layouts, colour and orientation, page wrap, early close and damaged files |
 | `test_save` | Corruption, old saves, settings, slot isolation, failed writes and backup recovery |
 | `test_sound` | Horn pitches, attack and decay, shutter timing and sample headroom |
 | `test_net` | Wire layout, invalid fields, clock wrap, sessions, sequencing, resets, contact freshness, flags and wheel rotation under packet loss |
@@ -109,7 +120,7 @@ Contact and towing stop when a sample is more than 250 ms old. The truck disappe
 ## Handheld acceptance run
 
 1. Install the same ZIP on a New 3DS and New 2DS XL. Start with different solo positions and times. Press Start then Select to inspect the peak over the last 180 driving frames, frame and GPU times, command-buffer use, triangles, tiles and free linear memory. Check the valley, pass, sharp turns and repeated camp jumps.
-2. Try Join with no host, then open a room and join it. Check the second truck, both markers, colours, landmarks and shared sky. Have the host rest, then pause. Check that the guest clock follows both changes. At night check both lamp states and nearby surfaces.
+2. Try Join with no host, then open a room and join it. Check the second truck, both markers, colours, landmarks and shared sky. Have the host rest while the guest browses photos. Close the roll and compare clocks. Then have the host open the roll and confirm that time stops for both. At night check both lamp states and nearby surfaces.
 3. Watch the other driver steer at a stop, reverse and crawl one tire over a rock. Check the wheels turn, roll and move independently. Try gentle pushes, a glancing impact, a tow off a rock and a pull from water. Release Y, brake, pause, reset and tap Meet during separate pulls. Check for lingering cables or collisions. Repeat with the host and guest roles reversed.
 4. Separate by more than 125 m. Check the map marker, horn, Meet and rejoining. Close and reopen a lid. Interrupt the link and verify the guest's solo save. Save a guest checkpoint, leave, load it and check settings and field guide after a restart.
 5. Try low, high, crawl, both drag settings, reverse, a cliff landing while braking and X recovery. Watch one tire cross a boulder. Check the C Stick tilt, L + R centring and ZL/ZR zoom. Photograph multiple animals, check the shutter sound, review and saved BMP orientation, then zoom a model in the guide.

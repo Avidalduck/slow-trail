@@ -22,6 +22,9 @@
 #include "convoy.h"
 #include "save.h"
 #include "sound.h"
+#include "photos.h"
+#include "album.h"
+#include "ui.h"
 
 #define SAVE_PATH "sdmc:/3ds/slowtrail/alpine.bin"
 #define GUIDE_PATH "sdmc:/3ds/slowtrail/guide.bin"
@@ -63,6 +66,7 @@ static unsigned new_entries;
 static u8 *snap_fb;
 static u16 snap_fw, snap_fh;
 static char photo_msg[80];
+static int last_photo;
 static int touch_x, touch_y;
 static float frame_ms, drive_times[180];
 static unsigned frame_index;
@@ -87,10 +91,7 @@ static void toast_set(const char *msg) {
     snprintf(toast, sizeof toast, "%s", msg);
     toast_t = 3.4f;
 }
-static u32 hud_rgb(u8 r, u8 g, u8 b) {
-    return C2D_Color32(r, g, b, 255);
-}
-static bool tap(int x, int y, int w, int h) {
+bool tap(int x, int y, int w, int h) {
     return touch_x >= x && touch_x < x + w && touch_y >= y && touch_y < y + h;
 }
 static int axis(u32 held, u32 positive, u32 negative) {
@@ -114,6 +115,7 @@ static void remember_trail(void) {
 }
 
 static void reset_view(void) {
+    album_close();
     drive_modes = (DriveModes){0};
     convoy_reset(&link_state);
     cam_ready = false;
@@ -472,10 +474,7 @@ static void draw_text(float x, float y, float scale, u32 color, const char *str)
 static int save_photo_bmp(u8 *fb, u16 fw, u16 fh) {
     char path[64];
     FILE *file;
-    u8 hdr[54];
     u8 row[400 * 3];
-    u32 size, off, dib, wide, tall;
-    u16 planes, bpp;
     int n, y, x;
     int portrait;
 
@@ -485,29 +484,16 @@ static int save_photo_bmp(u8 *fb, u16 fw, u16 fh) {
 
     mkdir("sdmc:/3ds", 0777);
     mkdir("sdmc:/3ds/slowtrail", 0777);
-    n = photo_path("sdmc:/3ds/slowtrail", path, sizeof path);
+    n = photo_path(PHOTO_DIR, path, sizeof path);
     if (!n) return 0;
     file = fopen(path, "wb");
     if (!file) return 0;
 
-    memset(hdr, 0, sizeof(hdr));
-    hdr[0] = 'B';
-    hdr[1] = 'M';
-    size = 54u + 400u * 240u * 3u;
-    off = 54u;
-    dib = 40u;
-    wide = 400u;
-    tall = 240u;
-    planes = 1;
-    bpp = 24;
-    memcpy(hdr + 2, &size, 4);
-    memcpy(hdr + 10, &off, 4);
-    memcpy(hdr + 14, &dib, 4);
-    memcpy(hdr + 18, &wide, 4);
-    memcpy(hdr + 22, &tall, 4);
-    memcpy(hdr + 26, &planes, 2);
-    memcpy(hdr + 28, &bpp, 2);
-    bool ok = fwrite(hdr, 1, 54, file) == 54;
+    _Static_assert(ANIMAL_KINDS <= 32, "Photo species field is 32 bits");
+    uint32_t species = 0;
+    for (int k = 0; k < ANIMAL_KINDS; ++k)
+        if (snap.number[k]) species |= 1u << k;
+    bool ok = photo_header(file, species);
 
     GSPGPU_InvalidateDataCache(fb, (u32)fw * (u32)fh * 3u);
     for (y = 0; ok && y < 240; y++) {
@@ -523,6 +509,7 @@ static int save_photo_bmp(u8 *fb, u16 fw, u16 fh) {
         remove(path);
         return 0;
     }
+    last_photo = n;
     new_entries = 0;
     if (snap.count) {
         for (int k = 0; k < ANIMAL_KINDS; k++)
@@ -547,17 +534,11 @@ static void submit(const Vtx *data, int count) {
     BufInfo_Add(buf, data, sizeof(Vtx), 2, 0x10);
     C3D_DrawArrays(GPU_TRIANGLES, 0, count);
 }
-#define INK hud_rgb(25, 49, 47)
-#define PAPER hud_rgb(248, 237, 208)
-#define GOLD hud_rgb(255, 191, 91)
-#define HAZE hud_rgb(191, 206, 179)
-#define RUST hud_rgb(187, 66, 30)
-#define SEA hud_rgb(54, 140, 159)
 #define MX (MAP_X + MAP_W / 2)
 #define MY (MAP_Y + MAP_H / 2)
 #define SCALE .41f
 
-static void label(float x, float y, float width, float size, u32 color, const char *s, bool center) {
+void label(float x, float y, float width, float size, u32 color, const char *s, bool center) {
     C2D_Text t;
     C2D_TextParse(&t, text_buf, s);
     C2D_TextOptimize(&t);
@@ -570,7 +551,7 @@ static void label(float x, float y, float width, float size, u32 color, const ch
     if (center) x += (width - w) * .5f;
     C2D_DrawText(&t, C2D_WithColor, x, y, .85f, size, size, color);
 }
-static void button(int x, int y, int w, int h, const char *s, u32 color, u32 ink) {
+void button(int x, int y, int w, int h, const char *s, u32 color, u32 ink) {
     C2D_DrawRectSolid(x, y, .34f, w, h, color);
     label(x + 3, y + (h - 15) * .5f, w - 6, .47f, ink, s, true);
 }
@@ -872,9 +853,10 @@ static void viewfinder(void) {
     }
     label(7, 179, 306, .45f, RUST, toast_t > 0 ? toast : "Either stick aims    L/R pan    L + R center",
           true);
-    button(6, 204, 209, 30, shutter > 0 ? "Capturing" : "A    Take photo", shutter > 0 ? GOLD : INK,
+    button(6, 204, 132, 30, shutter > 0 ? "Capturing" : "A    Take photo", shutter > 0 ? GOLD : INK,
            shutter > 0 ? INK : GOLD);
-    button(221, 204, 93, 30, "B   Back", RUST, PAPER);
+    button(144, 204, 94, 30, "X  Camera roll", INK, GOLD);
+    button(244, 204, 70, 30, "B   Back", RUST, PAPER);
 }
 
 static void dashboard(void) {
@@ -914,8 +896,9 @@ static void dashboard(void) {
             label(9, 133, 302, .44f, INK, "Up high   Down low   Left hold off   Right hold on", false);
             label(9, 150, 302, .44f, INK, "Select crawl    Y winch    L/R orbit    ZL/ZR zoom", false);
         }
-        button(8, 172, 149, 24, "Up    Field guide", INK, GOLD);
-        button(163, 172, 149, 24, "Down    Saves", INK, GOLD);
+        button(8, 172, 89, 24, "Up   Guide", INK, GOLD);
+        button(101, 172, 119, 24, "Right   Camera roll", INK, GOLD);
+        button(224, 172, 88, 24, "Down   Saves", INK, GOLD);
         button(8, 200, 149, 34, "A   Resume", INK, PAPER);
         button(163, 200, 149, 34, guest ? "X   Quit" : "X   Save & quit", RUST, PAPER);
         return;
@@ -1041,6 +1024,12 @@ static void headlights(float ox, float oz, float daylight) {
     C3D_FVUnifSet(GPU_VERTEX_SHADER, u_lamp_color, 1.15f * power, .93f * power, .62f * power, 0);
 }
 static void render(float dt) {
+    if (album_active()) {
+        C2D_Prepare();
+        C2D_TextBufClear(text_buf);
+        album_draw(target_top, target_bot);
+        return;
+    }
     float sr, sg, sb, tr, tg, tb;
     sky_and_tint(&sr, &sg, &sb, &tr, &tg, &tb);
     float ox = world_origin_x(), oz = world_origin_z();
@@ -1222,6 +1211,10 @@ static void camera(void) {
         photo_pitch = manual_pitch ? cam_pitch : 0;
     }
 }
+static void open_album(void) {
+    toast_t = shutter = review = 0;
+    if (!album_open(last_photo)) toast_set("Not enough memory to open photos.");
+}
 static bool update(float dt) {
     hidScanInput();
     u32 down = hidKeysDown();
@@ -1240,7 +1233,9 @@ static bool update(float dt) {
     ping = honk = false;
     gas = 0;
     if (toast_t > 0) toast_t -= dt;
-    if (slots_open)
+    if (album_active())
+        album_input(down, dt);
+    else if (slots_open)
         slot_input(down);
     else if (gallery) {
         guide_zoom = clampf(guide_zoom + dt * axis(hidKeysHeld(), KEY_ZL, KEY_ZR), 1.f, 1.75f);
@@ -1271,9 +1266,11 @@ static bool update(float dt) {
             convoy(true);
         else if ((down & KEY_R) || tap(163, 73, 149, 33))
             convoy(false);
-        else if ((down & KEY_DDOWN) || tap(163, 172, 149, 24))
+        else if ((down & KEY_DRIGHT) || tap(101, 172, 119, 24))
+            open_album();
+        else if ((down & KEY_DDOWN) || tap(224, 172, 88, 24))
             open_slots();
-        else if ((down & KEY_DUP) || tap(8, 172, 149, 24)) {
+        else if ((down & KEY_DUP) || tap(8, 172, 89, 24)) {
             guide_zoom = 1;
             gallery = true;
         }
@@ -1301,9 +1298,11 @@ static bool update(float dt) {
             review = 0;
             toast_t = 0;
         }
-        if ((down & (KEY_B | KEY_START)) || tap(221, 204, 93, 30))
+        if ((down & (KEY_B | KEY_START)) || tap(244, 204, 70, 30))
             camera();
-        else if (!shutter && ((down & KEY_A) || tap(6, 204, 209, 30))) {
+        else if ((down & KEY_X) || tap(144, 204, 94, 30))
+            open_album();
+        else if (!shutter && ((down & KEY_A) || tap(6, 204, 132, 30))) {
             snap_request = true;
             shutter = .26f;
             review = 0;
@@ -1331,7 +1330,7 @@ static bool update(float dt) {
         }
     }
     network(dt);
-    if (!paused || gallery) anim_t += dt;
+    if ((!paused || gallery) && !album_active()) anim_t += dt;
     sound_update(paused ? 0 : car.speed, gas, car.low, car.depth, honk,
                  (car.winching || link_state.towing) && !paused);
     return true;
@@ -1384,7 +1383,7 @@ int main(void) {
         running = update(dt);
         if (running) {
             world_update(car.x, car.z);
-            if (!paused && !meet) world_wildlife_step(dt, car.speed);
+            if (!paused && !meet && !album_active()) world_wildlife_step(dt, car.speed);
             render(dt);
         }
         C3D_FrameEnd(0);
@@ -1394,6 +1393,7 @@ int main(void) {
     net_close();
     sound_stop();
     C3D_FrameBegin(C3D_FRAME_SYNCDRAW);
+    album_close();
     world_free();
     linearFree(models);
     C3D_FrameEnd(0);

@@ -1,5 +1,6 @@
 // cc -std=c11 -Isource tests/test_net.c source/net_protocol.c -lm -o test_net
 #include "net_protocol.h"
+#include "save.h"
 
 #include <assert.h>
 #include <math.h>
@@ -341,6 +342,45 @@ static void daylight(void) {
     }
 }
 
+/* A guest can be parked in the camera roll for an entire drive. Simulate
+ * the host advancing time, pausing and resting while the guest stays
+ * fixed, including a lost clock update and a guest with a different save. */
+static void shared_sky(void) {
+    TrailLink host, guest;
+    trail_start(&host, room, 0);
+    trail_start(&guest, room, guest_id);
+    NetPose driver = {.day = .98f}, viewer = {.day = .3f, .flags = NET_FIXED};
+    uint8_t p[TRAIL_PACKET_SIZE];
+    double clock = driver.day;
+    int sent = 0, wraps = 0, missed_skip = 0;
+    float dt = 1.f / 30;
+    for (int frame = 0; frame < (DAY_SECONDS + 30) * 30; frame++) {
+        trail_step(&host, dt);
+        trail_step(&guest, dt);
+        if (trail_send(&guest, p, &viewer)) assert(trail_receive(&host, p, sizeof p));
+        driver.flags = frame >= 1200 && frame < 1650 ? NET_FIXED : 0;
+        double old = clock;
+        if (!driver.flags) clock = advance_day(clock, dt);
+        if (clock < old) wraps++;
+        if (frame == 2000) clock = fmod(clock + .25, 1);
+        driver.day = (float)clock;
+        if (driver.day >= 1) driver.day = 0;
+        if (trail_send(&host, p, &driver)) {
+            if ((frame >= 2000 && !missed_skip) || ++sent % 5 == 0) {
+                if (frame >= 2000) missed_skip = 1;
+            } else {
+                assert(trail_receive(&guest, p, sizeof p));
+                assert(guest.shown.day == driver.day);
+            }
+        }
+        assert(guest.visible && host.visible && !trail_expired(&guest));
+        viewer.day = guest.shown.day;
+        if (frame < 2000 || frame > 2007)
+            assert(fabs(remainder(clock - viewer.day, 1)) < .2 / DAY_SECONDS);
+    }
+    assert(wraps == 2 && missed_skip);
+}
+
 static void contacts(void) {
     TrailLink host, guest;
     NetPose pose = {.speed = 14.f, .slide = -3.f, .warp = 255, .flags = NET_STAGING};
@@ -447,6 +487,7 @@ int main(void) {
     }
     contacts();
     daylight();
+    shared_sky();
     lossy_drive();
     puts("Local play protocol passed");
     return 0;
