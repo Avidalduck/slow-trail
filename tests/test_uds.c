@@ -28,7 +28,17 @@ enum Fault {
 };
 
 static const TrailRoom room = {98765, 12};
-static const NetPose truck = {1, 2, 3, 1, 4, false, -0.65f, 2.8f};
+static const NetPose truck = {1,     2,      3,    1,      4,
+                              false, -0.65f, 2.8f, -0.5f,  NET_TOW | NET_GAS | NET_LIGHTS,
+                              13,    .75f,   1,    -2.15f, {-.205f, .265f, 0, -.093f}};
+
+static void wheels(const NetPose *other) {
+    assert(other->steer == truck.steer);
+    assert(fabsf(other->spin - truck.spin) < .00005f);
+    for (int i = 0; i < 4; ++i)
+        assert(fabsf(other->spring[i] - truck.spring[i]) < .00101f);
+}
+
 static struct {
     enum Fault fault;
     bool initialized, bound, hosted, joined, paired, changed;
@@ -171,6 +181,7 @@ Result udsSendTo(u16 dest, u8 channel, u8 flags, const void *src, size_t bytes) 
 static void closed(void) {
     NetPose previous;
     assert(!net_active() && !net_is_host() && !net_remote(&previous));
+    assert(!net_contact(&previous));
     assert(!sim.initialized && !sim.bound && !sim.hosted && !sim.joined);
     net_close(); // Repeated cleanup must be safe, including on partial failures.
 }
@@ -211,6 +222,10 @@ static void host(void) {
     sim.sender = 2;
     net_tick(0.1f, &truck);
     assert(net_remote(&other) && other.x == truck.x && sim.sends == 1);
+    wheels(&other);
+    assert(net_contact(&other) && other.warp == 13 && other.flags == truck.flags);
+    wheels(&other);
+    assert(!net_contact(NULL) && other.slide == truck.slide);
     assert(fabsf(other.pitch - truck.pitch) < 0.00005f && fabsf(other.roll - truck.roll) < 0.00005f);
     assert(trail_receive(&guest, sim.out, sizeof sim.out));
 
@@ -218,19 +233,25 @@ static void host(void) {
     sim.changed = true;
     sim.pending = 1;
     net_tick(0.01f, &truck);
-    assert(net_is_host() && !net_remote(&other));
+    assert(net_is_host() && !net_remote(&other) && !net_contact(&other));
     sim.paired = sim.changed = true;
     sim.pending = 1; // Queued packet from departed guest.
     net_tick(0.01f, &truck);
     assert(!net_remote(&other));
     trail_start(&guest, sim.advertised, 111);
+    NetPose staging = {.flags = NET_STAGING};
+    assert(trail_send(&guest, sim.in, &staging));
+    sim.pending = 1;
+    net_tick(0.1f, &truck);
+    assert(!net_remote(&other) && !net_contact(&other));
+    assert(trail_receive(&guest, sim.out, sizeof sim.out));
     assert(trail_send(&guest, sim.in, &truck));
     sim.pending = 1;
     net_tick(0.1f, &truck);
     assert(net_remote(&other));
     sim.fault = LEAVE_DURING_SEND;
     net_tick(0.1f, &truck);
-    assert(net_is_host() && !net_remote(&other));
+    assert(net_is_host() && !net_remote(&other) && !net_contact(&other));
     sim.fault = NONE;
     net_close();
     closed();
@@ -249,8 +270,14 @@ static void join(void) {
     sim.pending = 1;
     sim.sender = UDS_HOST_NETWORKNODEID;
     net_tick(0.02f, &truck);
-    assert(net_remote(&other) && other.z == truck.z);
+    assert(net_remote(&other) && other.z == truck.z && other.day == truck.day);
     assert(fabsf(other.pitch - truck.pitch) < 0.00005f && fabsf(other.roll - truck.roll) < 0.00005f);
+    wheels(&other);
+    assert(net_contact(&other) && other.flags == truck.flags && other.day == truck.day);
+    wheels(&other);
+    net_tick(.26f, &truck);
+    assert(net_remote(&other) && other.flags == NET_LIGHTS && !net_contact(&other));
+    wheels(&other);
     net_tick(1.6f, &truck);
     assert(net_active() && !net_remote(&other));
     net_tick(3.5f, &truck);

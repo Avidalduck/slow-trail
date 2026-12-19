@@ -9,11 +9,19 @@ _Static_assert(sizeof(float) == 4 && FLT_MANT_DIG == 24 && FLT_MAX_EXP == 128,
 
 static const float pi = 3.14159265358979323846f;
 static const float interval = 1.0f / 15.0f;
+static const float contact_limit = .25f;
+static const float wheel_radius = .42f;
+enum {
+    MOTION_FLAGS = NET_TOW | NET_GAS | NET_REVERSE,
+    ALL_FLAGS = MOTION_FLAGS | NET_FIXED | NET_STAGING | NET_WRECK | NET_LIGHTS
+};
 
 // Little endian wire format, independent of compiler padding and alignment.
 // All messages begin with "STR", version, seed and room. Beacons end there
 // with a CRC. Snapshots append guest ID, sequence, sender role, ping flag,
-// five binary32 values (x, y, z, yaw, speed), pitch and roll, then a CRC.
+// five binary32 values (x, y, z, yaw, speed), pitch and roll, signed lateral
+// speed in 1/128 m/s units, flags, warp counter, binary32 day, signed
+// steering, wheel phase, four 2 mm spring positions (110 = neutral), CRC.
 static void put16(uint8_t *dst, uint16_t value) {
     dst[0] = (uint8_t)value;
     dst[1] = (uint8_t)(value >> 8);
@@ -21,6 +29,11 @@ static void put16(uint8_t *dst, uint16_t value) {
 
 static uint16_t get16(const uint8_t *src) {
     return (uint16_t)(src[0] | (src[1] << 8));
+}
+
+static int signed16(const uint8_t *src) {
+    int value = get16(src);
+    return value >= 32768 ? value - 65536 : value;
 }
 
 static void put32(uint8_t *dst, uint32_t value) {
@@ -109,9 +122,7 @@ static uint16_t pack_angle(float radians) {
 }
 
 static float read_angle(const uint8_t *src) {
-    int value = get16(src);
-    if (value >= 32768) value -= 65536;
-    return value * (pi / 32768.0f);
+    return signed16(src) * (pi / 32768.0f);
 }
 
 static float blend_angle(float from, float to, float a) {
@@ -124,9 +135,51 @@ static bool within(float v, float limit) {
 }
 
 static bool sane(const NetPose *pose) {
+    // Allow a little headroom around the physical stops (-205 to +265 mm).
+    for (int i = 0; i < 4; ++i)
+        if (!within(pose->spring[i], .27f) || pose->spring[i] < -.21f) return false;
     return within(pose->x, 1e7f) && within(pose->y, 1e7f) && within(pose->z, 1e7f) &&
-           within(pose->yaw, 1e7f) && within(pose->speed, 200.0f) &&
-           within(pose->pitch, 1e7f) && within(pose->roll, 1e7f);
+           within(pose->yaw, 1e7f) && within(pose->speed, 200.0f) && within(pose->slide, 200.f) &&
+           within(pose->pitch, 1e7f) && within(pose->roll, 1e7f) && !(pose->flags & ~ALL_FLAGS) &&
+           within(pose->steer, 1.f) && within(pose->spin, 1e7f) && within(pose->day, 1.f) &&
+           pose->day >= 0 && pose->day < 1.f &&
+           !((pose->flags & NET_GAS) && (pose->flags & NET_REVERSE));
+}
+
+static void stop_motion(NetPose *pose) {
+    pose->speed = pose->slide = 0;
+    pose->flags &= ~MOTION_FLAGS;
+}
+
+bool trail_contact(const TrailLink *link, NetPose *out) {
+    if (!out || !link->visible || link->age > contact_limit || (link->target.flags & NET_STAGING))
+        return false;
+    *out = link->target;
+    // Cover the gap between successive snapshots. After a dropped packet
+    // avoid projecting a truck through a turn or over an unseen cliff.
+    float dt = fminf(link->age, .10f);
+    float speed = hypotf(out->speed, out->slide);
+    if (dt * speed > 2.f) dt = 2.f / speed;
+    float fx = sinf(out->yaw), fz = cosf(out->yaw);
+    out->x += dt * (fx * out->speed + fz * out->slide);
+    out->z += dt * (fz * out->speed - fx * out->slide);
+    out->spin = wrap(out->spin + dt * out->speed / wheel_radius);
+    return true;
+}
+
+// At 34 m/s a tire turns 5.4 radians between packets. Following the
+// shortest arc between samples would make a forward-moving truck reverse
+// its wheels. Integrate signed speed and blend only the residual error.
+static float spin_step(float shown, const NetPose *target, float age, float dt, float blend) {
+    float rate = target->speed / wheel_radius;
+    float step = rate * dt;
+    float predicted = wrap(shown + step);
+    float error = wrap(target->spin + rate * age - predicted);
+    // At 30 fps the largest normal step plus correction stays below pi.
+    // Don't reverse the wheel to correct jitter while creeping forward.
+    float limit = 12.f * dt;
+    if (step != 0) limit = fminf(limit, .5f * fabsf(step));
+    return wrap(predicted + fmaxf(-limit, fminf(limit, error * blend)));
 }
 
 void trail_step(TrailLink *link, float dt) {
@@ -139,6 +192,12 @@ void trail_step(TrailLink *link, float dt) {
 
     NetPose *p = &link->shown;
     const NetPose *q = &link->target;
+    // Retain a visual marker briefly through packet loss, never a live
+    // cable or a spinning wheel on a ghost truck.
+    if (link->age > contact_limit) {
+        stop_motion(p);
+        return;
+    }
     float a = 1.0f - expf(-18.0f * dt);
     p->x += (q->x - p->x) * a;
     p->y += (q->y - p->y) * a;
@@ -147,6 +206,11 @@ void trail_step(TrailLink *link, float dt) {
     p->pitch = blend_angle(p->pitch, q->pitch, a);
     p->roll = blend_angle(p->roll, q->roll, a);
     p->speed += (q->speed - p->speed) * a;
+    p->slide += (q->slide - p->slide) * a;
+    p->steer += (q->steer - p->steer) * a;
+    for (int i = 0; i < 4; ++i)
+        p->spring[i] += (q->spring[i] - p->spring[i]) * a;
+    if (!(q->flags & (NET_FIXED | NET_STAGING))) p->spin = spin_step(p->spin, q, link->age, dt, a);
 }
 
 bool trail_expired(const TrailLink *link) {
@@ -156,9 +220,16 @@ bool trail_expired(const TrailLink *link) {
 
 bool trail_send(TrailLink *link, uint8_t *dst, const NetPose *local) {
     if (local->ping) link->ping_left = 0.8f;
-    if (link->send_in > 0.0f || (link->host && !link->visible) || !sane(local)) return false;
+    if ((link->host && !link->visible) || !sane(local)) return false;
+    NetPose pose = *local;
+    if (pose.flags & (NET_FIXED | NET_STAGING)) stop_motion(&pose);
+    // Transmit state changes immediately, including a release of the winch.
+    if (link->send_in > 0.0f && pose.flags == link->sent_flags && pose.warp == link->sent_warp)
+        return false;
+    link->sent_flags = pose.flags;
+    link->sent_warp = pose.warp;
 
-    link->send_in += interval;
+    link->send_in = fminf(link->send_in, 0.f) + interval;
     if (link->send_in <= 0.0f) link->send_in = interval;
     write_header(dst, link->room);
     put32(dst + 12, link->guest);
@@ -169,10 +240,18 @@ bool trail_send(TrailLink *link, uint8_t *dst, const NetPose *local) {
     put32(dst + 24, bits(local->y));
     put32(dst + 28, bits(local->z));
     put32(dst + 32, bits(wrap(local->yaw)));
-    put32(dst + 36, bits(local->speed));
+    put32(dst + 36, bits(pose.speed));
     put16(dst + 40, pack_angle(local->pitch));
     put16(dst + 42, pack_angle(local->roll));
-    put32(dst + 44, crc32(dst, 44));
+    put16(dst + 44, (uint16_t)lroundf(pose.slide * 128.f));
+    dst[46] = pose.flags;
+    dst[47] = pose.warp;
+    put32(dst + 48, bits(pose.day));
+    put16(dst + 52, (uint16_t)lroundf(pose.steer * 32767.f));
+    put16(dst + 54, pack_angle(pose.spin));
+    for (int i = 0; i < 4; ++i)
+        dst[56 + i] = (uint8_t)(110 + lroundf(pose.spring[i] * 500.f));
+    put32(dst + 60, crc32(dst, 60));
     return true;
 }
 
@@ -191,16 +270,46 @@ bool trail_receive(TrailLink *link, const uint8_t *data, size_t size) {
         if (!ahead || ahead >= 0x8000u) return false;
     }
 
-    NetPose pose = {read_float(data + 20), read_float(data + 24), read_float(data + 28),
-                    read_float(data + 32), read_float(data + 36), data[19] != 0,
-                    read_angle(data + 40), read_angle(data + 42)};
+    NetPose pose = {read_float(data + 20),
+                    read_float(data + 24),
+                    read_float(data + 28),
+                    read_float(data + 32),
+                    read_float(data + 36),
+                    data[19] != 0,
+                    read_angle(data + 40),
+                    read_angle(data + 42),
+                    signed16(data + 44) / 128.f,
+                    data[46],
+                    data[47],
+                    read_float(data + 48),
+                    signed16(data + 52) / 32767.f,
+                    read_angle(data + 54),
+                    {0}};
+    for (int i = 0; i < 4; ++i)
+        pose.spring[i] = (data[56 + i] - 110) / 500.f;
     if (!sane(&pose) || !within(pose.yaw, pi)) return false;
+    if (pose.flags & (NET_FIXED | NET_STAGING)) stop_motion(&pose);
 
     // Respawns and fast travel should never drag a truck across the map.
     float dx = pose.x - link->shown.x, dy = pose.y - link->shown.y;
     float dz = pose.z - link->shown.z;
-    if (!link->visible || dx * dx + dy * dy + dz * dz > 25.0f * 25.0f) link->shown = pose;
+    if (!link->visible || link->age > contact_limit || pose.warp != link->shown.warp ||
+        ((pose.flags ^ link->shown.flags) & (NET_STAGING | NET_FIXED)) ||
+        dx * dx + dy * dy + dz * dz > 25.0f * 25.0f)
+        link->shown = pose;
+    // An inverted landing can switch to the equivalent upright Euler
+    // representation. Blending those angles would animate an extra roll.
+    if (fabsf(wrap(pose.yaw - link->shown.yaw)) > 2.7f) {
+        link->shown.yaw = pose.yaw;
+        link->shown.pitch = pose.pitch;
+        link->shown.roll = pose.roll;
+        link->shown.speed = pose.speed;
+        link->shown.slide = pose.slide;
+    }
     link->shown.ping = pose.ping;
+    link->shown.flags = pose.flags;
+    // Keep the clock exact through midnight and skips after a cabin rest.
+    link->shown.day = pose.day;
     link->target = pose;
     if (link->guest && guest != link->guest) link->departed = link->guest;
     link->guest = guest;

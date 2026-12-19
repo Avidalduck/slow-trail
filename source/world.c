@@ -12,7 +12,7 @@
 
 #define TREE_MAX 7
 #define ROCK_MAX 4
-#define ROCK_REACH 2.15f /* 1.64 m widest rock + tyre corner */
+#define ROCK_REACH 3.8f /* 2.66 m radius + .61 m shear + .46 m tyre corner */
 #define ROCK_SINK .18f
 #define ROCK_BURIAL .08f
 #define SCRATCH_MAX 3000
@@ -26,6 +26,7 @@ typedef struct {
 } Animal;
 typedef struct {
     float x, z, base_y, w, h, inv_radius_sq;
+    float inv_width, inv_depth, shear;
 } Rock;
 
 /* Offset and scale of the exposed shoulder on large rocks, in units of
@@ -60,6 +61,9 @@ static Chunk g_slots[TILE_COUNT];
 static int left[LAYERS], bottom[LAYERS], levels, pending, triangles, clipped;
 static float origin_x, origin_z, g_px, g_pz, g_home_x, g_home_z;
 static Vtx scratch[SCRATCH_MAX], *life;
+static const Vtx *photo_peer;
+static int peer_vertices;
+static bool rendered;
 static Cabin g_cabins[MAX_CABINS];
 static int g_cabin_count;
 static float sat(float x) {
@@ -94,10 +98,84 @@ static int add_rock(Vtx *v, int n, float x, float y, float z, float w, float h, 
     if (w > .55f)
         n = pyramid(v, n, x + w * .22f, y - h * .05f, z - w * .16f, w * .48f, h * .55f, shade(c, .82f));
     if (w > 1.05f)
-        n = pyramid(v, n, x + w * shoulder.x, y + h * shoulder.y, z + w * shoulder.z,
-                    w * shoulder.w, h * shoulder.h, shade(c, 1.08f));
+        n = pyramid(v, n, x + w * shoulder.x, y + h * shoulder.y, z + w * shoulder.z, w * shoulder.w,
+                    h * shoulder.h, shade(c, 1.08f));
     return n;
 }
+/* An alpine boulder has a sheared octagonal footprint, a steeper flank
+ * and a broad cap. Height is relative to the hillside below each vertex,
+ * so the mesh and the tyre profile both follow the grade on a traverse. */
+static float outcrop_height(const Rock *r, float dx, float dz) {
+    float u = fabsf(dx - r->shear * dz) * r->inv_width;
+    float v = fabsf(dz) * r->inv_depth;
+    /* Ring vertices are at d = 0, .45 and 1. The two linear slopes
+     * interpolate the cap (+1 to +.70) and flank (+.70 to -.18). */
+    float side = u > v ? u : v;
+    if (side >= 1) return 0;
+    float bevel = (u + v) * (1.f / 1.4f);
+    float d = side > bevel ? side : bevel;
+    float fraction = d < .45f ? 1 - d * (2.f / 3.f) : 1.42f - 1.6f * d;
+    return fraction > 0 ? r->h * fraction : 0;
+}
+
+static int outcrop(Chunk *s, int n, float x, float y, float z, uint32_t key, int level) {
+    float w = 1.68f + .14f * ((key >> 24) & 7);
+    float depth = 1.62f + .13f * ((key >> 27) & 7);
+    float shear = -.24f + .16f * (key >> 30);
+    float h = .44f * fminf(w, depth) + .11f * ((key >> 8) & 3);
+    /* Mix flattened shelves and taller blocks at the same footprint. */
+    static const float relief[] = {.52f, 1.16f, 1, .80f};
+    h *= relief[(key >> 4) & 3];
+    if (!level) {
+        s->rocks[s->rock_count++] = (Rock){.x = x,
+                                           .z = z,
+                                           .base_y = y,
+                                           .h = h,
+                                           .w = fmaxf(w + depth * fabsf(shear), depth),
+                                           .inv_width = 1 / w,
+                                           .inv_depth = 1 / depth,
+                                           .shear = shear};
+    }
+    Color rock = mix((Color){.28f, .31f, .37f}, (Color){.57f, .50f, .42f}, ((key >> 14) & 7) / 7.f);
+    Color cap = mix(rock, (Color){.83f, .87f, .91f}, sat((y - 300) / 140) * ((key & 3) / 3.f));
+    const float u[] = {-.4f, .4f, 1, 1, .4f, -.4f, -1, -1};
+    const float v[] = {-1, -1, -.4f, .4f, 1, 1, .4f, -.4f};
+    const float light[] = {.86f, 1.04f, 1.12f, .92f, .81f, .63f, .56f, .70f};
+    struct Corner {
+        float x, y, z, bx, by, bz;
+    } p[8];
+    for (int i = 0; i < 8; i++) {
+        float dz = depth * v[i], dx = w * u[i] + shear * dz;
+        struct Corner *a = p + i;
+        a->x = x + dx;
+        a->z = z + dz;
+        a->y = world_height(a->x, a->z) - (level ? .38f * level : .18f * h);
+        if (level == 0) {
+            a->bx = x + .45f * dx;
+            a->bz = z + .45f * dz;
+            a->by = world_height(a->bx, a->bz) + .70f * h;
+        }
+    }
+    for (int i = 0; i < 8; i++) {
+        const struct Corner *a = &p[i], *b = &p[(i + 1) & 7];
+        Color c = shade(rock, light[i]);
+        if (level) {
+            n = mesh_tri(scratch, n, SCRATCH_MAX, a->x, a->y, a->z, b->x, b->y, b->z, x, y + h, z, c.r,
+                         c.g, c.b, 1);
+            continue;
+        }
+        n = mesh_tri(scratch, n, SCRATCH_MAX, a->x, a->y, a->z, b->x, b->y, b->z, a->bx, a->by, a->bz,
+                     c.r, c.g, c.b, 1);
+        c = shade(c, .88f);
+        n = mesh_tri(scratch, n, SCRATCH_MAX, b->x, b->y, b->z, b->bx, b->by, b->bz, a->bx, a->by, a->bz,
+                     c.r, c.g, c.b, 1);
+        c = shade(cap, .69f + .40f * light[i]);
+        n = mesh_tri(scratch, n, SCRATCH_MAX, a->bx, a->by, a->bz, b->bx, b->by, b->bz, x, y + h, z, c.r,
+                     c.g, c.b, 1);
+    }
+    return n;
+}
+
 static int add_tree(Vtx *v, int n, float x, float y, float z, float h, uint32_t key, int level) {
     Color c = key % 11 == 0
                   ? (Color){.90f, .57f, .17f}
@@ -234,17 +312,32 @@ static int props(Chunk *s, int n, float ox, float oz, int level) {
                         s->tree_z[j] = z;
                     }
                     n = add_tree(scratch, n, x, y, z, 4.3f + (key >> 24) * .024f, key, level);
+                } else if (y >= 212) {
+                    /* Keep the largest stones visible on approach and
+                     * reserve an open line along each mountain track. */
+                    if (i > 1 || (i == 1 && (level > 1 || key % 2)) ||
+                        (level == 2 && ((key >> 24) & 7) < 4) || (!level && s->rock_count == ROCK_MAX))
+                        continue;
+                    TrailPoint path = nearest_trail(x, z);
+                    float dx = x - path.x;
+                    if (dx * dx > 36 * (1 + path.dx_dz * path.dx_dz))
+                        n = outcrop(s, n, x, y, z, key, level);
                 } else if (level == 0 && s->rock_count < ROCK_MAX && (key % 3) != 1 && y > .8f &&
-                           y < 240 && fabsf(x - nearest_trail(x, z).x) > 7.5f) {
+                           fabsf(x - nearest_trail(x, z).x) > 7.5f) {
                     unsigned sz = key % 9u;
-                    float w = sz < 4 ? .26f + (key & 7) * .025f
+                    float w = sz < 4   ? .26f + (key & 7) * .025f
                               : sz < 7 ? .62f + (key & 7) * .05f
                                        : 1.15f + (key & 7) * .07f;
-                    float h = sz < 4 ? .20f + ((key >> 3) & 7) * .02f
+                    float h = sz < 4   ? .20f + ((key >> 3) & 7) * .02f
                               : sz < 7 ? .40f + ((key >> 3) & 7) * .035f
                                        : .78f + ((key >> 3) & 7) * .05f;
                     float base = y - ROCK_BURIAL, radius = w + .26f;
-                    s->rocks[s->rock_count++] = (Rock){x, z, base, w, h, 1.f / (radius * radius)};
+                    s->rocks[s->rock_count++] = (Rock){.x = x,
+                                                       .z = z,
+                                                       .base_y = base,
+                                                       .w = w,
+                                                       .h = h,
+                                                       .inv_radius_sq = 1.f / (radius * radius)};
                     n = add_rock(scratch, n, x, base, z, w, h, key);
                 }
             }
@@ -266,17 +359,22 @@ static Point sample(float x, float z, int level) {
     if (level < 3) c = mix(c, (Color){.76f, .52f, .32f}, a.trail * (1 - .16f * level));
     return (Point){x, a.height, z, c};
 }
-static int triangle(int n, Point a, Point b, Point c, float light) {
+static int triangle(int n, Point a, Point b, Point c, float dx, float dz, float step, float facet) {
+    float slope2 = dx * dx + dz * dz;
+    float sunlight = (.78f * step - .57f * dx + .28f * dz) / sqrtf(step * step + slope2);
+    float light = (.55f + .62f * fmaxf(0, sunlight)) * facet;
     Point p[3] = {a, b, c};
+    /* Wind scours the steep ribs. Keep the snowy flats bright. */
+    float stone = 0;
+    if (a.y > 244 && slope2 > .28f * step * step)
+        stone = sat(slope2 / (step * step) - .28f) * sat((a.y - 244) / 45);
     for (int i = 0; i < 3; i++) {
-        Color t = shade(p[i].c, light);
+        Color tint = p[i].c;
+        if (stone > 0) tint = mix(tint, (Color){.42f, .42f, .44f}, stone);
+        Color t = shade(tint, light);
         n = mesh_vert(scratch, n, SCRATCH_MAX, p[i].x, p[i].y, p[i].z, t.r, t.g, t.b, 1);
     }
     return n;
-}
-static float lighting(float dx, float dz, float step) {
-    float sunlight = (.78f * step - .57f * dx + .28f * dz) / sqrtf(step * step + dx * dx + dz * dz);
-    return .55f + .62f * fmaxf(0, sunlight);
 }
 static void build(Chunk *s, int cx, int cz, int level) {
     int cells = level < 2 ? CHUNK_N : 6;
@@ -292,8 +390,8 @@ static void build(Chunk *s, int cx, int cz, int level) {
     for (int z = 0; z < cells; z++)
         for (int x = 0; x < cells; x++) {
             Point a = grid[z][x], b = grid[z][x + 1], c = grid[z + 1][x + 1], d = grid[z + 1][x];
-            n = triangle(n, a, b, c, lighting(b.y - a.y, c.y - b.y, step));
-            n = triangle(n, a, c, d, lighting(c.y - d.y, d.y - a.y, step) * .982f);
+            n = triangle(n, a, b, c, b.y - a.y, c.y - b.y, step, 1);
+            n = triangle(n, a, c, d, c.y - d.y, d.y - a.y, step, .982f);
             if (a.y < 0 || b.y < 0 || c.y < 0 || d.y < 0) {
                 float k = (fabsf(a.z - world_ford_z(a.z)) < 10 ? .15f : 0) +
                           (mix_hash(cx * cells + x, cz * cells + z, 19) & 31) / 1024.f;
@@ -353,13 +451,14 @@ static void release(Chunk *s) {
     memset(s, 0, sizeof(*s));
 }
 void world_free(void) {
+    rendered = false;
     for (int i = 0; i < TILE_COUNT; i++)
         release(&g_slots[i]);
     if (life) linearFree(life);
     life = NULL;
 }
 void world_init(uint32_t seed, bool is_new) {
-    herd_count=0;
+    herd_count = 0;
     g_seed = seed;
     terrain_seed(seed);
     g_new = is_new;
@@ -422,6 +521,7 @@ static void rebase(float x, float z) {
 /* Each ring covers whole 2x2 groups of children. When a border moves,
  * keep drawing the parent until all four replacement tiles are available. */
 static void stream(float x, float z, int budget) {
+    rendered = false;
     g_px = x;
     g_pz = z;
     rebase(x, z);
@@ -454,6 +554,7 @@ void world_warm(float x, float z) {
     stream(x, z, TILE_COUNT);
 }
 void world_wildlife_step(float dt, float speed) {
+    rendered = false;
     if (!(dt > 0) || !isfinite(dt) || !isfinite(speed)) return;
     dt = fminf(dt, .1f);
     float blend = 1 - expf(-dt * 6);
@@ -521,7 +622,11 @@ static float animal_world(const Animal *a, float time, float *x, float *y, float
     *z = a->z + r * cosf(heading);
     *y = world_height(*x, *z);
     if (bird)
-        *y += (k == SONGBIRD ? 4.4f : k == NIGHT_OWL ? 6.5f : 8.f) + .43f * sinf(1.7f * time + a->phase);
+        *y += (k == SONGBIRD           ? 4.4f
+               : k == GREAT_BLUE_HERON ? 5.3f
+               : k == NIGHT_OWL        ? 6.5f
+                                       : 8.f) +
+              .43f * sinf(1.7f * time + a->phase);
     else if (k == MEADOW_RABBIT)
         *y += .149f * fabsf(sinf(time * species[k].pace + a->phase));
     if (a->vx * a->vx + a->vz * a->vz > .04f) {
@@ -534,7 +639,15 @@ static float animal_world(const Animal *a, float time, float *x, float *y, float
 typedef struct {
     const Animal *a;
     float x, y, z, face, score;
+    const Vtx *mesh;
+    int vertices;
 } Sighting;
+
+static struct {
+    Sighting animal[LIFE_MAX];
+    int count;
+    float time, x, z, fx, fz;
+} seen;
 
 /* Limit submissions without losing the animal in the viewfinder to a
  * more distant one behind the camera. Always keep a visible Bigfoot. */
@@ -549,9 +662,12 @@ static int visible_animals(Sighting *out, float time, float cx, float cz, float 
         dx = q.x - cx;
         dz = q.z - cz;
         float ahead = dx * fx + dz * fz;
-        if (ahead < -3 || fabsf(dx * fz - dz * fx) > ahead * 1.1f + 4) continue;
+        /* At 80 degrees the upper corners of the image see birds above
+         * and slightly behind the lens. Keep those for 3D clipping. */
+        bool overhead = world_animal_flying(a->kind) && dx * dx + dz * dz <= 9.f * 9.f;
+        if (!overhead && (ahead < -3 || fabsf(dx * fz - dz * fx) > ahead * 1.1f + 4)) continue;
         float u = q.x - g_px, w = q.z - g_pz;
-        if (u * u + w * w > 46.f * 46.f) continue;
+        if (u * u + w * w > PHOTO_FAR * PHOTO_FAR) continue;
         q.score = a->kind == BIGFOOT ? -1.f : dx * dx + dz * dz;
         int k = count;
         while (k > 0 && out[k - 1].score > q.score) {
@@ -566,15 +682,28 @@ static int visible_animals(Sighting *out, float time, float cx, float cz, float 
     return count;
 }
 
+static int pose_sighting(Vtx *v, const Sighting *q, float time) {
+    const Animal *a = q->a;
+    return animal_mesh(v, a->kind, a->phase + a->stride, time, q->x - origin_x, q->y, q->z - origin_z,
+                       q->face, q->score < 21.f * 21.f, false, false);
+}
 static void draw_life(float time, Submit submit, float cx, float cz, float fx, float fz) {
     if (!life) return;
-    Sighting q[LIFE_MAX];
-    int count = visible_animals(q, time, cx, cz, fx, fz), n = 0;
-    for (int i = 0; i < count; i++) {
-        const Animal *a = q[i].a;
-        n += animal_mesh(life + n, a->kind, a->phase + a->stride, time, q[i].x - origin_x, q[i].y,
-                         q[i].z - origin_z, q[i].face, q[i].score < 21.f * 21.f, false, false);
+    /* The viewfinder reuses the exact poses in this frame's draw call. */
+    seen.count = visible_animals(seen.animal, time, cx, cz, fx, fz);
+    seen.time = time;
+    seen.x = cx;
+    seen.z = cz;
+    seen.fx = fx;
+    seen.fz = fz;
+    int n = 0;
+    for (int i = 0; i < seen.count; i++) {
+        Sighting *q = &seen.animal[i];
+        q->mesh = life + n;
+        q->vertices = pose_sighting(life + n, q, time);
+        n += q->vertices;
     }
+    rendered = true;
     if (n) {
         submit(life, n);
         triangles += n / 3;
@@ -604,6 +733,7 @@ static void draw_tile(const View *v, int l, int x, int z) {
     }
 }
 void world_draw(float cx, float cz, float fx, float fz, float far_plane, float time, Submit submit) {
+    world_photo_peer(NULL, 0);
     View view = {cx, cz, fx, fz, far_plane, submit};
     triangles = 0;
     int l = levels - 1;
@@ -639,6 +769,22 @@ static float tyre_contact(const Rock *r, float dx, float dz, float ground, float
     /* Only close rocks reach this loop. At each rolling offset u the
      * underside of the tyre rises .42 - sqrt(.42^2 - u^2) from its bottom. */
     static const float rise[] = {0, .007689f, .031670f, .075326f, .147971f, .291938f};
+    if (r->inv_width > 0) {
+        /* Sample both edges and the middle of the tread. Alpine heights
+         * already follow the ground beneath the wheel. */
+        float best = 0;
+        if (fx == 0 && fz == 0) return 0;
+        for (int i = -5; i <= 5; i++) {
+            float u = i * .08f;
+            for (int j = -1; j <= 1; j++) {
+                float v = j * .165f;
+                float y = outcrop_height(r, dx + u * fx + v * fz, dz + u * fz - v * fx);
+                y -= rise[abs(i)];
+                if (y > best) best = y;
+            }
+        }
+        return best;
+    }
     float span = fabsf(fx) + fabsf(fz);
     float top = r->h * (1.f - ROCK_SINK);
     float peak = r->base_y - ground + top;
@@ -656,8 +802,8 @@ static float tyre_contact(const Rock *r, float dx, float dz, float ground, float
             float s = tread_distance(x - r->w * shoulder.x, z - r->w * shoulder.z, fx, fz, inv_span);
             float inset = r->w * shoulder.w - s;
             if (inset > 0) {
-                float lip = r->base_y - ground + r->h * shoulder.y +
-                            inset * slope * (shoulder.h / shoulder.w);
+                float lip =
+                    r->base_y - ground + r->h * shoulder.y + inset * slope * (shoulder.h / shoulder.w);
                 y = fmaxf(y, fminf(lip, y + 2.f * inset));
             }
         }
@@ -689,6 +835,11 @@ static float rock_contact(float x, float z, bool tyre, float ground, float fx, f
                     if (fabsf(dx) < r->w + .46f && fabsf(dz) < r->w + .46f)
                         lift = fmaxf(lift, tyre_contact(r, dx, dz, ground, fx, fz));
                 } else {
+                    if (r->inv_width > 0) {
+                        if (fabsf(dx) < r->w && fabsf(dz) < r->w)
+                            lift = fmaxf(lift, outcrop_height(r, dx, dz));
+                        continue;
+                    }
                     /* The belly slides over a rounded profile with no sharp rim. */
                     float k = 1.f - (dx * dx + dz * dz) * r->inv_radius_sq;
                     float peak = r->h * (1.f - ROCK_SINK) - ROCK_BURIAL;
@@ -727,7 +878,10 @@ int world_animal_count(void) {
     return ANIMAL_KINDS;
 }
 bool world_animal_flying(int kind) {
-    return kind == SONGBIRD || kind == NIGHT_OWL || kind == BALD_EAGLE;
+    return kind == SONGBIRD || kind == NIGHT_OWL || kind == BALD_EAGLE || kind == GREAT_BLUE_HERON;
+}
+bool world_animal_secret(int kind) {
+    return wariness(species_id(kind)) == WILD_LEGENDARY;
 }
 static int guide_model(Vtx *v, int cap, int kind, float time, float x, float y, float z, float facing,
                        bool hidden) {
@@ -761,39 +915,176 @@ int world_gallery(Vtx *v, int cap, int kind, float time, float x, float y, float
     return guide_model(v, cap, kind, time, x, y, z, facing, false);
 }
 int world_mystery(Vtx *v, int cap, int kind, float time, float x, float y, float z, float facing) {
+    if (world_animal_secret(kind)) return 0;
     return guide_model(v, cap, kind, time, x, y, z, facing, true);
 }
 
-float world_photo_range(float cx, float cy, float cz, float fx, float fy, float fz, float time,
-                        int *kind) {
-    float horiz = hypotf(fx, fz), len = hypotf(horiz, fy);
-    if (horiz < .001f || !life) return 0;
-    Sighting q[LIFE_MAX];
-    int count = visible_animals(q, time, cx, cz, fx / horiz, fz / horiz);
-    float best = .91f;
-    float hit = 0;
-    for (int i = 0; i < count; i++) {
-        int k = q[i].a->kind;
-        float dx = q[i].x - cx, dy = q[i].y + species[k].center - cy, dz = q[i].z - cz;
-        float dist = sqrtf(dx * dx + dy * dy + dz * dz);
-        if (dist < 1.6f || dist > PHOTO_RANGE) continue;
-        float dot = (dx * fx + dy * fy + dz * fz) / (len * dist);
-        if (dot > best) {
-            bool blocked = false;
-            for (float d = 1.5f; d < dist - .6f; d += 1.5f) {
-                float u = d / dist;
-                if (world_height(cx + dx * u, cz + dz * u) > cy + dy * u) {
-                    blocked = true;
-                    break;
-                }
-            }
-            if (blocked) continue;
-            *kind = k;
-            best = dot;
-            hit = dist;
+/* Work in the renderer's local coordinates. Test the actual submitted
+ * triangles, including the shapes of tree crowns, rocks and cabin roofs.
+ * A point on the far side of a ridge must not unlock an entry. */
+void world_photo_peer(const Vtx *mesh, int n) {
+    photo_peer = mesh;
+    peer_vertices = mesh && n > 0 ? n : 0;
+}
+static Joint cross3(Joint a, Joint b) {
+    return joint(a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x);
+}
+static float dot3(Joint a, Joint b) {
+    return a.x * b.x + a.y * b.y + a.z * b.z;
+}
+static bool obstructs(const Vtx *v, int n, Joint eye, Joint ray, float near) {
+    float low = eye.y + fminf(0, ray.y), high = eye.y + fmaxf(0, ray.y);
+    for (int i = 0; i + 2 < n; i += 3) {
+        const Vtx *a = v + i, *b = a + 1, *c = a + 2;
+        /* Reject triangles entirely below or above the sight line. */
+        if ((a->y < low && b->y < low && c->y < low) || (a->y > high && b->y > high && c->y > high))
+            continue;
+        Joint u = joint(b->x - a->x, b->y - a->y, b->z - a->z);
+        Joint w = joint(c->x - a->x, c->y - a->y, c->z - a->z);
+        Joint p = cross3(ray, w);
+        float det = dot3(u, p);
+        if (fabsf(det) < 1e-7f) continue;
+        Joint d = joint(eye.x - a->x, eye.y - a->y, eye.z - a->z);
+        float x = dot3(d, p);
+        if (det > 0 ? x < 0 || x > det : x > 0 || x < det) continue;
+        Joint q = cross3(d, u);
+        float y = dot3(ray, q);
+        if (det > 0 ? y < 0 || x + y > det : y > 0 || x + y < det) continue;
+        float t = dot3(w, q) / det;
+        if (t > near && t < 1.f) return true;
+    }
+    return false;
+}
+typedef struct {
+    Joint eye, forward, side, up;
+    float tangent;
+    bool drawn;
+    const Chunk *blocker;
+} Lens;
+static bool clear_shot(Lens *lens, const Sighting *target, Joint ray, float depth) {
+    Joint eye = lens->eye;
+    float inv = 1.f / fmaxf(.0001f, ray.x * ray.x + ray.z * ray.z);
+    float near = .27f / depth;
+    /* If the centre was hidden, try that same tile first for the head
+     * and extremities. Never hold a VBO pointer past this frame. */
+    if (lens->blocker && obstructs(lens->blocker->vbo, lens->blocker->n, eye, ray, near)) return false;
+    if (lens->drawn) {
+        if (obstructs(photo_peer, peer_vertices, eye, ray, near)) return false;
+        /* Test only animals close to the shot line. */
+        for (int i = 0; i < seen.count; ++i) {
+            const Sighting *other = &seen.animal[i];
+            if (other == target) continue;
+            float dx = other->x - origin_x - eye.x, dz = other->z - origin_z - eye.z;
+            float u = sat((dx * ray.x + dz * ray.z) * inv);
+            dx -= u * ray.x;
+            dz -= u * ray.z;
+            if (dx * dx + dz * dz < 4 && obstructs(other->mesh, other->vertices, eye, ray, near))
+                return false;
         }
     }
-    return hit;
+    /* At 46 m the shot can reach the first coarse ring. Exclude parent
+     * tiles replaced by children, and skip whole chunks away from the ray. */
+    for (int i = 0; i < 2 * PER_LEVEL; i++) {
+        const Chunk *s = &g_slots[i];
+        if (!s->vbo || s == lens->blocker) continue;
+        float span = i < PER_LEVEL ? CHUNK_WORLD : 2 * CHUNK_WORLD;
+        float x = (s->cx + .5f) * span - origin_x - eye.x, z = (s->cz + .5f) * span - origin_z - eye.z;
+        float t = sat((x * ray.x + z * ray.z) * inv);
+        x -= t * ray.x;
+        z -= t * ray.z;
+        float radius = .71f * span + 4;
+        if (x * x + z * z > radius * radius) continue;
+        if (i >= PER_LEVEL) {
+            int a = 2 * s->cx, b = 2 * s->cz;
+            if (ready(0, a, b) && ready(0, a + 1, b) && ready(0, a, b + 1) && ready(0, a + 1, b + 1))
+                continue;
+        }
+        if (obstructs(s->vbo, s->n, eye, ray, near)) {
+            lens->blocker = s;
+            return false;
+        }
+    }
+    return true;
+}
+
+static bool framed(const Lens *lens, Joint ray, float depth, float margin) {
+    return depth >= .27f &&
+           fabsf(dot3(ray, lens->side)) <= depth * lens->tangent * (400.f / 240.f) + margin &&
+           fabsf(dot3(ray, lens->up)) <= depth * lens->tangent + margin;
+}
+
+/* A subject at the edge or behind a bush can have a perfectly visible
+ * head or wing with its centre hidden. Only in that case, test the most
+ * widely separated in-frame points on the animated mesh. */
+static bool partial_shot(Lens *lens, const Sighting *q, float time) {
+    const Vtx *mesh = q->mesh ? q->mesh : scratch;
+    int n = q->mesh ? q->vertices : pose_sighting(scratch, q, time);
+    float limit[4] = {-2, -2, -2, -2};
+    Joint samples[4];
+    for (int i = 0; i < n; i++) {
+        Joint p = joint(mesh[i].x - lens->eye.x, mesh[i].y - lens->eye.y, mesh[i].z - lens->eye.z);
+        float d = dot3(p, lens->forward);
+        if (!framed(lens, p, d, 0)) continue;
+        float x = dot3(p, lens->side) / d, y = dot3(p, lens->up) / d;
+        float corner[4] = {y, x, -x, -y};
+        for (int j = 0; j < 4; j++)
+            if (corner[j] > limit[j]) {
+                limit[j] = corner[j];
+                samples[j] = p;
+            }
+    }
+    for (int j = 0; j < 4; j++)
+        if (limit[j] > -2 && clear_shot(lens, q, samples[j], dot3(samples[j], lens->forward)))
+            return true;
+    return false;
+}
+
+PhotoFrame world_photo_frame(float cx, float cy, float cz, float fx, float fy, float fz, float time,
+                             float zoom) {
+    PhotoFrame frame = {.primary = -1};
+    float horiz = hypotf(fx, fz), len = hypotf(horiz, fy);
+    if (!life || horiz < .001f || zoom < 1 || !isfinite(cx + cy + cz + len + time + zoom)) return frame;
+    Joint forward = joint(fx / len, fy / len, fz / len), side = joint(fz / horiz, 0, -fx / horiz);
+    bool drawn = rendered && seen.x == cx && seen.z == cz && seen.time == time &&
+                 fabsf(seen.fx - fx / horiz) < .0001f && fabsf(seen.fz - fz / horiz) < .0001f;
+    Lens lens = {joint(cx - origin_x, cy, cz - origin_z),
+                 forward,
+                 side,
+                 cross3(forward, side),
+                 PHOTO_HALF_TAN / zoom,
+                 drawn,
+                 NULL};
+    Sighting local[LIFE_MAX];
+    const Sighting *q = drawn ? seen.animal : local;
+    int count = drawn ? seen.count : visible_animals(local, time, cx, cz, fx / horiz, fz / horiz);
+    float far = fminf(PHOTO_FAR, PHOTO_RANGE * zoom);
+    float best = -1;
+    for (int i = 0; i < count; i++) {
+        int k = q[i].a->kind;
+        Joint ray = joint(q[i].x - cx, q[i].y + species[k].center - cy, q[i].z - cz);
+        float d = dot3(ray, forward), dist = sqrtf(dot3(ray, ray));
+        if (dist < 1.6f || dist > far || !framed(&lens, ray, d, 2.5f)) continue;
+        lens.blocker = NULL;
+        if (!(framed(&lens, ray, d, 0) && clear_shot(&lens, q + i, ray, d)) &&
+            !partial_shot(&lens, q + i, time))
+            continue;
+        if (!frame.number[k]) frame.count++;
+        frame.number[k]++;
+        frame.animals++;
+        if (!frame.range[k] || dist < frame.range[k]) frame.range[k] = dist;
+        if (d / dist > best) {
+            frame.primary = k;
+            best = d / dist;
+        }
+    }
+    return frame;
+}
+float world_photo_range(float cx, float cy, float cz, float fx, float fy, float fz, float time,
+                        int *kind) {
+    PhotoFrame frame = world_photo_frame(cx, cy, cz, fx, fy, fz, time, 1);
+    if (!frame.count) return 0;
+    if (kind) *kind = frame.primary;
+    return frame.range[frame.primary];
 }
 
 int world_spot_animal(float cx, float cy, float cz, float fx, float fy, float fz, float time,

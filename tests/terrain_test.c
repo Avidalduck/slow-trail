@@ -178,12 +178,14 @@ static float slope(float x, float z) {
 
 static void check_mountains(void) {
     select_world(71);
-    int alpine = 0, steep = 0, walls = 0;
+    int alpine = 0, steep = 0, walls = 0, summits = 0;
     float worst = 0;
     for (int j = -1000; j <= 3000; j += 3) {
         float z = location = j;
         for (int x = -1000; x <= 1000; x += 3) {
-            if (world_height(x, z) < 250) continue;
+            float height = world_height(x, z);
+            if (height < 250) continue;
+            if (height > 460) ++summits;
             float grade = slope(x, z);
             ++alpine;
             if (grade > 1) ++steep;
@@ -191,9 +193,13 @@ static void check_mountains(void) {
             worst = fmaxf(worst, grade);
         }
     }
-    CHECK(alpine > 50000 && steep > alpine / 10);
+    /* Increasing the isolated tallest point should not pass the volume
+     * check. Count area on the shoulders and above the old ridge. */
+    CHECK(alpine > 260000 && summits > 30000);
+    CHECK(steep > alpine / 4);
     CHECK(worst < 3 && walls * 100 < alpine);
-    printf("Above 250 m, %d of %d samples over 2:1 grade, max %.2f\n", walls, alpine, worst);
+    printf("Above 250 m, %d of %d samples over 2:1 grade, max %.2f. %d samples above 460 m\n", walls,
+           alpine, worst, summits);
 }
 
 static void check_spur(void) {
@@ -201,7 +207,7 @@ static void check_spur(void) {
     for (int k = 0; k < 8; ++k) {
         select_world(71u + k * 898753u);
         float peak = 0;
-        int climbs = 0, faces = 0;
+        int climbs = 0, faces = 0, cuts = 0, difficult = 0, saddles = 0;
         for (int i = 0; i <= 3000; ++i) {
             float z = location = i - (k % 2 ? 3600 : 0);
             TrailPoint p = world_spur(z), main = world_pass(z);
@@ -220,11 +226,23 @@ static void check_spur(void) {
             CHECK(fabsf(a.height - p.height) < .21f);
             CHECK(fabsf(world_height(p.x + n, z - t) - world_height(p.x - n, z + t)) < .20f);
             peak = fmaxf(peak, a.height);
-            if (grade > .37f) ++climbs;
+            if (grade > .40f) ++climbs;
+            /* Compare straight uphill cuts at different latitudes. The
+             * faces must interrupt a direct climb while lower saddles
+             * and the continuous traverse stay available. */
+            if (i % 8 == 0 && main.x - p.x > 80) {
+                float steepest = 0;
+                for (float x = p.x; x < main.x; x += 3)
+                    steepest = fmaxf(steepest, slope(x, z));
+                ++cuts;
+                if (steepest > 1.17f) ++difficult;
+                if (steepest < 1.f) ++saddles;
+            }
             if (slope(p.x - 22 * n, z + 22 * t) > .65f || slope(p.x + 22 * n, z - 22 * t) > .65f)
                 ++faces;
         }
-        CHECK(peak > 420 && climbs > 100 && faces > 30);
+        CHECK(peak > 450 && climbs > 150 && faces > 30);
+        CHECK(cuts > 100 && difficult > 2 * cuts / 3 && saddles > 5);
         highest = fmaxf(highest, peak);
     }
     printf("8 ridge traverses, max grade %.3f, high point %.1f m\n", worst, highest);

@@ -93,7 +93,12 @@ static void cabins(void) {
     assert(!strcmp(world_animal_name(LYNX), "lynx"));
     assert(!strcmp(world_animal_name(BALD_EAGLE), "eagle"));
     assert(!strcmp(world_animal_name(BIGFOOT), "Bigfoot"));
-    assert(world_animal_count() == 12);
+    assert(BIGFOOT == 11 && BIGHORN_RAM == 12);
+    assert(!strcmp(world_animal_name(BIGHORN_RAM), "ram"));
+    assert(!strcmp(world_animal_name(MOOSE), "moose"));
+    assert(!strcmp(world_animal_name(RACCOON), "raccoon"));
+    assert(!strcmp(world_animal_name(GREAT_BLUE_HERON), "heron"));
+    assert(world_animal_count() == 16);
     world_free();
 }
 static void wildlife(void) {
@@ -112,6 +117,7 @@ static void wildlife(void) {
     for (int k = 0; k < ANIMAL_KINDS; k++) {
         assert(count[k] && (k == BIGFOOT || count[k] > count[BIGFOOT]));
         assert(*world_animal_note(k) && *world_animal_fact(k) && *world_animal_rarity(k));
+        assert(world_animal_secret(k) == (k == BIGFOOT));
         if (world_animal_flying(k)) birds++;
         assert(startle_range(k, 0) == startle_range(k, .5f));
         assert(startle_range(k, 0) < startle_range(k, 8));
@@ -132,8 +138,17 @@ static void wildlife(void) {
             assert(distant > 0 && distant < detailed && detailed < ANIMAL_CAP);
             if (detailed > peak_mesh) peak_mesh = detailed;
             int n = world_gallery(model, MODEL_CAP, k, t, 0, 0, 0, face);
+            hidden[0].x = 123456;
             int m = world_mystery(hidden, MODEL_CAP, k, t, 0, 0, 0, face);
-            assert(n == m && n > detailed && n < MODEL_CAP);
+            assert(n > detailed && n < MODEL_CAP);
+            if (world_animal_secret(k)) {
+                /* Hidden legendary entries must not write even an unsubmitted silhouette. */
+                assert(!m && hidden[0].x == 123456);
+                assert(!animal_mesh(hidden, k, .4f, t, 0, 0, 0, face, true, true, true));
+                inspect(model, n);
+                continue;
+            }
+            assert(n == m);
             assert(model[MODEL_CAP].x == 123456 && hidden[MODEL_CAP].x == 123456);
             inspect(model, n);
             int shades = 0;
@@ -147,7 +162,7 @@ static void wildlife(void) {
             assert(shades > 20);
         }
     }
-    assert(birds == 3);
+    assert(birds == 4);
     assert(world_gallery(model, 100, 0, 0, 0, 0, 0, 0) == 0);
     assert(world_gallery(model, MODEL_CAP, -1, 0, 0, 0, 0, 0) ==
            world_gallery(hidden, MODEL_CAP, VALLEY_DEER, 0, 0, 0, 0, 0));
@@ -177,9 +192,80 @@ static void wildlife(void) {
     world_warm(x, z);
     assert(!world_spot_animal(x, y, z, 0, 0, 1, 0, &kind) || kind != BIGFOOT);
     world_free();
-    printf("12 wildlife meshes and silhouettes, peak %d vertices, rarity, approach and escape passed\n",
+    printf("16 wildlife meshes, 15 silhouettes, 1 secret, peak %d vertices, rarity and escape passed\n",
            peak_mesh);
 }
+/* Match the actual 3DS view direction and draw order. Tests force the
+ * same world pose at each lens setting to isolate the field of view. */
+static PhotoFrame viewfinder(float z, float yaw, float pitch, float zoom, bool peer) {
+    float x = world_trail(z).x, y = world_height(x, z) + 1.82f;
+    float fx = sinf(yaw), fz = cosf(yaw), cp = cosf(pitch);
+    world_warm(x, z);
+    world_draw(x, z, fx, fz, 1800, 1, inspect);
+    if (peer) {
+        Truck truck = {0};
+        park(&truck, x + 3, z - .55f, 0);
+        truck.y = y - .92f;
+        int n = truck_model(model, &truck, true, false);
+        world_photo_peer(model, n);
+    }
+    PhotoFrame frame = world_photo_frame(x, y, z, fx * cp, sinf(pitch), fz * cp, 1, zoom);
+    int seen = 0, species_count = 0;
+    for (int i = 0; i < ANIMAL_KINDS; i++) {
+        seen += frame.number[i];
+        if (frame.number[i]) {
+            assert(frame.range[i] > 0 && frame.range[i] <= PHOTO_FAR);
+            species_count++;
+        } else
+            assert(!frame.range[i]);
+    }
+    assert(seen == frame.animals && frame.count == species_count);
+    assert(frame.count
+               ? frame.primary >= 0 && frame.primary < ANIMAL_KINDS && frame.number[frame.primary]
+               : frame.primary == -1);
+    return frame;
+}
+static void photography(void) {
+    world_init(71, true);
+    PhotoFrame pair = viewfinder(0, 1.296f, 0, 1, false);
+    assert(pair.count == 2 && pair.number[VALLEY_DEER] == 1 && pair.number[BULL_ELK] == 1);
+    assert(pair.primary == BULL_ELK && pair.range[VALLEY_DEER] < pair.range[BULL_ELK]);
+    /* The deer is well outside the old center cone, then falls outside a 2x crop.
+     * At 4x the elk's body center is off-screen but antlers remain in frame. */
+    PhotoFrame zoom = viewfinder(0, 1.296f, 0, 2, false);
+    assert(zoom.count == 1 && zoom.primary == BULL_ELK && zoom.range[BULL_ELK] == pair.range[BULL_ELK]);
+    assert(viewfinder(0, 1.296f, 0, 4, false).number[BULL_ELK]);
+    assert(!viewfinder(0, 1.404f, .5f, 1, false).count);
+    /* The second truck hides the nearer deer, then leaves the frame. A
+     * second, distant deer in this direction is hidden by the scenery. */
+    PhotoFrame covered = viewfinder(0, 1.296f, 0, 1, true);
+    assert(covered.count == 1 && covered.primary == BULL_ELK);
+    assert(!viewfinder(0, 1.6f, 0, 2, true).count);
+    PhotoFrame open = viewfinder(0, 1.6f, 0, 2, false);
+    assert(open.animals == 1 && open.primary == VALLEY_DEER);
+    /* Optical reach grows with zoom but stops at the animal draw radius. */
+    assert(!viewfinder(30, .3f, 0, 1, false).number[MEADOW_RABBIT]);
+    assert(!viewfinder(30, .3f, 0, 1.4f, false).number[MEADOW_RABBIT]);
+    assert(viewfinder(30, .3f, 0, 2, false).range[MEADOW_RABBIT] > 44);
+    PhotoFrame rabbits = viewfinder(234, -.9f, 0, 1, false);
+    assert(rabbits.count == 1 && rabbits.number[MEADOW_RABBIT] == 2);
+    assert(fabsf(rabbits.range[MEADOW_RABBIT] - 23.73f) < .15f);
+    PhotoFrame trio = viewfinder(408, .15f, 0, 1, false);
+    assert(trio.count == 3 && trio.number[MARMOT] && trio.number[RED_FOX] && trio.number[VALLEY_DEER]);
+    assert(!viewfinder(408, .15f, 0, 4, false).count);
+    /* Above the left shoulder, outside a horizontal-only frustum. */
+    float x = 23.2f, z = 173.f, pitch = 1.3962634f;
+    world_warm(x, z);
+    world_draw(x, z, 0, 1, 1800, 1.9f, inspect);
+    PhotoFrame overhead =
+        world_photo_frame(x, world_height(x, z) + 1.8f, z, 0, sinf(pitch), cosf(pitch), 1.9f, 1);
+    assert(overhead.number[BALD_EAGLE] == 1);
+    assert(!world_photo_frame(0, 10, 0, 0, 0, 1, 0, NAN).count);
+    world_free();
+    assert(!world_photo_frame(0, 10, 0, 0, 0, 1, 0, 1).count);
+    puts("Multi-animal frames, duplicate species, zoom, cropping and occlusion passed");
+}
+
 static void motion(void) {
     world_init(71, true);
     world_warm(0, 0);
@@ -233,9 +319,11 @@ static void motion(void) {
     world_warm(x, 0);
     park(&a, x, 0, 1.57079633f);
     bool deep = false;
-    for (int j = 0; j < 60; j++)
-        if (drive_step(&a, gas, 1.f / 30) == SUBMERGED) deep = true;
-    assert(deep && a.depth <= .85f);
+    for (int j = 0; j < 60; j++) {
+        assert(drive_step(&a, gas, 1.f / 30) == NORMAL);
+        if (a.floating) deep = true;
+    }
+    assert(deep && a.x > x + 1 && a.y > -.9f);
     dist = a.distance;
     recover(&a);
     assert(a.speed == 0 && a.distance == dist && a.depth == 0 && a.x == world_trail(a.z).x);
@@ -258,6 +346,10 @@ static void graphics(void) {
         inspect(model, n);
         int m = sky_model(model, 0, 2, 5, .7f, .8f, .9f, (i + 128) / 256.f);
         assert(m < SKY_CAP);
+        int roof = 0;
+        for (int j = 0; j < m; j += 3)
+            if (model[j].y == 1102 && model[j + 1].y == 1102 && model[j + 2].y == 1102) roof++;
+        assert(roof == 24);
         inspect(model, m);
     }
     world_free();
@@ -267,6 +359,7 @@ int main(void) {
     streaming();
     cabins();
     wildlife();
+    photography();
     motion();
     graphics();
     return 0;

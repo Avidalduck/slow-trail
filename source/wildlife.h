@@ -301,6 +301,131 @@ static void flight(Pose *m, int kind, float t) {
     bone(m, joint(0, .057f, .409f), .048f, joint(0, eagle ? -.013f : .031f, owl ? .523f : .554f), 0,
          0xf4aa39);
 }
+/* A ram's tapered horns turn behind the jaw, then sweep out and forward. */
+static void ram(Pose *m, float t) {
+    float h = .8f + .026f * cosf(t * 2), head = h + .32f + .054f * sinf(.63f * t);
+    gait(m, t, h - .04f, .177f, .365f, .081f, 0x996a4e, 0xe4d6b5, 0x32262b);
+    coat(m, 0, h, 0, .296f, .336f, .75f, 0x946348, 0xe8d8b2);
+    oval(m, 0, h + .013f, -.52f, .205f, .23f, .173f, 0xfff0cf);
+    dot_fur(m, 0, h + .135f, -.632f, .067f, .114f, .097f, 0x402b25);
+    bone(m, joint(0, h, .29f), .28f, joint(0, head, .573f), .183f, 0x805139);
+    coat(m, 0, head, .629f, .181f, .203f, .223f, 0x956648, 0xc69771);
+    bone(m, joint(0, head, .702f), .138f, joint(0, head - .125f, .92f), .092f, 0xe0c3a1);
+    dot_fur(m, 0, head - .122f, .943f, .073f, .054f, .05f, 0x382822);
+    static const float curl[][4] = {{.097f, .129f, .68f, .095f},  {.184f, .291f, .566f, .121f},
+                                    {.229f, .249f, .365f, .113f}, {.285f, .07f, .327f, .09f},
+                                    {.323f, -.099f, .438f, .07f}, {.35f, -.139f, .64f, .056f},
+                                    {.383f, -.04f, .749f, .037f}, {.41f, .09f, .725f, 0}};
+    for (int s = -1; s <= 1; s += 2) {
+        eye(m, s * .13f, head + .014f, .77f, .036f, 0x2c1b15);
+        ear(m, joint(s * .114f, head + .078f, .573f), joint(s * .331f, head + .111f, .544f), .082f,
+            0xb3855c, 0x563932);
+        for (int i = 1; i < 8; i++) {
+            const float *a = curl[i - 1], *b = curl[i];
+            bone(m, joint(s * a[0], head + a[1], a[2]), a[3], joint(s * b[0], head + b[1], b[2]), b[3],
+                 i <= 2   ? 0xd5ab72
+                 : i <= 5 ? 0xb58755
+                          : 0xf2c991);
+        }
+    }
+}
+static void moose(Pose *m, float t) {
+    float h = 1.05f + .022f * cosf(t * 2), head = h + .365f + .067f * sinf(t * .44f);
+    gait(m, t, h - .053f, .186f, .394f, .074f, 0x52342a, 0xa5896b, 0x291f22);
+    coat(m, 0, h, -.052f, .264f, .331f, .82f, 0x624030, 0x462e28);
+    oval(m, 0, h + .158f, .272f, .266f, .324f, .409f, 0x53352a);
+    oval(m, 0, h - .016f, -.485f, .23f, .257f, .32f, 0x573729);
+    bone(m, joint(0, h + .057f, .291f), .288f, joint(0, head, .643f), .163f, 0x472e29);
+    bone(m, joint(0, head - .079f, .656f), .104f, joint(0, head - .547f, .61f), 0, 0x352627);
+    oval(m, 0, head, .675f, .175f, .186f, .254f, 0x57362b);
+    bone(m, joint(0, head, .728f), .15f, joint(0, head - .11f, 1.021f), .138f, 0x79513e);
+    oval(m, 0, head - .136f, .992f, .142f, .147f, .159f, 0x8a6045);
+    for (int s = -1; s <= 1; s += 2) {
+        dot_fur(m, .086f * s, head - .12f, 1.096f, .031f, .034f, .022f, 0x36262b);
+        ear(m, joint(s * .108f, head + .083f, .548f), joint(s * .329f, head + .212f, .382f), .108f,
+            0x513126, 0x96705c);
+        eye(m, s * .152f, head + .047f, .764f, .031f, 0x1d1717);
+        Joint stem = joint(s * .264f, head + .178f, .616f);
+        bone(m, joint(s * .1f, head + .113f, .65f), .052f, stem, .062f, 0xc79869);
+        /* Palm and tines fan out above each ear. */
+        Joint edge = joint(.486f * s, head + .32f, 1.01f);
+        for (int i = 0; i < 6; i++) {
+            float u = (i + 1) / 6.f;
+            Joint next = joint(s * (.486f + .238f * (4 * u * (1 - u))), head + .32f + .18f * u,
+                               1.01f - .842f * u);
+            facet(m, stem, edge, next, 0xdaba88, 1.f - .048f * i);
+            if (m->close) bone(m, edge, .033f, next, .038f, 0xe8c797);
+            Joint tip = joint(next.x + s * .094f, next.y + .17f + .039f * (i % 2), next.z - .04f);
+            bone(m, next, .046f, tip, 0, 0xfbe3ac);
+            edge = next;
+        }
+    }
+}
+static void raccoon(Pose *m, float t) {
+    float h = .274f + .018f * cosf(t * 2), head = h + .044f + .047f * sinf(t * .65f);
+    gait(m, t, h - .041f, .089f, .218f, .053f, 0x6b6258, 0x322e33, 0x211c22);
+    coat(m, 0, h, -.043f, .171f, .192f, .422f, 0x837b70, 0x5e5653);
+    oval(m, 0, head, .296f, .185f, .157f, .154f, 0xc8bda4);
+    bone(m, joint(0, head - .018f, .345f), .089f, joint(0, head - .061f, .537f), .044f, 0xf6e8cd);
+    dot_fur(m, 0, head - .053f, .54f, .052f, .034f, .039f, 0x25212b);
+    for (int s = -1; s <= 1; s += 2) {
+        dot_fur(m, s * .087f, head + .025f, .408f, .101f, .078f, .048f, 0x29232d);
+        dot_fur(m, s * .161f, head - .002f, .347f, .036f, .059f, .095f, 0x29232d);
+        eye(m, s * .081f, head + .036f, .444f, .03f, 0x130e0e);
+        oval(m, s * .122f, head + .136f, .223f, .068f, .08f, .065f, 0xd9d0bf);
+        dot_fur(m, s * .122f, head + .145f, .265f, .05f, .06f, .031f, 0x332a29);
+        bone(m, joint(.019f * s, head + .107f, .418f), .016f, joint(.137f * s, head + .079f, .398f),
+             .021f, 0xffebce);
+    }
+    /* A curved, counterbalancing tail with alternating dark bands. */
+    float sway = .151f * sinf(t * .55f);
+    Joint prev = joint(0, h, -.29f);
+    float r = .068f;
+    for (int i = 1; i <= 7; i++) {
+        float u = i / 7.f;
+        Joint next = joint(sway * u, h - .094f * u + .293f * u * u, -.29f - .522f * u);
+        float radius = .108f - .186f * (u - .49f) * (u - .49f);
+        bone(m, prev, r, next, radius, i % 2 ? 0x382f32 : 0xcebf9e);
+        prev = next;
+        r = radius;
+    }
+}
+static void heron(Pose *m, float t) {
+    float wrist = .21f * sinf(t), tip = .486f * sinf(t - .61f);
+    coat(m, 0, 0, 0, .101f, .105f, .426f, 0x718697, 0xd1d3c5);
+    /* Folded neck and extended legs distinguish the glide at a distance. */
+    Joint elbow = joint(0, -.037f, .421f), bend = joint(0, .152f, .276f), head = joint(0, .226f, .501f);
+    bone(m, joint(0, .016f, .093f), .08f, elbow, .071f, 0xe2ceb2);
+    bone(m, elbow, .074f, bend, .056f, 0xccaa81);
+    bone(m, bend, .058f, head, .048f, 0xe6d4b4);
+    oval(m, 0, head.y, .516f, .072f, .069f, .142f, 0xf2efe2);
+    bone(m, joint(0, .219f, .583f), .041f, joint(0, .202f, .943f), 0, 0xeb972d);
+    for (int s = -1; s <= 1; s += 2) {
+        eye(m, s * .055f, .242f, .556f, .017f, 0xe99427);
+        bone(m, joint(s * .063f, .245f, .53f), .029f, joint(s * .056f, .273f, .221f), 0, 0x263242);
+        bone(m, joint(.04f * s, -.054f, -.154f), .018f, joint(.069f * s, -.068f, -.899f), .01f,
+             0x443131);
+        Joint front = joint(.04f * s, .064f, .221f), back = joint(.06f * s, 0, -.274f);
+        Joint mid = joint(.487f * s, wrist, .27f), aft = joint(.434f * s, wrist - .084f, -.235f);
+        bone(m, front, .041f, mid, .032f, 0x9aafba);
+        facet(m, front, back, mid, 0x9aafba, 1);
+        facet(m, back, aft, mid, 0x546d80, 1);
+        Joint edge = joint(1.047f * s, tip, .115f);
+        bone(m, mid, .032f, edge, 0, 0x6b8296);
+        facet(m, mid, aft, edge, 0x4a5d74, 1);
+        int n = m->close ? 7 : 3;
+        for (int j = 0; j < n; j++) {
+            float u = (j + 1.f) / n;
+            Joint end = joint((1.126f - .422f * u * u) * s, tip - .062f * u, .134f - .563f * u);
+            facet(m, mid, edge, end, 0x263245, 1.05f - .055f * j);
+            Joint notch = joint(end.x - .103f * s, end.y + .041f, end.z + .004f);
+            facet(m, mid, end, notch, 0x3b4a5b, 1);
+            edge = notch;
+        }
+        facet(m, mid, edge, aft, 0x3c5267, 1);
+    }
+}
+
 static void sasquatch(Pose *m, float t) {
     unsigned fur = 0x52382f, palm = 0x34232a;
     float swing = sinf(t), step = cosf(t);
@@ -353,11 +478,11 @@ typedef struct {
  * roll independent so a save has the same animals after chunks rebuild. */
 static const Species species[] = {
     {"deer", "Valley deer", WILD_COMMON, "Look for pale spots along the flank.", 1, 1.53f, 3.5f, 1,
-     2200},
+     1750},
     {"rabbit", "Meadow rabbit", WILD_COMMON, "Watch the ears turn between hops.", 1, 3.21f, 3.2f, .31f,
      4350},
     {"bird", "Western bluebird", WILD_COMMON, "Blue wings flash above the meadows.", .43f, 2.54f, 8.3f,
-     0, 6200},
+     0, 5500},
     {"fox", "Red fox", WILD_UNCOMMON, "Follow the white tip of its brush.", 1.07f, 2.67f, 4.2f, .48f,
      7150},
     {"goat", "Mountain goat", WILD_UNCOMMON, "Both sexes have swept-back horns.", 1.11f, 1.86f, 3.4f,
@@ -376,6 +501,14 @@ static const Species species[] = {
      9999},
     {"Bigfoot", "Bigfoot", WILD_LEGENDARY, "One set of tracks. No trail leading in.", 1, 1.16f, 2.65f,
      1.36f, 10000},
+    {"ram", "Bighorn ram", WILD_UNCOMMON, "Heavy horns curl around each ear.", 1.13f, 1.77f, 3.1f, .91f,
+     2200},
+    {"moose", "Bull moose", WILD_RARE, "Watch the bell swing below the throat.", 1.44f, 1.29f, 2.4f,
+     1.52f, 6200},
+    {"raccoon", "Raccoon", WILD_UNCOMMON, "A dark mask and a ringed tail.", .94f, 3.36f, 4.3f, .26f,
+     2950},
+    {"heron", "Great blue heron", WILD_UNCOMMON, "Long legs trail a folded neck in flight.", 1.06f,
+     2.14f, 3.57f, 0, 5950},
 };
 _Static_assert(sizeof species / sizeof species[0] == ANIMAL_KINDS,
                "Need a field entry for every species");
@@ -383,8 +516,15 @@ _Static_assert(sizeof species / sizeof species[0] == ANIMAL_KINDS,
 static int species_roll(uint32_t key) {
     if (key % 100 >= 22) return -1;
     unsigned r = (key / 100) % 10000;
+    /* Split parts of the three common rolls without changing placement
+     * density or the original guide indices in existing save files. */
+    static const uint8_t order[] = {VALLEY_DEER,      BIGHORN_RAM, RACCOON, MEADOW_RABBIT, SONGBIRD,
+                                    GREAT_BLUE_HERON, MOOSE,       RED_FOX, ALPINE_GOAT,   BULL_ELK,
+                                    NIGHT_OWL,        TRAIL_BEAR,  MARMOT,  LYNX,          BALD_EAGLE,
+                                    BIGFOOT};
+    _Static_assert(sizeof order == ANIMAL_KINDS, "One encounter roll per species");
     for (int i = 0; i < ANIMAL_KINDS; i++)
-        if (r < (unsigned)species[i].limit) return i;
+        if (r < (unsigned)species[order[i]].limit) return order[i];
     return -1;
 }
 
@@ -401,6 +541,7 @@ static float startle_range(int kind, float speed) {
 
 static int animal_mesh(Vtx *v, int kind, float phase, float time, float x, float y, float z, float face,
                        bool close, bool guide, bool hidden) {
+    if (hidden && wariness(kind) == WILD_LEGENDARY) return 0;
     Pose m = {v, 0, close};
     float t = time * species[kind].pace + phase;
     switch (kind) {
@@ -417,6 +558,18 @@ static int animal_mesh(Vtx *v, int kind, float phase, float time, float x, float
     case BALD_EAGLE:
     case NIGHT_OWL:
         flight(&m, kind, t);
+        break;
+    case BIGHORN_RAM:
+        ram(&m, t);
+        break;
+    case MOOSE:
+        moose(&m, t);
+        break;
+    case RACCOON:
+        raccoon(&m, t);
+        break;
+    case GREAT_BLUE_HERON:
+        heron(&m, t);
         break;
     case BIGFOOT:
         sasquatch(&m, t);

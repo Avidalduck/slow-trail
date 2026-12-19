@@ -1,11 +1,12 @@
 #pragma once
 #include "drive.h"
 #include <math.h>
+#include <stdlib.h>
 
 /* Vertical Circle Pad travel is only used for aiming in photo mode. */
 typedef struct {
-    int circle_x, dpad_x;
-    bool a, b, y, b_pressed, up_pressed;
+    int circle_x;
+    bool a, b, y, b_pressed, crawl_pressed, under_tow;
 } DrivePad;
 
 typedef struct {
@@ -20,12 +21,40 @@ static inline float pad_axis(int raw, int digital) {
     return copysignf(fminf(1.f, fmaxf(0.f, amount)), (float)raw);
 }
 
+/* Both lenses stop ten degrees short of vertical. Keep a horizontal
+ * component so looking up never reverses the camera's right vector. */
+#define LOOK_UP_LIMIT 1.3962634f
+static inline float aim_pitch(float pitch, float motion) {
+    return fmaxf(-.86f, fminf(LOOK_UP_LIMIT, pitch + motion));
+}
+
+/* Either stick can aim. Use the stronger input so resting a thumb on
+ * the other stick never doubles the pan speed. */
+static inline float camera_axis(int circle, int stick, int digital) {
+    return pad_axis(abs(circle) > abs(stick) ? circle : stick, digital);
+}
+static inline float camera_zoom(float zoom, int triggers, int dpad, float dt) {
+    int direction = triggers + dpad;
+    return fminf(4.f, fmaxf(1.f, zoom + ((direction > 0) - (direction < 0)) * dt * 2.6f));
+}
+
+/* D-pad gears are direct selections, never relative toggles. */
+static inline void select_range(DriveModes *mode, Truck *truck, int direction) {
+    if (!direction) return;
+    truck->low = direction < 0;
+    mode->crawl = false;
+}
+
+static inline void drag_switch(Truck *t, int direction) {
+    if (direction) t->drag = direction > 0;
+}
+
 static inline Controls drive_controls(DriveModes *mode, DrivePad p, const Truck *truck, bool cabin,
                                       float dt) {
-    Controls c = {.steer = pad_axis(p.circle_x, p.dpad_x)};
+    Controls c = {.steer = pad_axis(p.circle_x, 0)};
     /* Decide only on the leading edge. A continuous brake press stays
      * a brake at zero speed, even if the driver holds it for minutes. */
-    if (!p.b || p.a) {
+    if (!p.b || p.a || p.under_tow) {
         mode->reverse = false;
         mode->cabin_wait = 0;
     } else if (p.b_pressed) {
@@ -38,7 +67,7 @@ static inline Controls drive_controls(DriveModes *mode, DrivePad p, const Truck 
     /* Toggle rather than hold, so the driver's thumb can return to the pad. */
     if (!truck->low)
         mode->crawl = false;
-    else if (p.up_pressed)
+    else if (p.crawl_pressed)
         mode->crawl = !mode->crawl;
     c.brake = (p.b && (!mode->reverse || mode->cabin_wait > 0 || truck->speed > 0)) ||
               (p.a && truck->speed < 0);

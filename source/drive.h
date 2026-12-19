@@ -13,12 +13,13 @@ typedef struct {
      * Local +X is left and local +Z is the nose, matching the mesh. */
     float spring[4], spring_v[4];
     bool low, winching, brake, tipped, lights, airborne;
+    bool drag, floating, towed;
 } Truck;
 typedef struct {
     float steer, throttle;
     bool brake, winch;
 } Controls;
-typedef enum { NORMAL, SUBMERGED, BLOCKED, NO_ANCHOR } DriveResult;
+typedef enum { NORMAL, BLOCKED, NO_ANCHOR } DriveResult;
 void park(Truck *t, float x, float z, float yaw);
 void recover(Truck *t);
 DriveResult drive_step(Truck *t, Controls pad, float dt);

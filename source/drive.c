@@ -7,6 +7,7 @@
 #define BUMP .205f
 #define DROOP .265f
 #define RADIUS .42f
+#define DRAFT .62f
 static const float left[4] = {.84f, -.84f, .84f, -.84f};
 static const float nose[4] = {1.06f, 1.06f, -1.06f, -1.06f};
 
@@ -18,25 +19,31 @@ static float approach(float x, float target, float step) {
 }
 
 typedef struct {
-    float terrain[4], centre, rock, normal, pitch, roll;
+    float terrain[4], wet[4], centre, rock, normal, pitch, roll;
 } Surface;
 
 /* Fixed wheel footprint for the underlying tangent plane. Keep the grade
  * separate from rock contacts: a tyre climbing a stone isn't a cliff. */
 static Surface sample(Truck *t, float fx, float fz) {
     Surface s;
-    for (int i = 0; i < 4; i++)
-        s.terrain[i] =
+    /* The bow can float before the rear axle leaves the bank. Build
+     * the support plane from the higher of bed and buoyant draft. */
+    for (int i = 0; i < 4; i++) {
+        float ground =
             world_height(t->x + nose[i] * fx + left[i] * fz, t->z + nose[i] * fz - left[i] * fx);
+        s.terrain[i] = fmaxf(ground, -DRAFT);
+        s.wet[i] = limit((-ground - DRAFT) * 3, 0, 1);
+    }
     float *h = s.terrain;
     t->grade = ((h[0] - h[2]) + (h[1] - h[3])) / 4.24f;
     t->bank = ((h[0] - h[1]) + (h[2] - h[3])) / 3.36f;
     s.normal = sqrtf(1 + t->grade * t->grade + t->bank * t->bank);
     s.roll = atanf(t->bank);
     s.pitch = atan2f(t->grade, sqrtf(1 + t->bank * t->bank));
-    s.centre = world_height(t->x, t->z);
+    float bed = world_height(t->x, t->z);
+    s.centre = fmaxf(bed, -DRAFT);
     s.rock = world_rock_lift(t->x, t->z);
-    t->depth = fmaxf(0, -fmaxf(s.centre, t->y - .25f));
+    t->depth = fmaxf(0, -fmaxf(bed, t->y - .25f));
     return s;
 }
 
@@ -76,9 +83,26 @@ static void tumble(Truck *t, const Surface *s, float dt) {
         float rp = remainderf(p, quarter), rr = remainderf(r, quarter);
         t->pitch_v += dt * (-22 * rp * still - 4.5f * (t->pitch_v + .45f * t->speed));
         t->roll_v += dt * (-25 * rr * still - 4.5f * (t->roll_v + .72f * t->slide));
-        if (fabsf(p) < .32f && fabsf(r) < .32f && fabsf(t->pitch_v) + fabsf(t->roll_v) < 2.5f &&
-            fabsf(s->roll) < .76f && fabsf(s->pitch) < .98f)
-            t->tipped = false;
+        if (fabsf(t->pitch_v) + fabsf(t->roll_v) < 2.5f && fabsf(s->roll) < .76f &&
+            fabsf(s->pitch) < .98f) {
+            const float pi = TAU * .5f;
+            if (fabsf(p) < .32f && fabsf(r) < .32f)
+                t->tipped = false;
+            else if (fabsf(fabsf(p) - pi) < .32f && fabsf(fabsf(r) - pi) < .32f) {
+                /* Both axes have gone over together. The truck is back
+                 * on its wheels, facing the opposite way. Change the
+                 * heading frame without changing pose or world velocity. */
+                t->yaw = remainderf(t->yaw + pi, TAU);
+                t->pitch = remainderf(t->pitch + pi, TAU);
+                t->roll = remainderf(pi - t->roll, TAU);
+                t->roll_v = -t->roll_v;
+                t->speed = -t->speed;
+                t->slide = -t->slide;
+                t->grade = -t->grade;
+                t->bank = -t->bank;
+                t->tipped = false;
+            }
+        }
     }
     for (int i = 0; i < 4; i++) {
         t->load[i] = 0;
@@ -120,12 +144,21 @@ static void suspension(Truck *t, float dt, float accel, float yaw_rate) {
         t->y = s.centre + .02f + (fminf(s.normal, 1.55f) - 1) * (.02f + TRUCK_PIVOT);
         t->depth = fmaxf(0, -s.centre);
     }
+    t->floating = !t->tipped && s.centre < (t->floating ? -.41f : -.56f) && t->y < -.15f;
     if (t->tipped) {
         tumble(t, &s, dt);
         return;
     }
+    /* On a hard downward approach, integrate gravity before sampling
+     * contact so a tyre cannot travel through the ground for one frame. */
+    bool landing =
+        t->heave < -2 && (t->airborne || t->heave - t->grade * t->speed - t->bank * t->slide < -2);
+    if (landing) {
+        t->heave -= G * dt;
+        t->y += dt * t->heave;
+    }
     float cp = cosf(t->pitch), sp = sinf(t->pitch), cr = cosf(t->roll), sr = sinf(t->roll);
-    float axis = (cr + t->bank * sr) * cp + t->grade * sp;
+    float axis = fmaxf(.7f, (cr + t->bank * sr) * cp + t->grade * sp);
     float tilt = sr - t->bank * cr;
     float radius = .165f * fabsf(tilt) + RADIUS * sqrtf(fmaxf(0, s.normal * s.normal - tilt * tilt));
     float sum = 0, pitch = 0, roll = 0, stop = 0, grip = 0, work = 0;
@@ -140,9 +173,15 @@ static void suspension(Truck *t, float dt, float accel, float yaw_rate) {
         float ground = s.terrain[i] + (along - nose[i]) * t->grade + (across - left[i]) * t->bank;
         float lift = world_tyre_lift(x, z, ground, fx, fz);
         float hub = t->y + TRUCK_PIVOT + left[i] * sr + (dy * cp + nose[i] * sp) * cr;
-        float gap = t->spring[i] + (hub - ground - lift - radius) / fmaxf(.7f, axis);
-        float force = corner(t, i, gap, dt);
+        float gap = t->spring[i] + (hub - ground - lift - radius) / axis;
+        float force = corner(t, i, gap + s.wet[i] * DROOP, dt) * (1 - s.wet[i]);
         t->load[i] = force / G;
+        if (s.wet[i] > 0 && gap < .25f) {
+            /* Displaced water supports this corner of the hull. Damp
+             * heave, pitch and roll independently of the unloaded tyre. */
+            float v = t->heave + nose[i] * t->pitch_v + left[i] * t->roll_v;
+            force += s.wet[i] * limit(G - 36 * gap - 7 * v, 0, 7 * G);
+        }
         /* Climbing a rock costs work, even with the throttle pinned. Only
          * loaded tyres count. Compression damping dissipates the energy. */
         work += .25f * fminf(force, 3 * G) * fmaxf(0, lift - t->tyre_lift[i]);
@@ -171,8 +210,9 @@ static void suspension(Truck *t, float dt, float accel, float yaw_rate) {
     } else {
         /* Force couples at the two axles, plus weight transfer under
          * acceleration and cornering. Opposite corners can unload. */
-        t->pitch_v += dt * (pitch * .25f / 1.28f + .23f * accel * t->grip);
-        t->roll_v += dt * (roll * .25f / .78f + .66f * t->speed * yaw_rate * t->grip);
+        float coupling = t->floating ? .65f : t->grip;
+        t->pitch_v += dt * (pitch * .25f / 1.28f + .23f * accel * coupling);
+        t->roll_v += dt * (roll * .25f / .78f + .66f * t->speed * yaw_rate * coupling);
         if (impact > 4) {
             float j = fminf(32, impact * .84f) / s.normal;
             t->heave += j;
@@ -182,8 +222,8 @@ static void suspension(Truck *t, float dt, float accel, float yaw_rate) {
             t->roll_v += limit(roll * .005f, -.85f, .85f);
         }
     }
-    t->heave += dt * (sum * .25f - G);
-    t->y += dt * t->heave;
+    t->heave += dt * (sum * .25f - (landing ? 0 : G));
+    if (!landing) t->y += dt * t->heave;
     /* Only bottomed-out suspension and the skid plate have rigid stops.
      * Do not convert positional correction into launch velocity. */
     float floor = s.centre + s.rock - .30f;
@@ -205,7 +245,7 @@ static void suspension(Truck *t, float dt, float accel, float yaw_rate) {
         }
     }
     if (stop > 0 && s.normal < 1.8f)
-        floor = fmaxf(floor, t->y + fminf(.12f, .58f * stop) - dt * t->heave);
+        floor = fmaxf(floor, t->y + (landing ? stop * axis : fminf(.12f, .58f * stop) - dt * t->heave));
     if (t->y < floor) {
         t->y = floor;
         if (s.rock > .2f || t->rock > .2f) {
@@ -230,8 +270,13 @@ static void suspension(Truck *t, float dt, float accel, float yaw_rate) {
 }
 
 void park(Truck *t, float x, float z, float yaw) {
-    *t =
-        (Truck){.x = x, .z = z, .yaw = yaw, .low = t->low, .distance = t->distance, .lights = t->lights};
+    *t = (Truck){.x = x,
+                 .z = z,
+                 .yaw = yaw,
+                 .low = t->low,
+                 .distance = t->distance,
+                 .lights = t->lights,
+                 .drag = t->drag};
     suspension(t, 0, 0, 0);
 }
 void recover(Truck *t) {
@@ -251,17 +296,45 @@ static float traction(Truck *t, Controls pad, float dt) {
         t->slide = approach(t->slide, 0, skid);
         return 0;
     }
+    if (t->floating) {
+        /* Paddle at walking pace. Water resists high entry speed much
+         * more strongly than a gentle approach. Allow a rescue cable
+         * to tow faster than the wheels can propel the truck. */
+        float target = pad.brake ? 0 : pad.throttle * (pad.throttle < 0 ? 1.5f : 2.2f);
+        float resistance = pad.brake ? 5 : target == 0 ? 1.3f : 2.2f;
+        float excess = fmaxf(0, fabsf(t->speed) - (t->towed ? 4.f : 2.2f));
+        t->speed = approach(t->speed, target, dt * (resistance + 3 * excess));
+        t->slide = approach(t->slide, 0, dt * (1.5f + 2 * fabsf(t->slide)));
+        return -t->steer * limit(t->speed * .32f, -.85f, .85f);
+    }
+    if (t->drag && !pad.throttle && !pad.brake && !t->towed && t->grip > .05f) {
+        /* Automatic braking brings a coasting truck to rest. Static
+         * traction holds it there until either pedal takes over. */
+        float strength = limit(t->grip * 1.8f, .55f, 1);
+        t->brake = true;
+        t->speed = approach(t->speed - t->grade * gravity * dt, 0, 10 * strength * dt);
+        t->slide = approach(t->slide - t->bank * gravity * dt, 0, 10 * strength * dt);
+        return -t->steer * limit(t->speed * .29f, -1.5f, 1.5f) / (1 + .045f * fabsf(t->speed));
+    }
     WorldSample a = world_sample(t->x, t->z);
     float grip = (1 - .32f * a.moisture * (1 - a.trail)) * (1 - .43f * fminf(1, t->depth));
     float cap = (t->low ? 7 : 18) * (t->low ? .7f + .3f * grip : grip);
     float throttle = limit(pad.throttle, -1, 1);
     float target = throttle * (throttle < 0 ? 5 : cap);
     float torque = (t->low ? 12.8f : 6.4f) * grip;
+    /* A steep straight attack runs out of wheel torque. Use longitudinal
+     * grade so a traverse can keep driving, subject to side slip and roll.
+     * Preserve braking, coasting and momentum on the way over a crest. */
+    float uphill = throttle < 0 ? -t->grade : t->grade;
+    float slip = limit((uphill - (t->low ? .80f : .55f)) / .20f, 0, 1);
+    torque *= 1 - .90f * slip * slip * (3 - 2 * slip);
     target *= 1 - .19f * fminf(1, t->rock);
     float drive = t->grip * (1 - .28f * fminf(1, t->rock));
     float resistance = pad.brake ? 16.f : throttle == 0 ? (t->low ? 7.f : 2.8f) : torque;
     float downhill = t->grade * gravity * dt;
-    if (pad.brake)
+    /* In low range the driveline can hold against a small rollback.
+     * Apply gravity first so the final brake impulse can reach zero. */
+    if (pad.brake || (!throttle && t->low))
         t->speed = approach(t->speed - downhill, 0, resistance * drive * dt);
     else {
         t->speed = approach(t->speed, target, resistance * drive * dt) - downhill;
@@ -300,11 +373,10 @@ static DriveResult step(Truck *t, Controls pad, float dt) {
     }
     DriveResult result = pull && !t->winching ? NO_ANCHOR : NORMAL;
     float ground = world_height(t->x, t->z);
-    if (ground < -.85f)
-        result = SUBMERGED;
-    else if (t->y < ground + 6 && world_obstacle(t->x, t->z))
-        result = BLOCKED;
-    if (result == SUBMERGED || result == BLOCKED) {
+    /* A drop can put the previous position inside a tree or cabin. Block
+     * entry from outside but let the truck drive or be towed back out. */
+    if (t->y < ground + 6 && world_obstacle(t->x, t->z) && !world_obstacle(x, z)) result = BLOCKED;
+    if (result == BLOCKED) {
         t->x = x;
         t->z = z;
         t->speed = t->slide = 0;

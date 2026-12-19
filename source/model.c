@@ -19,9 +19,20 @@ static int wheel(Vtx *v, int n, float x, float y, float z, float spin, bool spar
         float u = sign * .165f;
         n = mesh_quad(v, n, MODEL_CAP, u, .42f * c, .42f * s, u, .42f * d, .42f * t, u, .22f * d,
                       .22f * t, u, .22f * c, .22f * s, .105f, .105f, .13f, 1);
-        l = i % 2 ? .58f : .4f;
+        /* Contrast between the five spokes and the recesses, with one
+         * painted balance mark so slow wheel rotation reads at 400 px. */
+        l = i % 2 ? .73f : .22f;
         n = mesh_tri(v, n, MODEL_CAP, u, .22f * c, .22f * s, u, .22f * d, .22f * t, u, 0, 0, l, l * .97f,
                      l * .87f, 1);
+        if (!spare) {
+            n = mesh_tri(v, n, MODEL_CAP, -u, .42f * c, .42f * s, -u, .42f * d, .42f * t, -u, 0, 0, .10f,
+                         .105f, .12f, 1);
+            if (i == 0) {
+                float edge = sign * .17f;
+                n = mesh_quad(v, n, MODEL_CAP, edge, .35f * c, .35f * s, edge, .35f * d, .35f * t, edge,
+                              .29f * d, .29f * t, edge, .29f * c, .29f * s, .89f, .74f, .45f, 1);
+            }
+        }
     }
     for (int i = start; i < n; i++) {
         float a = v[i].x, c = v[i].z;
@@ -75,6 +86,11 @@ int truck_model(Vtx *v, const Truck *t, bool blue, bool ping) {
             }
         }
     }
+    /* Steel hitch and recovery eyes on both bumpers. */
+    for (int k = -1; k <= 1; k += 2) {
+        n = box(v, n, 0, .58f, k * 1.703f, .14f, .065f, .10f, steel);
+        n = box(v, n, 0, .58f, k * 1.804f, .084f, .047f, .032f, 0xeea436);
+    }
     n = box(v, n, -.14f, 2.025f, -.73f, .47f, .139f, .38f, 0x897343);
     for (int k = -1; k <= 1; k += 2)
         n = box(v, n, -.14f + .27f * k, 2.03f, -.73f, .039f, .151f, .392f, steel);
@@ -112,6 +128,41 @@ int truck_model(Vtx *v, const Truck *t, bool blue, bool ping) {
     return n;
 }
 
+typedef struct {
+    float x, y, z;
+} Hitch;
+static Hitch hitch(const Truck *t, const Truck *other) {
+    float sy = sinf(t->yaw), cy = cosf(t->yaw);
+    float end = (other->x - t->x) * sy + (other->z - t->z) * cy > 0 ? 1.81f : -1.81f;
+    float y = .58f - TRUCK_PIVOT;
+    float dy = y * cosf(t->pitch) + end * sinf(t->pitch), dz = end * cosf(t->pitch) - y * sinf(t->pitch);
+    float dx = -dy * sinf(t->roll);
+    return (Hitch){t->x - world_origin_x() + dx * cy + dz * sy, t->y + TRUCK_PIVOT + dy * cosf(t->roll),
+                   t->z - world_origin_z() + dz * cy - dx * sy};
+}
+
+int tow_model(Vtx *v, int n, const Truck *a, const Truck *b) {
+    Hitch start = hitch(a, b), end = hitch(b, a), prev = start;
+    float dx = end.x - start.x, dz = end.z - start.z;
+    float k = .034f / fmaxf(.01f, hypotf(dx, dz));
+    float x = k * dz, z = -k * dx;
+    for (int i = 1; i <= 8; i++) {
+        float u = i * .125f;
+        Hitch next = {start.x + u * dx, start.y + (end.y - start.y) * u - .38f * u * (1 - u),
+                      start.z + u * dz};
+        if (i < 8)
+            next.y =
+                fmaxf(next.y, world_height(next.x + world_origin_x(), next.z + world_origin_z()) + .15f);
+        float g = i == 1 || i == 8 ? .32f : .75f;
+        n = mesh_quad(v, n, MODEL_CAP, prev.x, prev.y - .038f, prev.z, prev.x, prev.y + .038f, prev.z,
+                      next.x, next.y + .038f, next.z, next.x, next.y - .038f, next.z, 1, g, .12f, 1);
+        n = mesh_quad(v, n, MODEL_CAP, prev.x - x, prev.y, prev.z - z, prev.x + x, prev.y, prev.z + z,
+                      next.x + x, next.y, next.z + z, next.x - x, next.y, next.z - z, 1, g, .16f, 1);
+        prev = next;
+    }
+    return n;
+}
+
 /* Camera-centred backdrop rendered without depth writes or fog. */
 int sky_model(Vtx *v, float x, float y, float z, float r, float g, float b, float clock) {
     float light = .5f + .5f * cosf((clock - .38f) * 2 * PI);
@@ -135,6 +186,27 @@ int sky_model(Vtx *v, float x, float y, float z, float r, float g, float b, floa
                 v[k].g = g + (.06f + .46f * light - g) * f;
                 v[k].b = b + (.16f + .59f * light - b) * f;
             }
+        }
+        /* At high camera pitches the lens can see straight overhead.
+         * Close the cylinder with the same colour as its upper edge. */
+        n = mesh_tri(v, n, SKY_CAP, ax, y + 1100, az, bx, y + 1100, bz, x, y + 1100, z,
+                     .035f + .17f * light, .06f + .46f * light, .16f + .59f * light, 1);
+        v[n - 1].r *= .60f;
+        v[n - 1].g *= .81f;
+        v[n - 1].b *= .92f;
+    }
+    if (light < .28f) {
+        /* Fixed points in the upper sky. Rebuild from the same seed so
+         * the two drivers see the same stars regardless of position. */
+        uint32_t seed = 4981;
+        for (int i = 0; i < 136; i++) {
+            seed = seed * 1664525u + 1013904223u;
+            float u = x + (int)(seed >> 22) - 512, size = .85f + ((seed >> 10) & 7) * .16f;
+            seed = seed * 1664525u + 1013904223u;
+            float w = z + (int)(seed >> 22) - 512;
+            float tint = (.28f - light) * (1.1f + .28f * ((seed >> 9) & 7));
+            n = mesh_tri(v, n, SKY_CAP, u - size, y + 420, w - size, u + size, y + 420, w - size, u,
+                         y + 420, w + size, .05f + tint, .09f + tint, .15f + tint, 1);
         }
     }
     float az = clock * 2 * PI - 1.35f, sx = sinf(az), sz = cosf(az);

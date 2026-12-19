@@ -8,6 +8,8 @@
 
 #define MAGIC 0x534c5452u
 #define VERSION 2u
+_Static_assert(sizeof(SaveData) == 296 && offsetof(SaveData, cabin_x) == 36,
+               "Changing the alpine.bin version 2 layout requires migration");
 static uint32_t digest(const void *s, size_t size) {
     const uint8_t *p = (const uint8_t *)s;
     uint32_t h = 2166136261u;
@@ -17,6 +19,12 @@ static uint32_t digest(const void *s, size_t size) {
 }
 static uint32_t checksum(const SaveData *s) {
     return digest(s, offsetof(SaveData, checksum));
+}
+bool save_drag(const SaveData *s) {
+    return !s->drag_off;
+}
+bool save_lights(const SaveData *s) {
+    return s->lights != 0;
 }
 SaveData snapshot(const Truck *t, double clock) {
     SaveData s = {.magic = MAGIC,
@@ -28,6 +36,8 @@ SaveData snapshot(const Truck *t, double clock) {
                   .time_of_day = clock,
                   .distance = t->distance,
                   .low_gear = t->low,
+                  .lights = t->lights,
+                  .drag_off = !t->drag,
                   .cabin_count = world_cabin_count()};
     /* The on-disk clock is single precision. Round the last instant of
      * the day to midnight without accepting out-of-range input. */
@@ -39,7 +49,7 @@ SaveData snapshot(const Truck *t, double clock) {
 }
 static bool valid(const SaveData *s) {
     if (s->magic != MAGIC || s->version != VERSION || s->checksum != checksum(s) || s->low_gear > 1 ||
-        s->cabin_count > MAX_CABINS)
+        s->lights > 1 || s->drag_off > 1 || s->cabin_count > MAX_CABINS)
         return false;
     if (!(fabsf(s->x) <= 1e7f && fabsf(s->z) <= 1e7f && fabsf(s->yaw) <= 6.29f && s->time_of_day >= 0 &&
           s->time_of_day < 1 && s->distance >= 0 && s->distance < 1e10f))
@@ -109,18 +119,35 @@ bool guide_load(const char *path, Guide *out) {
     *out = r.guide;
     return true;
 }
-bool guide_record(const char *path, Guide *guide, int kind, float range) {
-    if (kind < 0 || kind >= ANIMAL_KINDS || !(range > 0 && range < 655.35f)) return false;
+bool guide_record_frame(const char *path, Guide *guide, const PhotoFrame *frame) {
+    if (!frame || !frame->count) return false;
+    /* One verified SD transaction for the whole photograph. A failed save
+     * must not leave just the first few discoveries unlocked. */
     Record r = {.guide = *guide};
-    Entry *e = &r.guide.entry[kind];
-    uint16_t cm = (uint16_t)lroundf(range * 100);
-    if (!e->photos || cm < e->closest_cm) e->closest_cm = cm;
-    if (e->photos < UINT16_MAX) e->photos++;
+    int count = 0;
+    for (int k = 0; k < ANIMAL_KINDS; k++) {
+        if (!frame->number[k]) continue;
+        float range = frame->range[k];
+        if (frame->number[k] < 0 || !(range > 0 && range < 655.35f)) return false;
+        Entry *e = &r.guide.entry[k];
+        uint16_t cm = (uint16_t)lroundf(range * 100);
+        if (!e->photos || cm < e->closest_cm) e->closest_cm = cm;
+        if (e->photos < UINT16_MAX) e->photos++;
+        count++;
+    }
+    if (count != frame->count) return false;
     r.guide.magic = GUIDE_MAGIC;
     r.guide.checksum = digest(&r.guide, offsetof(Guide, checksum));
     if (!commit_record(path, &r, sizeof *guide)) return false;
     *guide = r.guide;
     return true;
+}
+bool guide_record(const char *path, Guide *guide, int kind, float range) {
+    if (kind < 0 || kind >= ANIMAL_KINDS) return false;
+    PhotoFrame frame = {.count = 1, .animals = 1, .primary = kind};
+    frame.range[kind] = range;
+    frame.number[kind] = 1;
+    return guide_record_frame(path, guide, &frame);
 }
 
 /* Find the first free photo slot with one SD directory pass. This keeps

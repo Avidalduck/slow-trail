@@ -60,6 +60,46 @@ static float follow(uint32_t seed, int direction, bool low, float throttle, int 
     return t.distance;
 }
 
+/* Drive straight uphill from the gold pass to the outer ridge. The
+ * natural fan near z=1140 lets a low-range truck climb through. High
+ * range must run out of torque, then a downshift should rescue the
+ * climb. The steeper rib 160 m along the same pass should thwart even
+ * low range. Reversing must not bypass grip. */
+static bool shortcut(float z, bool low, int direction) {
+    world_init(71, true);
+    TrailPoint start = world_pass(z);
+    world_warm(start.x, z);
+    Truck t = {.low = low};
+    park(&t, start.x, z, -direction * 1.57079633f);
+    bool crossed = false;
+    int stall = -1;
+    float grade = 0;
+    for (int frame = 0; frame < 1800; ++frame) {
+        if (frame % 2 == 0) world_update(t.x, t.z);
+        CHECK(drive_step(&t, (Controls){.throttle = direction}, 1.f / 30) == NORMAL);
+        CHECK(!t.tipped);
+        grade = fmaxf(grade, direction * t.grade);
+        if (t.x <= world_spur(t.z).x) {
+            CHECK(t.low && t.y > start.height + 80);
+            crossed = true;
+            break;
+        }
+        if (stall < 0 && frame > 35 && direction * t.speed <= 0) {
+            stall = frame;
+            if (!low) {
+                CHECK(grade > .55f);
+                t.low = true;
+            }
+        }
+        if (low && stall >= 0 && frame > stall + 120) break;
+    }
+    if (!crossed) CHECK(stall >= 0 && grade > .80f);
+    CHECK(t.distance > 10 && isfinite(t.y + t.roll + t.speed));
+    CHECK(world_clipped() == 0);
+    world_free();
+    return crossed;
+}
+
 static void cross_ford(int index, int direction) {
     world_init(71, true);
     float z = world_ford_z(160 + index * 1280.0f);
@@ -91,9 +131,14 @@ int main(void) {
         distance += follow(27183, direction, true, 1, true);
         distance += follow(71, direction, true, 1, 2);
         distance += follow(27183, direction, true, 1, 2);
+        if (!shortcut(1140, true, direction) || !shortcut(1140, false, direction) ||
+            shortcut(1300, true, direction)) {
+            fprintf(stderr, "Unexpected mountain shortcut behavior in direction %d\n", direction);
+            return EXIT_FAILURE;
+        }
         for (int i = -6; i <= 6; ++i)
             cross_ford(i, direction);
     }
-    printf("Passed %.2f km on the trail and 26 river crossings\n", distance * .001f);
+    printf("Passed %.2f km on the trail, 6 uphill shortcuts and 26 river crossings\n", distance * .001f);
     return EXIT_SUCCESS;
 }

@@ -9,7 +9,7 @@ TERRAIN := source/terrain.c
 WORLD := source/world.c $(TERRAIN)
 DRIVE := source/drive.c $(WORLD)
 NET := source/net_protocol.c
-BINS := test_ride test_drops test_controls test_rocks terrain_test route_drive_test test_net test_game test_save test_guide
+BINS := test_convoy test_sound test_ride test_drops test_controls test_rocks terrain_test route_drive_test test_net test_game test_save test_guide
 ifneq ($(wildcard $(DEVKITPRO)/libctru/include/3ds/services/uds.h),)
 BINS += test_uds
 else
@@ -26,6 +26,7 @@ $(OUT)/test_drops: $(DRIVE)
 $(OUT)/test_game: $(DRIVE) source/model.c
 $(OUT)/test_save: $(WORLD) source/save.c
 $(OUT)/test_guide: $(WORLD) source/save.c
+$(OUT)/test_convoy: $(DRIVE) $(NET) source/convoy.c source/model.c
 $(OUT)/test_net: $(NET)
 $(OUT)/test_uds: $(NET) source/net.c tests/mock/3ds.h
 $(OUT)/test_uds: FLAGS += -Itests/mock -isystem "$(DEVKITPRO)/libctru/include"

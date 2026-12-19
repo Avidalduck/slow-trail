@@ -6,9 +6,42 @@
 #include <stdio.h>
 #include <string.h>
 #include <unistd.h>
+static void group_photo(void) {
+    Guide book = {0}, loaded = {0};
+    PhotoFrame group = {.count = 3, .animals = 4, .primary = BULL_ELK};
+    group.number[BULL_ELK] = 1;
+    group.number[MEADOW_RABBIT] = 2;
+    group.number[BALD_EAGLE] = 1;
+    group.range[BULL_ELK] = 17.08f;
+    group.range[MEADOW_RABBIT] = 10;
+    group.range[BALD_EAGLE] = 41.37f;
+    assert(guide_record_frame("book", &book, &group));
+    assert(guide_load("book", &loaded) && !memcmp(&book, &loaded, sizeof book));
+    assert(book.entry[BULL_ELK].photos == 1 && book.entry[MEADOW_RABBIT].photos == 1 &&
+           book.entry[BALD_EAGLE].photos == 1 && book.entry[BALD_EAGLE].closest_cm == 4137);
+    assert(!book.entry[VALLEY_DEER].photos);
+    /* A bad last subject or unavailable SD must not record a partial photo. */
+    group.range[BALD_EAGLE] = NAN;
+    assert(!guide_record_frame("book", &book, &group));
+    group.range[BALD_EAGLE] = 33;
+    group.range[BULL_ELK] = 20;
+    assert(!guide_record_frame("absent/book", &book, &group));
+    assert(!guide_record_frame("book", &book, &(PhotoFrame){0}));
+    assert(!memcmp(&book, &loaded, sizeof book));
+    assert(guide_record_frame("book", &book, &group));
+    assert(book.entry[BULL_ELK].photos == 2 && book.entry[MEADOW_RABBIT].photos == 2 &&
+           book.entry[BALD_EAGLE].photos == 2);
+    assert(book.entry[BULL_ELK].closest_cm == 1708 && book.entry[BALD_EAGLE].closest_cm == 3300);
+    /* The single backup is the complete previous frame, not an intermediate count. */
+    Guide previous;
+    assert(guide_load("book.bak", &previous) && !memcmp(&previous, &loaded, sizeof previous));
+    assert(!unlink("book") && !unlink("book.bak"));
+}
+
 int main(void) {
     char path[] = "/tmp/trail-guide-XXXXXX";
     assert(mkdtemp(path) && !chdir(path));
+    group_photo();
     char pic[64];
     assert(!photo_path("missing", pic, sizeof pic));
     assert(!photo_path(".", pic, 4));
@@ -40,7 +73,8 @@ int main(void) {
     assert(!memcmp(&first, &loaded, sizeof first));
     FILE *f = fopen("guide", "wb");
     assert(f && fputc('x', f) == 'x' && !fclose(f));
-    assert(guide_load("guide", &loaded) && loaded.entry[BIGFOOT].photos == 2);
+    assert(guide_load("guide", &loaded) && loaded.entry[ANIMAL_KINDS - 1].photos == 2);
+    assert(loaded.entry[BIGFOOT].photos == 3);
     assert(!unlink("guide") && !unlink("guide.bak"));
     assert(!chdir("/") && !rmdir(path));
     for (int fps = 15; fps <= 60; fps += 15) {

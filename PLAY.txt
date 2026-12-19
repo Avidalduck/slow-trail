@@ -1,70 +1,119 @@
 SLOW TRAIL   /   ALPINE CONVOY
 New Nintendo 3DS, New Nintendo 3DS XL and New Nintendo 2DS XL
 
-GET ON THE ROAD
-Extract the ZIP and copy the 3ds folder to the root of the SD card.
-Open Slow Trail from the Homebrew Launcher. Each driver needs this build.
-If a Slow Trail installation is already there, back it up before copying.
-The earlier valley save stays in save.bin. This build uses alpine.bin.
+INSTALL OR UPDATE
+Back up /3ds/slowtrail/ on your SD card before updating. Extract the ZIP
+and merge its 3ds folder into the card root. Check that this file exists.
+    /3ds/slow-trail/slow-trail.3dsx
+Open Slow Trail in the Homebrew Launcher. For local play, install the
+same build on both systems. Older wireless versions cannot join.
 
 AT THE WHEEL
-Circle Pad left/right Steer only. D-pad left/right also steers
-A                     Accelerate
-B while moving        Brake. Keep holding to stay stopped
-B from a stop         Press and hold to reverse. Release the brake first
-Select                Toggle high or low range
-D-pad up in low       Toggle crawl. Hold A for about 7 km/h on flat ground
-Y held                Winch toward the nearest tree within 23 m
-X                     Recover on the closest trail at your current latitude
-Touch Lights          Headlights on or off.
+Circle Pad left/right   Steer
+A                       Accelerate forward, or brake while backing up
+B while moving          Brake. Keep holding to stay stopped
+B from a stop           Release the brake, then hold B again to reverse
+D-pad Up / Down         High / low range. Either clears crawl mode
+Select in low           Toggle crawl. Hold A for a slow approach
+D-pad Right / Left      Drag brake on (HOLD) / off (FREE)
+Hold Y                  Winch a partner or pull yourself toward a tree
+X                       Reset on a nearby trail
+Tap Lights              Toggle headlights
+Tap Horn / Honk         Sound the horn. Your partner hears it too
 
-L / R                 Orbit the camera. Hold both to face forward again
-ZL / ZR               Zoom in / out. The C Stick controls orbit and zoom too
-Start                 Pause, local play and save options
-Start then Select     Performance display
-Start then X          Save and quit. Guests keep their own solo save
+L / R                   Orbit the truck
+C Stick                 Rotate left/right or look up/down
+L + R                   Center the view and restore automatic tilt
+ZL / ZR                 Zoom in / out
+Start                   Pause. Press A, B or Start to resume
+Start then Select       Toggle the performance display
+Start then X            Save and quit. Guests keep their solo autosave
 
-Try low range and crawl on a rock. Approach at a slight angle and put
-one front tire on the high point. Let the rear axle follow. The springs
-compress and extend individually. Speed can lift the tires clear of the
-ground. A steep side slope or a bad landing can roll the truck. Press X
-to get back onto a trail.
+PICK A LINE
+Follow the pale road past the cabin. Look left for the first ford and
+cross between the orange posts. In deep water the truck floats. Steer
+and use A or reverse to paddle slowly toward a shallow bank.
 
-Follow the pale line past the first cabin. The marked ford is to the
-left near the first valley floor. Aim between the orange posts and use
-low range. Take the gold fork to the right for a climb above the trees.
-Watch for a faint track branching right again above the gold fork.
-It climbs another 90 m. Rust-colored dashes appear nearby on the map.
-Choose a line across the slope and use low range for the tight bends.
-The routes meet again on the way down.
+Take the gold fork on the right to climb above the trees. A faint track
+branches right again, up to 116 m above the pass. Look for rust-colored
+dashes nearby on the map. The routes meet again beyond the saddle.
+Shift down before steep bends. Traverse the slope to keep the tires
+pulling, but watch the downhill side. Too much lean can roll the truck.
 
-CAMP AND CAMERA
-Drive near a cabin to add it to the map. Tap a listed camp to return.
-Stop near a cabin and press B + A together to rest until the light changes.
-If already braking at a stop, keep holding B and tap A to rest.
-A full day and night take 15 minutes of driving time. At night, tap
-Lights to illuminate the ground and objects ahead.
+HOLD slows and holds the truck when you release the pedals. Select FREE
+to coast. Hold B to brake manually on a slope.
 
-FIELD GUIDE
-Tap Camera or press D-pad Down. Aim with the Circle Pad, press A to
-take a photo and B to close the camera. Center an animal within 30 m
-for a new entry. Rarer animals startle sooner and run farther. Approach
-slowly or stop at a distance. Watch for the "New species!" prompt.
-Start then D-pad Up opens the guide. Browse with L/R or the D-pad, or
-tap an entry. B closes the guide. Each silhouette becomes a color model
-after the first successful photo. Check its rarity, field note, photo
-count and closest distance. Your discoveries stay on your system even
-if you were a guest.
-Photos go to /3ds/slowtrail/pic01.bmp through pic9999.bmp. The field
-guide is saved in /3ds/slowtrail/guide.bin alongside alpine.bin.
-The game can run silently if audio is unavailable.
+Try crawl on a boulder. Ease one front tire onto the rock, then let
+the rear tire follow. Watch the springs compress and rebound with L/R.
+If stuck, release the pedals and hold Y near a tree within 23 m.
+Release Y to unhook. Press X after a bad landing, or tap the reset
+panel if overturned. Release and press the pedals again after a reset.
 
 DRIVE TOGETHER
-Enable local wireless on both systems. One driver presses Start then Y
-to host. The other presses Start then R to join. Alternatively tap Local
-play and then Host or Join. Join scans once. Retry if the host was missed.
-The guest starts near the lead truck. Tap Call to signal and Meet to
-regroup. The blue truck is the guest. Your trucks can pass through one
-another. Pause stops only your own controls.
-Use Start then Y to leave. Guests return to their own solo progress.
-A host can keep driving while waiting for a replacement guest.
+1. Enable local wireless on both systems. Only one driver should host.
+2. The host presses Start then Y. The guest presses Start then R.
+   You can also tap Local, then Host or Join. Retry Join if needed.
+   The first compatible open room is selected. No Download Play.
+3. The blue guest truck starts near the orange host. Tap Honk to call
+   your partner. Tap Meet to move your own truck near theirs.
+4. Press Start then Y to leave. The host keeps driving progress. Guests
+   return to their own solo trip when leaving or losing the connection.
+
+RESCUE A PARTNER
+Trucks can bump and push each other. Line up for a slow push with the
+stuck driver off the brakes. For a pull, both drivers must be in Drive.
+The rescuer parks upright on firm ground within 23 m, lets go of both
+pedals and holds Y. An available partner takes priority over a tree.
+The rescuer stays put and reels in the other truck. The stuck driver
+should release A and B. A gentle pull can right a wreck on level ground.
+Release Y to disconnect. Press it again to pick a new target. If both
+drivers pull, the host wins. Pausing, opening Camera, losing contact
+or moving too far apart breaks the tow. Press X to reset instead.
+
+CAMPS AND DAYLIGHT
+Drive within 13 m of a cabin to discover it. Tap one of the three
+nearest listed camps to return. Stop at a cabin, hold B and tap A
+to rest for a quarter of a day. A full day and night take 15 minutes
+of driving. The host controls the clock and can rest for both trucks.
+Time stops while the host pauses or takes photos. The guest can still
+drive. A paused truck stays in place.
+
+PHOTOGRAPH WILDLIFE
+Tap Camera. Aim with the Circle Pad or C Stick, up to 80 degrees.
+Pan with L/R or D-pad Left/Right. Hold L + R to centre the view.
+Zoom in to 4x with ZL or D-pad Up. Zoom out with ZR or D-pad Down.
+Press A or tap Take photo. B or Start returns to Drive.
+
+Check the count on the lower screen. At 1x, animals from 1.6 m to 30 m
+can register. Zoom extends the reach to 46 m but narrows the frame.
+Avoid trees and other obstructions. Rare animals startle sooner, so
+creep up or stop and zoom. A shutter click and closing curtains mark
+the shot. Last Photo highlights new discoveries in gold. Aim or zoom
+to return to the live count. Landscapes save too.
+
+Start then D-pad Up opens the field guide. Browse with L/R, the D-pad
+or a tap. ZL/ZR zoom the model. Press B to go back. Look for 15
+silhouettes and one secret. A photo reveals each visible species in
+range, its model, rarity and field note. Two of the same species in
+one frame count as one photo. The closest animal sets the distance.
+
+SAVE A TRIP
+Solo drivers and hosts autosave about every 20 seconds of driving.
+Start then D-pad Down opens three separate checkpoint slots.
+  Up / Down or tap      Pick a slot
+  A                     Save. Press A again to replace an occupied slot
+  X twice               Load a checkpoint in solo play
+  B                     Cancel a confirmation or go back
+Both drivers can save checkpoints. Leave local play before loading.
+Loading parks the truck with its saved gear, drag brake, lights, camps
+and time. Save your current trip to a slot first if you want to keep it.
+
+YOUR SD CARD
+The game keeps data in /3ds/slowtrail/ (no hyphen).
+  alpine.bin                Solo or host autosave
+  slot1.bin to slot3.bin    Manual checkpoints
+  guide.bin                 Discoveries shared across your saves
+  pic01.bmp to pic9999.bmp  Top-screen photos without shutter effects
+Previous Alpine saves still load. The original valley save.bin is
+separate. Keep .bak files for automatic recovery. Guests keep their
+photos and discoveries. If audio is unavailable, play continues silently.

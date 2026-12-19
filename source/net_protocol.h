@@ -3,7 +3,7 @@
 #include "net.h"
 #include <stddef.h>
 
-enum { TRAIL_VERSION = 2, TRAIL_BEACON_SIZE = 16, TRAIL_PACKET_SIZE = 48 };
+enum { TRAIL_VERSION = 3, TRAIL_BEACON_SIZE = 16, TRAIL_PACKET_SIZE = 64 };
 
 typedef struct {
     uint32_t seed, id;
@@ -13,6 +13,7 @@ typedef struct {
     TrailRoom room;
     uint32_t guest, departed;
     uint16_t sent, received;
+    uint8_t sent_flags, sent_warp;
     bool host, visible, received_once;
     float age, send_in, ping_left;
     NetPose target, shown;
@@ -27,5 +28,6 @@ void trail_start(TrailLink *link, TrailRoom room, uint32_t guest);
 void trail_guest_left(TrailLink *link);
 void trail_step(TrailLink *link, float dt);
 bool trail_expired(const TrailLink *link);
+bool trail_contact(const TrailLink *link, NetPose *out);
 bool trail_send(TrailLink *link, uint8_t *dst, const NetPose *local);
 bool trail_receive(TrailLink *link, const uint8_t *data, size_t size);

@@ -7,7 +7,7 @@
 
 // Shared application identifiers for discovery, not private credentials.
 static const uint32_t wlan_id = UINT32_C(0x534c5452);
-static const char passphrase[] = "Slow Trail local drive v2";
+static const char passphrase[] = "Slow Trail local drive v3";
 enum { DATA_CHANNEL = 1, SCAN_SIZE = 0x4000, MAX_PULLS = 8, UDS_OFFLINE = 3 };
 
 static struct {
@@ -32,9 +32,14 @@ const char *net_status(void) {
 }
 
 bool net_remote(NetPose *out) {
-    if (!radio.bound || !radio.link.visible || !out) return false;
+    if (!radio.bound || !radio.link.visible || !out || (radio.link.shown.flags & NET_STAGING))
+        return false;
     *out = radio.link.shown;
     return true;
+}
+
+bool net_contact(NetPose *out) {
+    return radio.bound && radio.paired && trail_contact(&radio.link, out);
 }
 
 void net_close(void) {

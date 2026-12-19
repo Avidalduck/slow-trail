@@ -25,6 +25,8 @@ float world_origin_z(void);
 typedef void (*Submit)(const Vtx *, int);
 void world_draw(float cx, float cz, float fx, float fz, float far_plane, float time, Submit submit);
 #define PHOTO_RANGE 30.f
+#define PHOTO_FAR 46.f
+#define PHOTO_HALF_TAN .487732589f /* tan(52 degrees / 2) at 1x */
 /* Advance once after streaming, including while aiming the camera. */
 void world_wildlife_step(float dt, float speed);
 float world_photo_range(float cx, float cy, float cz, float fx, float fy, float fz, float time,
@@ -43,14 +45,31 @@ enum AnimalKind {
     LYNX,
     BALD_EAGLE,
     BIGFOOT,
+    BIGHORN_RAM,
+    MOOSE,
+    RACCOON,
+    GREAT_BLUE_HERON,
     ANIMAL_KINDS
 };
+/* One shutter counts each species once. Keep the number of individuals
+ * and closest range per species, with the central subject selected first. */
+typedef struct {
+    int count, animals, primary; /* primary == -1 if empty */
+    float range[ANIMAL_KINDS];
+    int number[ANIMAL_KINDS];
+} PhotoFrame;
+/* Supply the optional peer truck's submitted vertices after world_draw.
+ * The pointer is borrowed until the next frame. */
+void world_photo_peer(const Vtx *mesh, int n);
+PhotoFrame world_photo_frame(float cx, float cy, float cz, float fx, float fy, float fz, float time,
+                             float zoom);
 const char *world_animal_name(int kind);
 int world_animal_count(void);
 const char *world_animal_note(int kind);
 const char *world_animal_fact(int kind);
 const char *world_animal_rarity(int kind);
 bool world_animal_flying(int kind);
+bool world_animal_secret(int kind);
 /* Posed creature for the field guide. Vertices are relative to the streaming origin.
  * facing uses the drive frame: 0 looks along +Z, forward is (sin facing, cos facing). */
 int world_gallery(Vtx *v, int cap, int kind, float time, float x, float y, float z, float facing);

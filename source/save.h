@@ -5,11 +5,15 @@
 typedef struct {
     uint32_t magic, version, seed;
     float x, z, yaw, time_of_day, distance;
-    uint8_t low_gear, cabin_count, pad[2];
+    /* The last two bytes used to be zero-filled padding. The negative
+     * drag flag preserves drag-on, lights-off defaults in old saves. */
+    uint8_t low_gear, cabin_count, lights, drag_off;
     float cabin_x[MAX_CABINS], cabin_z[MAX_CABINS];
     uint32_t checksum;
 } SaveData;
 SaveData snapshot(const Truck *t, double clock);
+bool save_drag(const SaveData *s);
+bool save_lights(const SaveData *s);
 bool save_write(const char *path, const SaveData *data);
 bool save_load(const char *path, SaveData *out);
 
@@ -26,6 +30,7 @@ typedef struct {
 } Guide;
 bool guide_load(const char *path, Guide *out);
 bool guide_record(const char *path, Guide *guide, int kind, float range);
+bool guide_record_frame(const char *path, Guide *guide, const PhotoFrame *frame);
 
 int photo_path(const char *dir, char *path, size_t capacity);
 

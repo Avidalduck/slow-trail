@@ -19,6 +19,7 @@
 
 #include "model.h"
 #include "controls.h"
+#include "convoy.h"
 #include "save.h"
 #include "sound.h"
 
@@ -32,7 +33,7 @@
 #define CAMP_X 197
 #define CAMP_Y 104
 #define CAMP_H 23
-#define DRIVE_HINT "Pad steer    A gas    B brake    B again to reverse"
+#define DRIVE_HINT "A gas   B brake   Up high   Down low   X reset"
 
 typedef struct {
     float x, z, dist;
@@ -40,6 +41,7 @@ typedef struct {
 static Truck car;
 static DriveModes drive_modes;
 static NetPose peer;
+static Convoy link_state;
 static SaveData solo;
 static bool guest, present, meet, ping, honk, new_hw, diagnostics;
 static bool paused, photo_mode, cam_ready, by_camp, gallery;
@@ -49,16 +51,27 @@ static Guide guide;
 static double time_of_day = .35;
 static float anim_t, autosave_t, toast_t;
 static float cam_x, cam_y, cam_z, cam_orbit, cam_dist = 8.05f, photo_yaw, photo_pitch;
+static float cam_pitch, tilt_hint;
+static bool manual_pitch;
 static float trail_x[TRAIL_MAX], trail_z[TRAIL_MAX], gas;
 static int trail_count, trail_head;
 static char toast[96];
-static int snap_kind, snap_request;
-static float snap_range;
+static PhotoFrame snap, live;
+static bool snap_request;
+static float zoom = 1, guide_zoom = 1, shutter, review;
+static unsigned new_entries;
 static u8 *snap_fb;
 static u16 snap_fw, snap_fh;
 static char photo_msg[80];
 static int touch_x, touch_y;
-static float frame_ms, peer_spin;
+static float frame_ms, drive_times[180];
+static unsigned frame_index;
+static float slowest_drive_frame(void) {
+    float peak = 0;
+    for (unsigned i = 0; i < 180; i++)
+        if (drive_times[i] > peak) peak = drive_times[i];
+    return peak;
+}
 static DVLB_s *vshader_dvlb;
 static shaderProgram_s program;
 static int u_projection, u_modelview, u_tint, u_fog_color, u_fog_range;
@@ -102,8 +115,12 @@ static void remember_trail(void) {
 
 static void reset_view(void) {
     drive_modes = (DriveModes){0};
+    convoy_reset(&link_state);
     cam_ready = false;
     cam_orbit = 0;
+    cam_pitch = 0;
+    tilt_hint = 0;
+    manual_pitch = false;
     trail_head = trail_count = 0;
     remember_trail();
     photo_mode = false;
@@ -113,7 +130,9 @@ static void restore(const SaveData *s) {
     world_free();
     world_init(s->seed, new_hw);
     world_set_cabins(s->cabin_x, s->cabin_z, s->cabin_count);
-    car = (Truck){.low = s->low_gear, .distance = s->distance};
+    car = (Truck){
+        .low = s->low_gear, .distance = s->distance, .drag = save_drag(s), .lights = save_lights(s)};
+    world_warm(s->x, s->z);
     park(&car, s->x, s->z, s->yaw);
     time_of_day = s->time_of_day;
     reset_view();
@@ -131,6 +150,7 @@ static void close_room(void) {
     net_close();
     if (guest) restore(&solo);
     guest = present = meet = false;
+    convoy_reset(&link_state);
 }
 static void convoy(bool host) {
     if (net_active()) {
@@ -155,27 +175,52 @@ static void convoy(bool host) {
         guest = meet = true;
         world_free();
         world_init(seed, new_hw);
-        car = (Truck){0};
+        car = (Truck){.drag = save_drag(&solo), .lights = save_lights(&solo)};
         park(&car, 0, 0, 0);
         reset_view();
         toast_set("Joining the lead truck...");
     }
     paused = false;
 }
-static void regroup(void) {
-    float x = peer.x - sinf(peer.yaw) * 5, z = peer.z - cosf(peer.yaw) * 5;
-    park(&car, x, z, peer.yaw);
-    reset_view();
-    if (car.depth > .85f || world_obstacle(x, z)) {
-        park(&car, peer.x, peer.z, peer.yaw);
-        if (car.depth > .85f || world_obstacle(car.x, car.z)) recover(&car);
-        reset_view();
+static void reset_truck(void) {
+    recover(&car);
+    if (present && hypotf(car.x - peer.x, car.z - peer.z) < 4.5f) {
+        car.z += car.z >= peer.z ? 6.f : -6.f;
+        recover(&car);
     }
-    toast_set("Regrouped with the convoy.");
+    reset_view();
+    consumed_keys |= hidKeysHeld() & (KEY_A | KEY_B | KEY_Y);
+    toast_set("Recovered on the trail.");
+}
+static void regroup(void) {
+    float fx = sinf(peer.yaw), fz = cosf(peer.yaw);
+    world_warm(peer.x, peer.z);
+    /* Only spawn in clear space. Never park inside the host. */
+    static const float positions[][2] = {{-6, 0}, {-9, 0}, {-6, 4}, {-6, -4}, {6, 0}, {0, 6}, {0, -6}};
+    for (size_t i = 0; i < sizeof positions / sizeof positions[0]; i++) {
+        float u = positions[i][0], v = positions[i][1];
+        float x = peer.x + u * fx + v * fz, z = peer.z + u * fz - v * fx;
+        if (world_obstacle(x, z) || world_rock_lift(x, z) > .16f) continue;
+        park(&car, x, z, peer.yaw);
+        if (fabsf(car.grade) > .7f || fabsf(car.bank) > .56f) continue;
+        reset_view();
+        toast_set("Regrouped with the convoy.");
+        return;
+    }
+    car.z = peer.z;
+    car.x = peer.x;
+    reset_truck();
 }
 static void network(float dt) {
     if (!net_active()) return;
-    const NetPose pose = {car.x, car.y, car.z, car.yaw, car.speed, ping, car.pitch, car.roll};
+    bool fixed = paused || photo_mode || meet;
+    if (fixed) {
+        link_state.towing = link_state.towed = link_state.hitch = link_state.tracked = false;
+        link_state.power = 0;
+    }
+    NetPose pose = convoy_pose(&link_state, &car, ping, fixed, meet);
+    pose.day = (float)time_of_day;
+    if (pose.day >= 1) pose.day = 0;
     net_tick(dt, &pose);
     if (!net_active()) {
         toast_set(net_status());
@@ -184,14 +229,15 @@ static void network(float dt) {
     }
     bool old = present, was_ping = old && peer.ping;
     present = net_remote(&peer);
-    if (present) peer_spin = fmodf(peer_spin + dt * peer.speed / .42f, 6.2831853f);
+    if (present && guest) time_of_day = peer.day;
+    if (!present) link_state.towed = link_state.towing = link_state.tracked = false;
     if (present && meet) {
         regroup();
         meet = false;
     }
     if (present && peer.ping && !was_ping) {
         honk = true;
-        toast_set("Convoy call. Tap Meet to catch up.");
+        toast_set("Partner honked. Tap Meet to join them.");
     } else if (!guest && present && !old)
         toast_set("A second truck joined your drive.");
     else if (old && !present)
@@ -219,22 +265,36 @@ static void drive(float dt, u32 down) {
     circlePosition pad, c;
     hidCircleRead(&pad);
     hidCstickRead(&c);
-    float dx = abs(c.dx) > 18 ? c.dx / 156.f : 0, dy = abs(c.dy) > 18 ? c.dy / 156.f : 0;
+    float dx = pad_axis(c.dx, 0), dy = pad_axis(c.dy, 0);
     cam_orbit += dt * (dx * 2.4f + axis(held, KEY_R, KEY_L) * 1.55f);
-    if ((held & KEY_L) && (held & KEY_R)) cam_orbit = 0;
-    cam_dist = clampf(cam_dist + dt * 7 * (axis(held, KEY_ZR, KEY_ZL) - dy), 5.5f, 16);
+    tilt_hint = fmaxf(0, tilt_hint - dt);
+    if ((held & KEY_L) && (held & KEY_R)) {
+        cam_orbit = 0;
+        manual_pitch = false;
+    } else if (dy) {
+        manual_pitch = true;
+        cam_pitch = aim_pitch(cam_pitch, dy * dt * 1.52f);
+        tilt_hint = 2;
+    }
+    cam_dist = clampf(cam_dist + dt * 7 * axis(held, KEY_ZR, KEY_ZL), 5.5f, 16);
     if (tap(82, 204, 74, 30)) {
         car.lights = !car.lights;
         toast_set(car.lights ? "Lights on." : "Lights off.");
     }
-    if (down & KEY_SELECT) {
-        car.low = !car.low;
-        toast_set(car.low ? "Low range. Tap D-pad Up for crawl." : "High range for open ground.");
+    int brake = axis(down, KEY_DRIGHT, KEY_DLEFT);
+    if (brake) {
+        drag_switch(&car, brake);
+        toast_set(car.drag ? "Drag brake on. Release gas to hold." : "Drag brake off. B to brake.");
+        toast_t = 1.8f;
     }
-    if (down & KEY_X) {
-        recover(&car);
-        reset_view();
-        toast_set("Recovered on the trail.");
+    int shift = axis(down, KEY_DUP, KEY_DDOWN);
+    if (shift) {
+        select_range(&drive_modes, &car, shift);
+        toast_set(car.low ? "Low range. Select toggles crawl." : "High range.");
+        toast_t = 1.6f;
+    }
+    if ((down & KEY_X) || (car.tipped && tap(197, 27, 117, 56))) {
+        reset_truck();
         return;
     }
     if (tap(CAMP_X, CAMP_Y, 117, CAMP_H * 3)) {
@@ -251,7 +311,7 @@ static void drive(float dt, u32 down) {
     }
     if (tap(160, 204, 74, 32)) {
         ping = honk = true;
-        if (net_active()) toast_set("Convoy call sent.");
+        if (net_active()) toast_set("Honked. Your partner can tap Meet to join.");
     }
     if (tap(238, 204, 78, 32)) {
         if (present) {
@@ -272,33 +332,47 @@ static void drive(float dt, u32 down) {
         if ((down & KEY_A) && (held & KEY_B) && fabsf(car.speed) < .25f) {
             /* Keep braking if A is released first. Ignore gas if B is released first. */
             consumed_keys |= held & (KEY_A | KEY_Y);
-            time_of_day = fmod(time_of_day + .25, 1);
-            toast_set("Rested at the cabin.");
-            autosave_t = 20;
+            if (guest)
+                toast_set("The host can rest to advance time for both.");
+            else {
+                time_of_day = fmod(time_of_day + .25, 1);
+                toast_set(present ? "Both drivers rested at the cabin." : "Rested at the cabin.");
+                autosave_t = 20;
+            }
         }
     }
     DrivePad buttons = {.circle_x = pad.dx,
-                        .dpad_x = axis(held, KEY_DRIGHT, KEY_DLEFT),
                         .a = held & KEY_A,
                         .b = held & KEY_B,
                         .y = held & KEY_Y,
                         .b_pressed = down & KEY_B,
-                        .up_pressed = down & KEY_DUP};
+                        .under_tow = link_state.towed,
+                        .crawl_pressed = down & KEY_SELECT};
     Controls controls = drive_controls(&drive_modes, buttons, &car, cabin, dt);
-    if (buttons.up_pressed) {
+    if (buttons.crawl_pressed) {
         if (!car.low)
-            toast_set("Press Select for low range before crawl.");
+            toast_set("Press Down for low range before crawl.");
         else
             toast_set(drive_modes.crawl ? "Crawl on. Hold A for a slow approach." : "Crawl off.");
     }
     gas = controls.throttle;
-    DriveResult r = drive_step(&car, controls, dt);
-    if (r == SUBMERGED) toast_set("Deep water. Look for the ford on the map.");
+    NetPose contact;
+    bool fresh = present && net_contact(&contact);
+    float old_yaw = car.yaw;
+    bool was_towing = link_state.towing, was_towed = link_state.towed;
+    DriveResult r = convoy_step(&link_state, &car, controls, fresh ? &contact : NULL, guest, dt);
+    if (fabsf(remainderf(old_yaw - car.yaw, 6.2831853f)) > 2.7f) cam_ready = false;
+    if (link_state.towing || link_state.towed)
+        toast_t = 0;
+    else if (was_towing || was_towed) {
+        toast_set("Tow line released.");
+        toast_t = 1.4f;
+    }
     if (r == NO_ANCHOR && (down & KEY_Y)) toast_set("No tree within 23 m.");
     if (r == BLOCKED && toast_t <= 0) toast_set("Stopped. Press B to reverse or X to recover.");
-    if (car.tipped && toast_t <= 0) toast_set("Rolled over. Press X to recover.");
+    if (car.tipped && !link_state.towed && toast_t <= 0) toast_set("Rolled over. Press X to recover.");
     if (car.grade > .32f && !car.low && gas > 0 && toast_t <= 0)
-        toast_set("Steep ground. Select shifts to low.");
+        toast_set("Steep ground. Down shifts to low.");
     remember_trail();
 }
 static void blend_keys(float t, const float *times, const float colors[][3], int count, float *r,
@@ -449,17 +523,21 @@ static int save_photo_bmp(u8 *fb, u16 fw, u16 fh) {
         remove(path);
         return 0;
     }
-    if (snap_range > 0) {
-        bool first = !guide.entry[snap_kind].photos;
-        if (guide_record(GUIDE_PATH, &guide, snap_kind, snap_range)) {
-            gallery_kind = snap_kind;
-            snprintf(photo_msg, sizeof photo_msg, "%s    %s    %.1f m",
-                     first ? "New entry" : "Photo saved", world_animal_note(snap_kind), snap_range);
-        } else
+    new_entries = 0;
+    if (snap.count) {
+        for (int k = 0; k < ANIMAL_KINDS; k++)
+            if (snap.number[k] && !guide.entry[k].photos) new_entries |= 1u << k;
+        if (guide_record_frame(GUIDE_PATH, &guide, &snap)) {
+            gallery_kind = snap.primary;
+            snprintf(photo_msg, sizeof photo_msg, "pic%02d.bmp    %d species    %d new", n, snap.count,
+                     __builtin_popcount(new_entries));
+        } else {
+            new_entries = 0;
             snprintf(photo_msg, sizeof photo_msg, "Photo saved. Field guide write failed.");
-    } else {
-        snprintf(photo_msg, sizeof(photo_msg), "Saved pic%02d.bmp. Just the valley.", n);
-    }
+        }
+    } else
+        snprintf(photo_msg, sizeof photo_msg, "pic%02d.bmp    Landscape saved", n);
+    review = 3.4f;
     return 1;
 }
 
@@ -511,28 +589,36 @@ static bool inside(float x, float y) {
     return x >= MAP_X + 3 && x < MAP_X + MAP_W - 3 && y >= MAP_Y + 3 && y < MAP_Y + MAP_H - 3;
 }
 static void chart(void) {
-    static u32 swatch[18][23], key;
-    static int px, pz;
+    /* World-aligned map cells form a ring. Driving one cell samples
+     * only the entering strip instead of rebuilding all 414 heights. */
+    static struct {
+        int x, z;
+        u32 color;
+    } cache[18][23];
+    static uint32_t seed;
     static bool valid;
-    int cx = (int)floorf(car.x / 10), cz = (int)floorf(car.z / 10);
-    bool update = !valid || cx != px || cz != pz || key != world_seed();
-    px = cx;
-    pz = cz;
-    key = world_seed();
+    bool changed = !valid || seed != world_seed();
     valid = true;
-    for (int j = 0; j < 18; j++)
+    seed = world_seed();
+    int cx = (int)floorf(car.x * (SCALE / 8.f)), cz = (int)floorf(car.z * (SCALE / 8.f));
+    for (int j = 0; j < 18; j++) {
+        int z = cz + 9 - j, row = (z % 18 + 18) % 18;
         for (int i = 0; i < 23; i++) {
-            if (update) {
-                float h = world_height(cx * 10 + 5 + (11 - i) * 8 / SCALE,
-                                       cz * 10 + 5 + (8.5f - j) * 8 / SCALE);
+            int x = cx + 11 - i, col = (x % 23 + 23) % 23;
+            if (changed || cache[row][col].x != x || cache[row][col].z != z) {
+                cache[row][col].x = x;
+                cache[row][col].z = z;
+                float h = world_height((x + .5f) * (8 / SCALE), z * (8 / SCALE));
                 int band = (int)clampf(h / 22, 0, 10);
                 int snow = (int)clampf((h - 240) / 18, 0, 12);
-                swatch[j][i] = h < 0     ? SEA
-                               : h > 240 ? hud_rgb(170 + 5 * snow, 171 + 5 * snow, 158 + 6 * snow)
-                                         : hud_rgb(180 - band * 11, 193 - band * 7, 139 - band * 5);
+                cache[row][col].color = h < 0 ? SEA
+                                        : h > 240
+                                            ? hud_rgb(170 + 5 * snow, 171 + 5 * snow, 158 + 6 * snow)
+                                            : hud_rgb(180 - band * 11, 193 - band * 7, 139 - band * 5);
             }
-            C2D_DrawRectSolid(MAP_X + i * 8, MAP_Y + j * 8, .12f, 8, 8, swatch[j][i]);
+            C2D_DrawRectSolid(MAP_X + i * 8, MAP_Y + j * 8, .12f, 8, 8, cache[row][col].color);
         }
+    }
     for (int j = 0; j < MAP_H - 2; j += 3) {
         float y = MAP_Y + j, z = car.z + (MY - y) / SCALE;
         float x = mapx(world_trail(z).x), x1 = mapx(world_trail(z - 3 / SCALE).x);
@@ -590,11 +676,127 @@ static void chart(void) {
     marker(MX, MY, car.yaw, guest ? hud_rgb(6, 72, 137) : RUST);
 }
 /* The two-column index always uses the same numbers, even before discovery. */
+enum { SLOT_COUNT = 3, CONFIRM_SAVE = 1, CONFIRM_LOAD = 2 };
+static const char *const slot_names[SLOT_COUNT] = {
+    "sdmc:/3ds/slowtrail/slot1.bin", "sdmc:/3ds/slowtrail/slot2.bin", "sdmc:/3ds/slowtrail/slot3.bin"};
+static SaveData slots[SLOT_COUNT];
+static bool occupied[SLOT_COUNT], slots_open;
+static int current_slot, confirmation;
+static void open_slots(void) {
+    slots_open = true;
+    confirmation = 0;
+    toast_t = 0;
+    for (int i = 0; i < SLOT_COUNT; i++)
+        occupied[i] = save_load(slot_names[i], &slots[i]);
+}
+static void slot_input(u32 down) {
+    if ((down & (KEY_B | KEY_START)) || tap(239, 200, 75, 34)) {
+        if (confirmation)
+            confirmation = 0;
+        else
+            slots_open = false;
+        toast_t = 0;
+        return;
+    }
+    int prev = current_slot;
+    if (down & KEY_DUP) current_slot = (current_slot + SLOT_COUNT - 1) % SLOT_COUNT;
+    if (down & KEY_DDOWN) current_slot = (current_slot + 1) % SLOT_COUNT;
+    for (int i = 0; i < SLOT_COUNT; i++)
+        if (tap(7, 35 + i * 42, 306, 38)) current_slot = i;
+    if (current_slot != prev) {
+        confirmation = 0;
+        toast_t = 0;
+    }
+    bool save = (down & KEY_A) || tap(6, 200, 111, 34);
+    bool load = (down & KEY_X) || tap(122, 200, 112, 34);
+    if (!save && !load) return;
+    toast_t = 0;
+    int i = current_slot;
+    if (save) {
+        if (occupied[i] && confirmation != CONFIRM_SAVE) {
+            confirmation = CONFIRM_SAVE;
+            return;
+        }
+        confirmation = 0;
+        mkdir("sdmc:/3ds", 0777);
+        mkdir("sdmc:/3ds/slowtrail", 0777);
+        SaveData s = snapshot(&car, time_of_day);
+        if (save_write(slot_names[i], &s)) {
+            occupied[i] = true;
+            slots[i] = s;
+            toast_set("Checkpoint saved.");
+        } else
+            toast_set("SD write failed. Check free space.");
+    } else if (!occupied[i] || net_active()) {
+        confirmation = 0;
+        toast_set(net_active() ? "Leave local play before loading." : "Empty slot.");
+    } else if (confirmation != CONFIRM_LOAD)
+        confirmation = CONFIRM_LOAD;
+    else {
+        confirmation = 0;
+        SaveData s;
+        if (!save_load(slot_names[i], &s)) {
+            toast_set("Could not read this checkpoint.");
+            return;
+        }
+        /* Keep an automatic return point before replacing the live trip. */
+        if (!save_game()) return;
+        restore(&s);
+        slots_open = paused = false;
+        autosave_t = 0;
+        consumed_keys |= hidKeysHeld() & (KEY_A | KEY_B | KEY_Y);
+        toast_set("Checkpoint loaded.");
+    }
+}
+static void slot_screen(void) {
+    char text[84];
+    C2D_DrawRectSolid(0, 0, .12f, 320, 27, INK);
+    draw_text(10, 4, .53f, PAPER, "CHECKPOINTS");
+    label(165, 6, 148, .43f, GOLD, "Up / Down   Choose", true);
+    for (int i = 0; i < SLOT_COUNT; i++) {
+        const SaveData *s = &slots[i];
+        int y = 35 + i * 42;
+        C2D_DrawRectSolid(7, y, .17f, 306, 38, current_slot == i ? GOLD : HAZE);
+        snprintf(text, sizeof text, "%02d", i + 1);
+        label(13, y + 8, 31, .65f, INK, text, false);
+        if (!occupied[i]) {
+            label(54, y + 10, 240, .49f, INK, "Empty", false);
+            continue;
+        }
+        snprintf(text, sizeof text, "%.2f km     %s     %s     %d camps", s->distance / 1000.f,
+                 time_name(s->time_of_day), s->low_gear ? "Low" : "High", s->cabin_count);
+        label(54, y + 2, 251, .46f, INK, text, false);
+        snprintf(text, sizeof text, "X %.0f    Z %.0f    Hold %s    Lights %s", s->x, s->z,
+                 save_drag(s) ? "on" : "off", save_lights(s) ? "on" : "off");
+        label(54, y + 20, 251, .39f, INK, text, false);
+    }
+    const char *hint = net_active() ? "Save here. Return to solo to load."
+                                    : "Field guide discoveries carry across slots.";
+    if (confirmation == CONFIRM_SAVE) hint = "Press A again to replace this slot.";
+    if (confirmation == CONFIRM_LOAD) hint = "Press X again to load this checkpoint.";
+    label(8, 171, 304, .44f, RUST, toast_t > 0 ? toast : hint, true);
+    button(6, 200, 111, 34, confirmation == CONFIRM_SAVE ? "A   Replace" : "A   Save", INK, GOLD);
+    button(122, 200, 112, 34, confirmation == CONFIRM_LOAD ? "X   Confirm" : "X   Load",
+           net_active() || !occupied[current_slot] ? HAZE : INK, PAPER);
+    button(239, 200, 75, 34, confirmation ? "Cancel" : "B   Back", RUST, PAPER);
+}
+
 static int guide_x(int i) {
     return 6 + 156 * (i % 2);
 }
 static int guide_y(int i) {
-    return 28 + 21 * (i / 2);
+    return 26 + 16 * (i / 2);
+}
+static void secret_mark(void) {
+    /* A crisp, round-ended question mark at native resolution. */
+    static const int path[][2] = {{169, 91},  {172, 80},  {180, 71},  {191, 67}, {204, 66},
+                                  {218, 69},  {228, 77},  {232, 88},  {231, 99}, {224, 109},
+                                  {209, 119}, {202, 126}, {200, 134}, {200, 141}};
+    for (size_t i = 0; i < sizeof path / sizeof *path; ++i) {
+        if (i) C2D_DrawLine(path[i - 1][0], path[i - 1][1], INK, path[i][0], path[i][1], INK, 18, .85f);
+        C2D_DrawCircleSolid(path[i][0], path[i][1], .85f, 9, INK);
+    }
+    C2D_DrawCircleSolid(200, 172, .85f, 11, INK);
 }
 static void field_guide(void) {
     char text[96];
@@ -606,10 +808,10 @@ static void field_guide(void) {
         found += known;
         int x = guide_x(i), y = guide_y(i);
         bool selected = i == gallery_kind;
-        C2D_DrawRectSolid(x, y, .34f, 152, 19, selected ? GOLD : known ? INK : HAZE);
+        C2D_DrawRectSolid(x, y, .34f, 152, 15, selected ? GOLD : known ? INK : HAZE);
         snprintf(text, sizeof text, "%02d", i + 1);
-        label(x + 5, y + 2, 21, .42f, known && !selected ? GOLD : RUST, text, false);
-        label(x + 29, y + 2, 119, .45f, known && !selected ? PAPER : INK,
+        label(x + 5, y, 21, .41f, known && !selected ? GOLD : RUST, text, false);
+        label(x + 29, y, 119, .43f, known && !selected ? PAPER : INK,
               known ? world_animal_note(i) : "???", false);
     }
     snprintf(text, sizeof text, "%d / %d    photographed", found, n);
@@ -622,10 +824,59 @@ static void field_guide(void) {
         label(8, 176, 304, .44f, INK, world_animal_fact(gallery_kind), false);
     } else {
         label(8, 156, 304, .46f, RUST, "Not yet photographed", false);
-        label(8, 176, 304, .44f, INK, "Use Camera within 30 m. Aim and press A.", false);
+        label(8, 176, 304, .44f, INK, "Photograph at 30 m, or zoom for up to 46 m.", false);
     }
-    button(6, 204, 308, 30, "L / R    Browse           B    Close", INK, PAPER);
+    button(6, 204, 308, 30, "L/R   Browse       ZL/ZR   Zoom       B   Close", INK, PAPER);
 }
+static void viewfinder(void) {
+    char s[96];
+    if (!review || snap_request) {
+        float cp = cosf(photo_pitch);
+        live = world_photo_frame(car.x, car.y + 1.8f, car.z, sinf(photo_yaw) * cp, sinf(photo_pitch),
+                                 cosf(photo_yaw) * cp, anim_t, zoom);
+        if (snap_request) snap = live;
+    }
+    const PhotoFrame *frame = review > 0 ? &snap : &live;
+    C2D_DrawRectSolid(0, 0, .12f, 320, 28, INK);
+    draw_text(10, 4, .54f, PAPER, review > 0 ? "LAST PHOTO" : "CAMERA");
+    snprintf(s, sizeof s, "%.1fx    /    %d in frame", zoom, frame->animals);
+    label(139, 6, 173, .46f, GOLD, s, true);
+    /* Lens scale. The active tick follows the optical field of view. */
+    label(6, 35, 64, .41f, INK, "ZR / Down", false);
+    label(250, 35, 64, .41f, INK, "ZL / Up", true);
+    C2D_DrawRectSolid(76, 42, .2f, 168, 2, HAZE);
+    for (int i = 0; i < 4; i++)
+        C2D_DrawRectSolid(76 + 56 * i, 39, .22f, 2, 8, INK);
+    C2D_DrawRectSolid(73 + (zoom - 1) * 56, 37, .34f, 8, 12, RUST);
+    if (!frame->count) {
+        label(10, 85, 300, .56f, INK, "Look for movement", true);
+        label(10, 112, 300, .45f, RUST, "Zoom to photograph animals up to 46 m away", true);
+    } else {
+        int row = 0;
+        for (int k = 0; k < ANIMAL_KINDS; k++) {
+            if (!frame->number[k]) continue;
+            int h = frame->count <= 4 ? 27 : 112 / frame->count, y = 60 + h * row++;
+            bool known = guide.entry[k].photos;
+            bool unlocked = review > 0 && (new_entries & (1u << k));
+            C2D_DrawRectSolid(7, y, .20f, 306, h - 2, unlocked ? GOLD : HAZE);
+            float size = fminf(.47f, h * .022f);
+            float top = y + (h - size * 30) * .5f - 1;
+            label(13, top, 152, size, INK, known ? world_animal_note(k) : "Unknown species", false);
+            snprintf(s, sizeof s, "%s%s%d", unlocked ? "New  " : "", frame->number[k] > 1 ? "x" : "",
+                     frame->number[k]);
+            if (frame->number[k] == 1) snprintf(s, sizeof s, "%s", unlocked ? "New" : known ? "" : "?");
+            label(170, top, 67, size, RUST, s, true);
+            snprintf(s, sizeof s, "%.1f m", frame->range[k]);
+            label(242, top, 67, size, INK, s, true);
+        }
+    }
+    label(7, 179, 306, .45f, RUST, toast_t > 0 ? toast : "Either stick aims    L/R pan    L + R center",
+          true);
+    button(6, 204, 209, 30, shutter > 0 ? "Capturing" : "A    Take photo", shutter > 0 ? GOLD : INK,
+           shutter > 0 ? INK : GOLD);
+    button(221, 204, 93, 30, "B   Back", RUST, PAPER);
+}
+
 static void dashboard(void) {
     char s[96];
     C2D_DrawRectSolid(0, 0, .12f, 320, 24, INK);
@@ -646,8 +897,13 @@ static void dashboard(void) {
             button(8, 73, 149, 33, "Y    Host", INK, GOLD);
             button(163, 73, 149, 33, "R    Join", INK, GOLD);
         }
-        label(9, 112, 301, .43f, RUST, toast_t > 0 ? toast : "Two drivers   /   Local wireless", false);
+        if (!diagnostics)
+            label(9, 112, 301, .43f, RUST,
+                  toast_t > 0 ? toast : "C Stick look up/down    L + R center view", false);
         if (diagnostics) {
+            snprintf(s, sizeof s, "Driving peak    %.1f ms    /    Last 180 frames",
+                     slowest_drive_frame());
+            label(9, 112, 301, .43f, RUST, s, false);
             snprintf(s, sizeof s, "%.1f ms   GPU %.1f ms   CMD %.0f%%", frame_ms, C3D_GetDrawingTime(),
                      100 * C3D_GetCmdBufUsage());
             label(9, 133, 301, .45f, INK, s, false);
@@ -655,10 +911,11 @@ static void dashboard(void) {
                      (unsigned long)linearSpaceFree() / 1024);
             label(9, 150, 301, .45f, INK, s, false);
         } else {
-            label(9, 133, 302, .44f, INK, "Pad steer    A gas    B brake / reverse    Y winch", false);
-            label(9, 150, 302, .44f, INK, "X recover    Select gear    L/R orbit    ZL/ZR zoom", false);
+            label(9, 133, 302, .44f, INK, "Up high   Down low   Left hold off   Right hold on", false);
+            label(9, 150, 302, .44f, INK, "Select crawl    Y winch    L/R orbit    ZL/ZR zoom", false);
         }
-        button(8, 172, 304, 24, "Up    Field guide", INK, GOLD);
+        button(8, 172, 149, 24, "Up    Field guide", INK, GOLD);
+        button(163, 172, 149, 24, "Down    Saves", INK, GOLD);
         button(8, 200, 149, 34, "A   Resume", INK, PAPER);
         button(163, 200, 149, 34, guest ? "X   Quit" : "X   Save & quit", RUST, PAPER);
         return;
@@ -666,15 +923,20 @@ static void dashboard(void) {
     chart();
     snprintf(s, sizeof s, "%02d km/h", (int)(fabsf(car.speed) * 3.6f + .5f));
     label(CAMP_X, 27, 117, .69f, INK, s, false);
-    const char *gear = car.speed < -.1f ? "REV" : drive_modes.crawl ? "CRAWL" : car.low ? "LOW" : "HIGH";
-    snprintf(s, sizeof s, "%s   %dm", gear, (int)car.y);
+    const char *gear = car.floating        ? "FLOAT"
+                       : car.speed < -.1f  ? "REV"
+                       : drive_modes.crawl ? "CRAWL"
+                       : car.low           ? "LOW"
+                                           : "HIGH";
+    snprintf(s, sizeof s, "4WD   %s   %dm", gear, (int)car.y);
     label(CAMP_X, 52, 117, .46f, RUST, s, false);
     if (present)
         snprintf(s, sizeof s, "Peer  %.0f m", hypotf(car.x - peer.x, car.z - peer.z));
     else
         snprintf(s, sizeof s, "%.2f km", car.distance / 1000.f);
     label(CAMP_X, 68, 117, .45f, INK, s, false);
-    snprintf(s, sizeof s, "CAMPS   %d", world_cabin_count());
+    if (car.tipped) button(CAMP_X, 28, 117, 53, "X   Reset", RUST, PAPER);
+    snprintf(s, sizeof s, "CAMPS %d   %s", world_cabin_count(), car.drag ? "HOLD" : "FREE");
     label(CAMP_X, 87, 117, .4f, INK, s, false);
     CabinRow rows[3];
     int count = camps(rows);
@@ -689,53 +951,63 @@ static void dashboard(void) {
     const char *hint = DRIVE_HINT;
     if (day_phase(time_of_day) == 3 && !car.lights) hint = "Night. Tap Lights for the headlamps.";
     if (car.depth > .05f)
-        hint = car.low ? "Fording   /   Keep a steady throttle" : "Fording   /   Select for low range";
+        hint = car.low ? "Fording   /   Keep a steady throttle" : "Fording   /   Down for low range";
     if (car.winching) hint = "Pulling cable. Release Y to stop.";
     float split = world_trail(car.z).x - world_pass(car.z).x;
     if (split > 1 && split < 29 && fabsf(car.x - nearest_trail(car.x, car.z).x) < 14)
         hint = "Gold fork   /   Climb to the snow pass";
     if (car.y > 320) hint = "High pass   /   Camera for the summit view";
+    if (car.grade > .38f) hint = "C Stick to look up    /    L + R to center";
     TrailPoint ridge = world_spur(car.z), pass = world_pass(car.z);
     if (pass.x - ridge.x > 2 && pass.x - ridge.x < 22 && fabsf(car.x - pass.x) < 8)
         hint = "Faint track to the ridge   /   Try low range";
-    if (car.rock > .06f && !car.low) hint = "Rocks   /   Select low, then Up for crawl";
-    if (by_camp && fabsf(car.speed) < .25f) hint = "Cabin   /   B + A to rest";
+    if (car.rock > .06f && !car.low) hint = "Rocks   /   Down for low, Select for crawl";
+    if (by_camp && fabsf(car.speed) < .25f)
+        hint = guest ? "Cabin   /   Host can rest for both" : "Cabin   /   B + A to rest";
+    if (car.floating) hint = "Floating   /   A or B to paddle, steer with Pad";
+    char angle[64];
+    if (manual_pitch && tilt_hint > 0) {
+        snprintf(angle, sizeof angle, "View  %+.0f deg    /    L + R to center", cam_pitch * 57.29578f);
+        hint = angle;
+    }
     if (car.tipped) hint = "Rolled over. Press X to recover.";
-    if (photo_mode) {
-        int kind = 0;
-        float cp = cosf(photo_pitch);
-        float range = world_photo_range(car.x, car.y + 1.8f, car.z, sinf(photo_yaw) * cp,
-                                        sinf(photo_pitch), cosf(photo_yaw) * cp, anim_t, &kind);
-        if (snap_request) {
-            snap_kind = kind;
-            snap_range = range;
-        }
-        if (range > 0)
-            snprintf(s, sizeof s, "A snap    %s    %.1f m",
-                     guide.entry[kind].photos ? world_animal_note(kind) : "New species!", range);
-        else
-            snprintf(s, sizeof s, "Pad aim    A snap    B back");
-        hint = s;
-    }
+    if (present && hypotf(car.x - peer.x, car.z - peer.z) < HITCH_REACH && !car.tipped && !car.winching)
+        hint = peer.flags & NET_FIXED ? "Partner paused" : "Hold Y to winch your partner toward you";
+    if (link_state.towing) hint = "Winching partner    /    Release Y to unhook";
+    if (link_state.towed) hint = "Partner pulling you    /    B holds brakes";
     label(7, 180, 306, .46f, INK, toast_t > 0 ? toast : hint, false);
-    if (photo_mode)
-        button(6, 204, 308, 30, "Close camera", INK, GOLD);
-    else {
-        button(4, 204, 74, 30, "Camera", INK, PAPER);
-        button(82, 204, 74, 30, car.lights ? "Lights on" : "Lights", car.lights ? GOLD : INK,
-               car.lights ? INK : PAPER);
-        button(160, 204, 74, 30, present ? "Call" : "Horn", INK, PAPER);
-        button(238, 204, 78, 30, present ? "Meet" : "Local", RUST, PAPER);
-    }
+    button(4, 204, 74, 30, "Camera", INK, PAPER);
+    button(82, 204, 74, 30, car.lights ? "Lights on" : "Lights", car.lights ? GOLD : INK,
+           car.lights ? INK : PAPER);
+    button(160, 204, 74, 30, present ? "Honk" : "Horn", INK, PAPER);
+    button(238, 204, 78, 30, present ? "Meet" : "Local", RUST, PAPER);
 }
 /* Gravel and ford spray move in short parabolic arcs, one burst per
  * tyre. No lifetime allocations and no per-frame texture uploads. */
 static int spray(Vtx *v, int n) {
     float speed = fabsf(car.speed);
-    if (speed < 2.5f || car.tipped || car.airborne) return n;
+    if (speed < (car.floating ? .35f : 2.5f) || car.tipped || car.airborne) return n;
     bool water = car.depth > .06f;
     if (!water && world_sample(car.x, car.z).trail < .45f) return n;
     float sx = sinf(car.yaw), sz = cosf(car.yaw);
+    /* A spreading pair of broken foam lines while the body floats. */
+    if (car.floating) {
+        float direction = copysignf(1, car.speed);
+        for (int k = -1; k <= 1; k += 2)
+            for (int j = 0; j < 9; j++) {
+                float u = (j + fmodf(3 * anim_t, 1)) / 9.f;
+                float length = (.8f + speed * 1.3f) * u;
+                float w = k * (.93f + length * .36f), d = direction * (.82f - length);
+                float x = car.x - world_origin_x() + sx * d + sz * w,
+                      z = car.z - world_origin_z() + sz * d - sx * w;
+                float nx = x + .38f * (k * sz * .36f - direction * sx),
+                      nz = z - .38f * (k * sx * .36f + direction * sz);
+                float r = k * (.13f - .09f * u);
+                n = mesh_quad(v, n, MODEL_CAP, x, .028f, z, x + r * sz, .028f, z - r * sx, nx + r * sz,
+                              .028f, nz - r * sx, nx, .028f, nz, .72f - .36f * u, .92f - .31f * u,
+                              .96f - .28f * u, 1);
+            }
+    }
     int count = water ? 30 : 14;
     for (int i = 0; i < count; i++) {
         float age = fmodf(anim_t * 2.8f + i * .618f, 1);
@@ -754,7 +1026,7 @@ static int spray(Vtx *v, int n) {
 /* One merged low beam for both lamps. Use the truck's axes, independent of
  * camera orbit. The vertical axis is scaled to keep the pool wide and low. */
 static void headlights(float ox, float oz, float daylight) {
-    if (!car.lights || car.tipped) return;
+    if (!car.lights) return;
     float sy = sinf(car.yaw), cy = cosf(car.yaw);
     float sr = sinf(car.roll), cr = cosf(car.roll);
     float sp = sinf(car.pitch - .04f), cp = cosf(car.pitch - .04f);
@@ -776,6 +1048,7 @@ static void render(float dt) {
     float fx = sinf(heading), fz = cosf(heading);
     float tx = car.x, tz = car.z, ty = car.y + 2.66f;
     float sky_clock = time_of_day;
+    bool secret = gallery && !guide.entry[gallery_kind].photos && world_animal_secret(gallery_kind);
     if (gallery) {
         float ay = world_height(car.x, car.z);
         /* Nose is local +Z. Park the camera on that side so the face points at the lens. */
@@ -806,9 +1079,9 @@ static void render(float dt) {
         if (car.tipped) inspect = 1;
         ty -= 1.38f * inspect;
         float x = car.x - fx * cam_dist, z = car.z - fz * cam_dist;
-        float y = car.y + 2.15f + cam_dist * .21f - 1.35f * inspect -
-                  (car.tipped || car.airborne ? 0 : clampf(car.pitch, -.42f, .42f) * cosf(cam_orbit)) *
-                      cam_dist * .55f;
+        float incline = car.tipped || car.airborne ? 0 : car.pitch * cosf(cam_orbit);
+        float follow = clampf(incline, -.42f, .42f) * .55f + clampf(incline - .42f, 0, .50f) * .88f;
+        float y = car.y + 2.15f + cam_dist * .21f - 1.35f * inspect - cam_dist * follow;
         float k = cam_ready ? 1 - expf(-10 * dt) : 1;
         cam_x += (x - cam_x) * k;
         cam_z += (z - cam_z) * k;
@@ -816,10 +1089,20 @@ static void render(float dt) {
         cam_ready = true;
         for (int i = 1; i <= 5; i++) {
             float u = i * .2f;
-            float ground = world_height(tx + (cam_x - tx) * u, tz + (cam_z - tz) * u) + .75f;
+            float ground = fmaxf(0, world_height(tx + (cam_x - tx) * u, tz + (cam_z - tz) * u)) + .75f;
             cam_y = fmaxf(cam_y, ty + (ground - ty) / u);
         }
         heading = atan2f(tx - cam_x, tz - cam_z);
+        /* Tilt the lens after resolving the boom against the slope. The
+         * ground must constrain the eye, never how far up we can see. */
+        if (manual_pitch) {
+            float span = 12 * cosf(cam_pitch);
+            tx = cam_x + span * sinf(heading);
+            tz = cam_z + span * cosf(heading);
+            ty = cam_y + 12 * sinf(cam_pitch);
+        } else {
+            cam_pitch = aim_pitch(atan2f(ty - cam_y, hypotf(tx - cam_x, tz - cam_z)), 0);
+        }
     }
     C3D_Mtx view;
     Mtx_LookAt(&view, FVec4_New(cam_x - ox, cam_y, cam_z - oz, 1), FVec4_New(tx - ox, ty, tz - oz, 1),
@@ -827,7 +1110,12 @@ static void render(float dt) {
     C3D_RenderTargetClear(target_top, C3D_CLEAR_ALL, 0xa3c5d6ff, 0);
     C3D_FrameDrawOn(target_top);
     bind_shader();
-    C3D_FVUnifMtx4x4(GPU_VERTEX_SHADER, u_projection, &projection);
+    float lens = gallery ? guide_zoom : photo_mode ? zoom : 1.f;
+    C3D_Mtx frame_projection;
+    if (lens > 1.f)
+        Mtx_PerspTilt(&frame_projection, 2 * atanf(PHOTO_HALF_TAN / lens), C3D_AspectRatioTop, .27f,
+                      2600.f, false);
+    C3D_FVUnifMtx4x4(GPU_VERTEX_SHADER, u_projection, lens > 1.f ? &frame_projection : &projection);
     C3D_FVUnifMtx4x4(GPU_VERTEX_SHADER, u_modelview, &view);
     C3D_FVUnifSet(GPU_VERTEX_SHADER, u_fog_color, sr, sg, sb, 1);
     C3D_FVUnifSet(GPU_VERTEX_SHADER, u_tint, 1, 1, 1, 1);
@@ -858,23 +1146,40 @@ static void render(float dt) {
             submit(truck, n);
         }
         if (present && hypotf(peer.x - car.x, peer.z - car.z) < 125) {
-            Truck other = {0};
-            park(&other, peer.x, peer.z, peer.yaw);
-            other.spin = peer_spin;
-            other.y = peer.y;
-            other.pitch = peer.pitch;
-            other.roll = peer.roll;
+            Truck other;
+            convoy_truck(&other, &peer);
             truck += MODEL_CAP;
             n = truck_model(truck, &other, !guest, peer.ping);
+            if (photo_mode) world_photo_peer(truck, n);
+            if (!photo_mode && (link_state.towing || link_state.towed))
+                n = tow_model(truck, n, &car, &other);
             submit(truck, n);
         }
     }
     C2D_Prepare();
+    C2D_TextBufClear(text_buf);
+    if (secret) {
+        C2D_SceneBegin(target_top);
+        secret_mark();
+    }
+    if (photo_mode && shutter > 0 && !snap_request) {
+        /* A rolling pair of shutter curtains on the frame AFTER capture.
+         * Keep interface graphics out of the saved BMP. */
+        C2D_SceneBegin(target_top);
+        float cover = clampf(fminf((.26f - shutter) * 12, shutter * 6.4f), 0, 1);
+        float h = 120 * cover * cover * (3 - 2 * cover);
+        u32 black = hud_rgb(12, 22, 23);
+        C2D_DrawRectSolid(0, 0, .98f, 400, h, black);
+        C2D_DrawRectSolid(0, 240 - h, .98f, 400, h, black);
+    }
     C2D_TargetClear(target_bot, PAPER);
     C2D_SceneBegin(target_bot);
-    C2D_TextBufClear(text_buf);
-    if (gallery)
+    if (slots_open)
+        slot_screen();
+    else if (gallery)
         field_guide();
+    else if (photo_mode)
+        viewfinder();
     else
         dashboard();
     if (snap_request) {
@@ -911,10 +1216,10 @@ static void camera(void) {
     cam_ready = false;
     toast_t = 0;
     if (photo_mode) {
-        /* A long press on the camera shortcut should not pitch the lens down. */
-        consumed_keys |= hidKeysHeld() & KEY_DDOWN;
+        zoom = 1;
+        review = shutter = 0;
         photo_yaw = car.yaw + cam_orbit;
-        photo_pitch = 0;
+        photo_pitch = manual_pitch ? cam_pitch : 0;
     }
 }
 static bool update(float dt) {
@@ -935,7 +1240,10 @@ static bool update(float dt) {
     ping = honk = false;
     gas = 0;
     if (toast_t > 0) toast_t -= dt;
-    if (gallery) {
+    if (slots_open)
+        slot_input(down);
+    else if (gallery) {
+        guide_zoom = clampf(guide_zoom + dt * axis(hidKeysHeld(), KEY_ZL, KEY_ZR), 1.f, 1.75f);
         int count = world_animal_count();
         if ((down & (KEY_B | KEY_START)) || tap(6, 204, 308, 30))
             gallery = false;
@@ -950,7 +1258,7 @@ static bool update(float dt) {
         else {
             int i;
             for (i = 0; i < count; i++)
-                if (tap(guide_x(i), guide_y(i), 152, 19)) gallery_kind = i;
+                if (tap(guide_x(i), guide_y(i), 152, 15)) gallery_kind = i;
         }
     } else if (paused) {
         if ((down & (KEY_A | KEY_START | KEY_B)) || tap(8, 200, 149, 34))
@@ -963,31 +1271,54 @@ static bool update(float dt) {
             convoy(true);
         else if ((down & KEY_R) || tap(163, 73, 149, 33))
             convoy(false);
-        else if ((down & KEY_DUP) || tap(8, 172, 304, 24))
+        else if ((down & KEY_DDOWN) || tap(163, 172, 149, 24))
+            open_slots();
+        else if ((down & KEY_DUP) || tap(8, 172, 149, 24)) {
+            guide_zoom = 1;
             gallery = true;
+        }
     } else if (photo_mode) {
-        circlePosition pad;
+        circlePosition pad, c;
         hidCircleRead(&pad);
-        u32 held = hidKeysHeld() & ~consumed_keys;
-        float dx = pad_axis(pad.dx, axis(held, KEY_DRIGHT, KEY_DLEFT));
-        float dy = pad_axis(pad.dy, axis(held, KEY_DUP, KEY_DDOWN));
-        photo_yaw -= dx * dt * 1.5f;
-        photo_pitch = clampf(photo_pitch + dy * dt * .9f, -.55f, .85f);
-        if ((down & (KEY_B | KEY_START)) || tap(6, 204, 308, 30))
+        hidCstickRead(&c);
+        u32 held = hidKeysHeld();
+        float dx = camera_axis(pad.dx, c.dx, axis(held, KEY_DRIGHT, KEY_DLEFT));
+        float dy = camera_axis(pad.dy, c.dy, 0);
+        bool center = (held & KEY_L) && (held & KEY_R);
+        dx = clampf(dx - axis(held, KEY_R, KEY_L), -1, 1);
+        float old_zoom = zoom;
+        zoom = camera_zoom(zoom, axis(held, KEY_ZL, KEY_ZR), axis(held, KEY_DUP, KEY_DDOWN), dt);
+        if (center) {
+            photo_yaw = car.yaw;
+            photo_pitch = 0;
+        } else {
+            photo_yaw -= dx * dt * 1.5f / zoom;
+            photo_pitch = aim_pitch(photo_pitch, dy * dt * .96f / zoom);
+        }
+        review = fmaxf(0, review - dt);
+        shutter = fmaxf(0, shutter - dt);
+        if ((zoom != old_zoom || dx || dy || center) && review > 0) {
+            review = 0;
+            toast_t = 0;
+        }
+        if ((down & (KEY_B | KEY_START)) || tap(221, 204, 93, 30))
             camera();
-        else if (down & KEY_A) {
-            snap_request = 1;
+        else if (!shutter && ((down & KEY_A) || tap(6, 204, 209, 30))) {
+            snap_request = true;
+            shutter = .26f;
+            review = 0;
+            sound_shutter();
         }
     } else if (down & KEY_START) {
         paused = true;
         toast_t = 0;
-    } else if ((down & KEY_DDOWN) || tap(4, 204, 74, 30))
+    } else if (tap(4, 204, 74, 30))
         camera();
     else if (!meet) {
         drive(dt, down);
         {
             int phase = day_phase(time_of_day);
-            time_of_day = advance_day(time_of_day, dt);
+            if (!guest) time_of_day = advance_day(time_of_day, dt);
             if (phase != 3 && day_phase(time_of_day) == 3 && !car.lights)
                 toast_set("Night fell. Tap Lights.");
             else if (phase == 3 && day_phase(time_of_day) == 0)
@@ -1001,7 +1332,8 @@ static bool update(float dt) {
     }
     network(dt);
     if (!paused || gallery) anim_t += dt;
-    sound_update(paused ? 0 : car.speed, gas, car.low, car.depth, honk, car.winching && !paused);
+    sound_update(paused ? 0 : car.speed, gas, car.low, car.depth, honk,
+                 (car.winching || link_state.towing) && !paused);
     return true;
 }
 int main(void) {
@@ -1026,6 +1358,7 @@ int main(void) {
         restore(&solo);
     else {
         world_init(71, new_hw);
+        car.drag = true;
         park(&car, 0, 0, 0);
         reset_view();
     }
@@ -1038,7 +1371,10 @@ int main(void) {
         u64 now = svcGetSystemTick();
         float elapsed = (float)(now - prev) / SYSCLOCK_ARM11;
         prev = now;
-        frame_ms += .06f * (elapsed * 1000 - frame_ms);
+        if (!paused && !photo_mode && !meet) {
+            drive_times[frame_index++ % 180] = elapsed * 1000;
+            frame_ms += .06f * (elapsed * 1000 - frame_ms);
+        }
         float dt = clampf(elapsed, 0, .1f);
         if (snap_fb) {
             toast_set(save_photo_bmp(snap_fb, snap_fw, snap_fh) ? photo_msg

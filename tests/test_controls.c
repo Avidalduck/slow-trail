@@ -54,6 +54,33 @@ static void pedals(void) {
     for (int i = 0; i < 30; i++)
         sample(&m, (DrivePad){0}, -.3f);
     assert(sample(&m, press, -.3f).brake);
+    /* Pressing B to fight the rope must not put a stopped truck into reverse. */
+    press.under_tow = true;
+    assert(sample(&m, press, 0).brake && !m.reverse);
+    assert(sample(&m, hold, 0).brake);
+    press.under_tow = false;
+    assert(sample(&m, press, 0).throttle == -1);
+}
+
+static void camera(void) {
+    assert(camera_axis(156, 0, 0) == 1 && camera_axis(0, -156, 0) == -1);
+    assert(camera_axis(75, 40, 0) == pad_axis(75, 0));
+    assert(camera_axis(0, 0, 1) == 1);
+    assert(camera_zoom(2, 1, 0, .1f) == camera_zoom(2, 0, 1, .1f));
+    assert(camera_zoom(2, -1, -1, .1f) == camera_zoom(2, 0, -1, .1f));
+    assert(camera_zoom(2, -1, 1, .1f) == 2);
+    assert(camera_zoom(4, 0, 1, .1f) == 4 && camera_zoom(1, -1, 0, .1f) == 1);
+    for (int hz = 20; hz <= 60; hz += 10) {
+        float pitch = -.86f;
+        for (int i = 0; i < 3 * hz; ++i)
+            pitch = aim_pitch(pitch, .96f / hz);
+        assert(fabsf(pitch * 57.29578f - 80) < .001f && cosf(pitch) > .17f);
+        assert(aim_pitch(pitch, 0) == pitch);
+        assert(aim_pitch(pitch, -.01f) < pitch);
+        for (int i = 0; i < 3 * hz; ++i)
+            pitch = aim_pitch(pitch, -1.52f / hz);
+        assert(pitch == -.86f);
+    }
 }
 
 static void cabin(void) {
@@ -79,7 +106,23 @@ static void cabin(void) {
 static void crawl(void) {
     DriveModes m = {0};
     Truck t = {.low = true};
-    DrivePad toggle = {.up_pressed = true}, gas = {.a = true, .circle_x = 156};
+    for (int i = 0; i < 3; ++i) {
+        select_range(&m, &t, 1);
+        assert(!t.low && !m.crawl);
+    }
+    select_range(&m, &t, 0);
+    assert(!t.low);
+    select_range(&m, &t, -1);
+    m.crawl = true;
+    select_range(&m, &t, -1);
+    assert(t.low && !m.crawl);
+    for (int dir = 1; dir >= -1; dir -= 2) {
+        drag_switch(&t, dir);
+        drag_switch(&t, dir);
+        drag_switch(&t, 0);
+        assert(t.drag == (dir == 1) && t.low);
+    }
+    DrivePad toggle = {.crawl_pressed = true}, gas = {.a = true, .circle_x = 156};
     assert(drive_controls(&m, toggle, &t, true, .03f).throttle == 0);
     Controls c = drive_controls(&m, gas, &t, true, .03f);
     assert(c.steer == 1 && c.throttle == .28f);
@@ -93,6 +136,7 @@ static void crawl(void) {
 
 int main(void) {
     steering();
+    camera();
     pedals();
     cabin();
     crawl();

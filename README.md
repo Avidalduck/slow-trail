@@ -1,8 +1,42 @@
 # Slow Trail
 
-An off-road homebrew game for New Nintendo 3DS, New Nintendo 3DS XL and New Nintendo 2DS XL. Take the lower road past the cabins, pick a shallow line through the river, or climb the gold fork into the snow. A faint traverse above the fork winds another 90 m up to the ridge. The routes meet again beyond the saddle.
+An off-road homebrew game for New Nintendo 3DS, New Nintendo 3DS XL and New Nintendo 2DS XL. Follow the cabin road, ford the river or take the gold fork into the snow. A faint track branches off to the right and climbs up to 116 m above the pass. Look for rust-coloured dashes on the map. The routes meet beyond the saddle.
 
-See [PLAY.txt](PLAY.txt) for the SD card layout, controls, save locations and two-system setup. The game starts in the same valley on a new save. Both systems need the same build. There is no Download Play mode.
+## Install and drive
+
+Back up `/3ds/slowtrail/` on the SD card before updating. Extract `Slow-Trail.zip` and merge its `3ds` folder into the card root. Open `/3ds/slow-trail/slow-trail.3dsx` through the Homebrew Launcher. [PLAY.txt](PLAY.txt) includes the full control list, rescue instructions and save locations.
+
+| Action | Controls |
+| --- | --- |
+| Drive | Steer with Circle Pad left/right. A accelerates. Hold B to brake, release and press B again at a stop to reverse. |
+| Climb | D-pad Up selects high range and Down selects low. In low, Select toggles crawl. Press A to move. |
+| Hold on a hill | D-pad Right enables the drag brake (HOLD). Release the pedals to slow and hold where traction allows. Left selects FREE. |
+| Look around | L/R orbit. The C Stick rotates and tilts up to 80° above the horizon. L + R recentres both axes. ZL zooms in, ZR out. |
+| Get unstuck | Release the pedals and hold Y for a partner or a tree within 23 m. X resets the truck on a nearby trail. |
+| Photograph wildlife | Tap Camera. Aim with either stick. Pan with L/R or D-pad Left/Right and centre with L + R. Zoom in with ZL or D-pad Up, out with ZR or D-pad Down. A shoots, B returns to driving. |
+| Review and save | Press Start, then Up for the field guide, Down for checkpoints, Select for diagnostics or X to quit. |
+
+### Local wireless for two
+
+Install **the same build on both systems** and enable local wireless. This release uses protocol v3. Earlier versions cannot join. Each system runs its own copy. There is no Download Play mode.
+
+1. The host presses **Start then Y**. The guest presses **Start then R**. Join scans once and picks the first compatible open room. Use one host at a time and retry if the scan misses it.
+2. The guest starts near the host. Tap **Honk** to alert the other driver or **Meet** to regroup. The blue guest and orange host share the terrain and day/night cycle. The host can stop at a cabin, hold B and tap A to advance the clock a quarter day for both.
+3. Trucks can push each other. For a rescue, park upright on firm ground within 23 m and hold **Y** with the pedals released. Your wheels brake while the cable pulls the other truck towards you. The stuck driver releases both pedals. A slow pull can right a wreck on gentle ground. Release Y to detach.
+4. Press **Start then Y** to leave. Hosts keep their progress. The guest's solo trip is saved before joining and restored on leaving or losing the connection. Photos and discoveries stay on each system.
+
+### Saves and compatibility
+
+The data directory is `/3ds/slowtrail/` without the hyphen. Existing Alpine autosaves and field guides load in this release. Older Alpine records default to drag brake on and headlights off. If terrain changes leave you stuck, press X while driving. The original valley build's `save.bin` stays separate.
+
+| File | Contents |
+| --- | --- |
+| `alpine.bin` | Solo or host autosave every 20 seconds of driving and on Save & quit. Guests keep their solo autosave. |
+| `slot1.bin` through `slot3.bin` | Manual checkpoints. Both drivers may save. Leave local play to load. |
+| `guide.bin` | Species discoveries, photo counts and closest distances across all trips and slots. |
+| `pic01.bmp` through `pic9999.bmp` | 400 × 240 photos captured before the shutter overlay. |
+
+In **Start → Saves**, choose a slot with Up/Down or a tap. Press A to save, repeating A to replace an occupied slot. Press X twice to load or B to cancel. Save the current trip in another slot first to keep it. Loading writes the old trip to the autosave, which normal driving will replace. The truck resumes parked with its position, heading, distance, terrain seed, camps, time, gear range, drag brake and lights. The game verifies temporary save records before rotating the previous valid copy to `.bak`. Loading checks the backup if the primary record fails validation.
 
 ## Building
 
@@ -31,40 +65,55 @@ docker run --rm --platform linux/amd64 -v "$PWD:/work" -w /work \
 
 ## Design and limits
 
-- The terrain sampler works in metres. Positive Z is forward at spawn. Positive X appears on the left in the chase camera. A seed drives the valley, three road profiles, cliffs, surface materials, river and crossing locations. The gold route repeats its fork pattern every 3.6 km with changing terrain. The game streams continuously with no authored edge. Floating-point precision eventually limits very long journeys.
-- Seven nested grids hold at most 252 tiles on New hardware. The finest mesh has 1.5 m spacing. The renderer changes the coordinate origin near the driver, keeps parent tiles until children arrive, reduces distant geometry and culls outside the view. Fog reaches 1.8 km on New systems. The older-system fallback uses six layers and 900 m fog. Both use one 400 × 240 top view and a 320 × 240 dashboard. Stereo is off.
-- Four independent springs resolve weight transfer, bump stops, compression and rebound at a maximum step of 1/60 s. The 42 cm rolling radius and 33 cm tread sample the rock faces across each tire. A separate skid plate supports the underside. Rigid contact is approximate, particularly on tall rocks at speed. The truck carries momentum off a cliff and can tumble. X recovers on the nearest route. Shallow water reduces traction and water deeper than 0.85 m blocks travel. Cabins and trees remain solid.
-- A full day lasts 900 seconds of active driving. Headlights follow body pitch and roll and light the world at mesh vertices before fog. They do not cast shadows.
-- The field guide starts with 12 silhouettes. A successful photo within 30 m reveals the species and records rarity, photo count and closest distance in `guide.bin`. Wildlife reacts locally, even while framing a shot. At walking pace the four rarity tiers startle at 3, 6, 10 and 17 m. At 13 m/s and above those radii grow to 7, 12, 19 and 26 m. The legendary slot occurs once per 10,000 eligible placement rolls. Chunk reloads reuse the seed.
-- Local play uses libctru UDS. A versioned beacon supplies the seed and session ID. Each driver sends 48-byte version 2 snapshots at 15 Hz including chassis pitch and roll. Receivers check role, session, sequence, checksum and numeric bounds before smoothing. A missing peer fades from the roster after 1.5 seconds. The guest exits after 5 seconds of silence. The host remains open. Join takes the first compatible open room in range, so use one host at a time. The room has no identity check. Time of day, discoveries and photos are per player.
-- Before joining, the guest saves solo state. Leaving restores it. Hosts keep their progress. The game checks a new temporary save before rotating the old one to a backup. The first valley build's save is separate because the terrain and cabin coordinates changed.
-- The launcher icon is original pixel art. The runtime creates the terrain, vehicle, wildlife, sky and audio in code. Audio is optional. If ndsp initialization fails, gameplay continues silently.
+### Terrain and suspension
+
+- A seed drives the valley, three road profiles, cliffs, surface materials, river and crossings. Distances are in metres. Positive Z is forward at spawn. Positive X appears on the left in the chase camera. The fork pattern repeats every 3.6 km with changing terrain. Streaming continues without an authored edge. Floating-point precision eventually limits very long journeys.
+- The steepest mountain faces cost wheel torque. Use low range and aim across the slope, avoiding excessive side lean. Projecting ridges and larger alpine boulders leave fewer straight climbs. Shallow water reduces grip. In deep water the truck floats and can paddle slowly towards shore or take a tow.
+- Four independent springs resolve weight transfer, bump stops, compression and rebound in steps of at most 1/60 s. Each tire samples the rock faces across a 42 cm rolling radius and 33 cm tread. A skid plate supports the chassis between the wheels. The truck carries momentum off ledges and can tumble, land facing backwards or overturn. Contact remains approximate, especially on tall rocks at speed.
+
+### Rendering, wildlife and sound
+
+- Seven nested grids hold at most 252 tiles on New hardware. The finest mesh has 1.5 m spacing. The renderer shifts the origin near the driver, keeps parent tiles until children arrive, reduces distant detail and culls outside the view. Fog reaches 1.8 km. The older-system fallback uses six layers and 900 m fog. Stereo is off. The top view is 400 × 240 and the dashboard is 320 × 240.
+- A full day/night cycle takes 900 seconds of active driving. The host's clock stops in menus and Camera. Each driver's headlights follow body pitch and roll and illuminate mesh vertices out to 42 m before fog. A partner's lamps glow. Only your own beams light the environment. There are no cast shadows.
+- The guide starts with 15 silhouettes and one secret. Browse with L/R, the D-pad or a tap. ZL/ZR enlarge or shrink the model. Each discovery reveals a colour model, rarity, field note, count and best distance. Wildlife reacts locally even while framing a shot. The four rarity tiers startle at 3, 6, 10 and 17 m at walking pace or slower. At 13 m/s and above the radii reach 7, 12, 19 and 26 m. The legendary species occupies one of 10,000 eligible placement rolls. Reloading a chunk reuses the seed.
+- The camera zooms from 1× to 4×. Recognition covers 1.6–30 m at 1× and reaches 46 m with zoom. The lower screen counts visible animals within the lens and range. Rocks, trees, terrain, buildings, other animals and the second truck can block a shot. Each saved frame credits each qualifying species once, using the nearest individual. The shutter closes briefly and the review highlights new entries in gold.
+- The launcher icon is original pixel art. The runtime generates the scenery, vehicles, wildlife and sound. The paired horn and mechanical shutter use 17 KiB of sample data synthesised on startup. The game continues silently when NDSP audio is unavailable.
+
+### Wireless behaviour
+
+Local play uses libctru UDS. The beacon supplies the seed and room ID. Each driver sends 64-byte v3 snapshots at 15 Hz, with immediate updates on flag changes and teleports. Each snapshot carries the truck position and orientation, forward and sideways speed, steering, wheel rotation, four spring positions, headlights, horn, towing and driving state, and the clock. The receiver checks the session, role, sequence, checksum and numeric bounds. The room does not authenticate player identities.
+
+Each system simulates its own truck. The display smooths steering and individual spring travel. Between samples, wheels turn at the signed road speed and correct towards the transmitted rotation. This keeps them turning in the right direction even when they roll more than half a turn between packets. Collisions use the latest position and velocity, including sideways motion. A paused driver remains solid but cannot be towed. A newly joined guest cannot collide until positioned. The host wins simultaneous tow requests. A lost tow never silently switches to a tree. Release and press Y again to retarget.
+
+Contact and towing stop when a sample is more than 250 ms old. The truck disappears after 1.5 seconds of silence. The guest exits after 5 seconds and the host can accept a replacement. The map marker remains visible beyond the 125 m truck rendering range while the link is live.
 
 ## Regression checks
 
-| Test | What would fail |
+| Suite | Coverage |
 | --- | --- |
-| terrain_test | discontinuities, changing seed results, bad road grades, invisible bends, disagreement between ground and mesh or deep fords |
-| route_drive_test | failure to follow both directions of all three routes using only normal inputs, collisions on the track, failed ford crossings |
-| test_controls | stuck accelerator, reverse engaging during braking, crawl toggle or cabin chord failures |
-| test_rocks | missing tire contacts, wrong rock dimensions, seams, streaming or blocked crossings |
-| test_ride | wheel and chassis motion measured from rendered geometry over 432 crossings, plus 750 restarts on rocks |
-| test_drops | loss of momentum in free fall, missing roll motion, cliff sticking or failed recovery |
-| test_guide | lost discoveries, incorrect records, photo numbering, failed writes, backup recovery or clock drift |
-| test_game | missing tiles after travel, failed memory reclamation, invalid triangles, broken brakes, reverse, winch, cabin, deep-water or recovery behavior |
-| test_net | bad wire bytes, invalid fields, loss handling, angle wrap, old sessions, packet order, timeouts or signal delivery |
-| test_uds | faulty discover, join, disconnect, rejoin, queue limits or error cleanup using a simulated radio |
-| test_save | truncation, single-byte corruption, invalid numbers, failed writes, unavailable backups or long-distance progress loss |
-| test_package.py | malformed, oversized or non-reproducible install archives |
+| `terrain_test` | 160 km of terrain samples, grade, camber, bends, mesh agreement, 4,128 fords and eight ridge traverses |
+| `route_drive_test` | All three routes in both directions with normal inputs, six uphill shortcuts and 26 river crossings |
+| `test_controls` | Steering, pitch limits, gear selection, crawl, drag brake, reverse, cabin rest and winch input |
+| `test_rocks` | Tire contact, seams, streaming, 72 valley and 12 alpine crossings |
+| `test_ride` | Rendered wheels and suspension over 432 crossings and 750 mid-rock restarts |
+| `test_drops` | Gravity, 4WD, cliff landings, drag brake, water, obstacle escape, rollover and X recovery |
+| `test_convoy` | 60 paired collision and clearance checks, peer wheels, 36 boulder rescues, river towing and release |
+| `test_game` | Streaming, mesh bounds, wildlife movement, silhouettes, multi-animal photos, zoom, cropping and occlusion |
+| `test_guide` | Batch discoveries, distance records, photo numbering, write failures, backups and the 15-minute clock |
+| `test_save` | Corruption, old saves, settings, slot isolation, failed writes and backup recovery |
+| `test_sound` | Horn pitches, attack and decay, shutter timing and sample headroom |
+| `test_net` | Wire layout, invalid fields, clock wrap, sessions, sequencing, resets, contact freshness, flags and wheel rotation under packet loss |
+| `test_uds` | SDK-backed simulated radio, discovery, joining, queue limits, disconnection, rejoining and cleanup |
+| `test_package.py` | Standalone image, embedded icon, size budgets, archive contents and reproducibility |
 
 ## Handheld acceptance run
 
-1. Install the same archive on a New 3DS and New 2DS XL. Give each a different solo position. Run Start and Select to inspect frame time, GPU time, command-buffer use, world triangles, tile count and free linear memory. Check the busy valley and the snow pass during turns and after repeated camp travel.
-2. Try Join with no host, then host on one handheld and join on the other. Confirm the second truck, both map arrows, matching landmarks and correct colours. Swap host roles and repeat.
-3. Separate by more than 125 m. Confirm the map marker remains when the truck leaves the 3D view. Tap Call and Meet. Pause one system while driving the other. Try camera mode and a camp jump.
-4. Leave and rejoin. Close a lid, reopen it, try a link interruption and confirm that the guest's solo save survives. Check sound, touch, real C Stick travel, photo orientation and save recovery after a restart.
-5. Drive a tire over a boulder in crawl and full low range. Orbit with L/R and zoom with ZL/ZR. Check rebound, brake hold, reverse, a drop and X recovery. Check the faint ridge track, nighttime lighting and photo unlocks after a reboot.
-6. Record the handheld models, versions, route, worst frame times and any repeatable hitch. A simulated radio or emulator frame counter cannot establish these results.
+1. Install the same ZIP on a New 3DS and New 2DS XL. Start with different solo positions and times. Press Start then Select to inspect the peak over the last 180 driving frames, frame and GPU times, command-buffer use, triangles, tiles and free linear memory. Check the valley, pass, sharp turns and repeated camp jumps.
+2. Try Join with no host, then open a room and join it. Check the second truck, both markers, colours, landmarks and shared sky. Have the host rest, then pause. Check that the guest clock follows both changes. At night check both lamp states and nearby surfaces.
+3. Watch the other driver steer at a stop, reverse and crawl one tire over a rock. Check the wheels turn, roll and move independently. Try gentle pushes, a glancing impact, a tow off a rock and a pull from water. Release Y, brake, pause, reset and tap Meet during separate pulls. Check for lingering cables or collisions. Repeat with the host and guest roles reversed.
+4. Separate by more than 125 m. Check the map marker, horn, Meet and rejoining. Close and reopen a lid. Interrupt the link and verify the guest's solo save. Save a guest checkpoint, leave, load it and check settings and field guide after a restart.
+5. Try low, high, crawl, both drag settings, reverse, a cliff landing while braking and X recovery. Watch one tire cross a boulder. Check the C Stick tilt, L + R centring and ZL/ZR zoom. Photograph multiple animals, check the shutter sound, review and saved BMP orientation, then zoom a model in the guide.
+6. Record the handheld models, versions, route, worst frame times and any repeatable hitch. Physical radio, audio and frame pacing still require a handheld run.
 
 ## Technical references
 

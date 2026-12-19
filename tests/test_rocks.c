@@ -111,6 +111,73 @@ static void cross_rock(float dx, int direction, int fps, float throttle) {
     if (dx != 0) assert(max_contact > .4f && articulation > .15f);
 }
 
+/* A wide alpine rock just off the ridge. */
+static const float ax = -724.063110f, az = 1144.769897f;
+static int cap_faces;
+
+static void check_cap(const Vtx *v, int n) {
+    for (int i = 0; i < n; i += 3) {
+        const Vtx *p = v + i;
+        if (fabsf(p[2].x + world_origin_x() - ax) > .001f ||
+            fabsf(p[2].z + world_origin_z() - az) > .001f)
+            continue;
+        cap_faces++;
+        for (int k = 0; k < 3; k++) {
+            float x = p[k].x + world_origin_x(), z = p[k].z + world_origin_z();
+            float lift = p[k].y - world_height(x, z);
+            assert(lift > .8f && fabsf(world_rock_lift(x, z) - lift) < .002f);
+        }
+    }
+}
+
+static void alpine(void) {
+    world_warm(ax, az);
+    assert(world_height(ax, az) > 350 && !world_obstacle(ax, az));
+    float peak = world_rock_lift(ax, az);
+    assert(peak > 1.3f && peak < 1.4f);
+    cap_faces = 0;
+    world_draw(ax, az - 6, 0, 1, 150, 0, check_cap);
+    assert(cap_faces == 8 && !world_clipped());
+    /* Check continuously rolling contacts, including where the cap
+     * breaks into the steeper lower flank. */
+    float last = 0;
+    for (int i = -320; i <= 320; i++) {
+        float x = ax + .006f * i, z = az + .008f * i;
+        float ground = world_height(x, z);
+        float tyre = world_tyre_lift(x, z, ground, .6f, .8f);
+        assert(tyre >= world_rock_lift(x, z) - .001f);
+        assert(fabsf(tyre - last) < .02f);
+        assert(fabsf(tyre - world_tyre_lift(x, z, ground, -.6f, -.8f)) < .001f);
+        if (!i) assert(fabsf(tyre - peak) < .001f);
+        last = tyre;
+    }
+    /* Different lines put either tyre pair or the skid plate over the top. */
+    for (int dir = -1; dir <= 1; dir += 2)
+        for (int lane = -1; lane <= 1; lane++) {
+            Truck t = {.low = true};
+            park(&t, ax + .84f * lane, az - 6 * dir, 0);
+            float rise = 0, loaded = 0;
+            for (int i = 0; i < 300 && (t.z - az) * dir < 5; i++) {
+                assert(drive_step(&t, (Controls){.throttle = .28f * dir}, 1.f / 30) == NORMAL);
+                assert(!t.tipped);
+                if (fabsf(t.z - az) < 2) {
+                    rise = fmaxf(rise, t.y - world_height(t.x, t.z));
+                    loaded = fmaxf(loaded, t.rock);
+                }
+            }
+            assert((t.z - az) * dir >= 5 && rise > .50f);
+            if (lane != 0) assert(loaded > 1);
+        }
+    for (int i = 0; i < 30; i++) {
+        float z = az - 15 + i, x = world_spur(z).x;
+        assert(!world_rock_lift(x, z) && !world_obstacle(x, z));
+    }
+    world_warm(0, 0);
+    assert(!world_rock_lift(ax, az));
+    world_warm(ax, az);
+    assert(world_rock_lift(ax, az) == peak);
+}
+
 int main(void) {
     for (int detail = 0; detail <= 1; ++detail) {
         world_init(71, detail);
@@ -121,8 +188,9 @@ int main(void) {
                     cross_rock(.84f * side, direction, 60 / ticks, 1);
                     cross_rock(.84f * side, direction, 60 / ticks, .45f);
                 }
+        alpine();
         world_free();
     }
-    puts("Tyre sweep, mesh contact, seam, reload and 72 forward/reverse rock crossings passed");
+    puts("Tyre sweep, mesh contact, seam, reload, 72 valley crossings and 12 alpine crossings passed");
     return 0;
 }
