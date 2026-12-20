@@ -10,6 +10,7 @@ WORLD := source/world.c $(TERRAIN)
 DRIVE := source/drive.c $(WORLD)
 NET := source/net_protocol.c
 BINS := test_shared test_expedition_drive test_weather test_landmarks test_trip test_axles test_surface test_crawl test_convoy test_sound test_ride test_drops test_controls test_rocks terrain_test route_drive_test test_net test_game test_save test_guide test_photos
+BINS += test_mesas test_talus test_lines test_survey test_atlas test_mud test_ruts test_grounding test_parts
 ifneq ($(wildcard $(DEVKITPRO)/libctru/include/3ds/services/uds.h),)
 BINS += test_uds
 else
@@ -18,6 +19,15 @@ endif
 .PHONY: check
 check: $(addprefix $(OUT)/,$(BINS))
 	@set -e; for test in $^; do echo "-- $$test"; "$$test"; done
+$(OUT)/test_grounding: $(DRIVE) source/model.c
+# The fault harness includes save.c under its own file-operation wrappers.
+$(OUT)/test_parts: $(WORLD) source/save.c
+$(OUT)/test_parts: EXCLUDE := source/save.c
+$(OUT)/test_atlas: $(DRIVE) source/atlas.c source/survey.c
+$(OUT)/test_mud: $(DRIVE)
+$(OUT)/test_ruts: $(DRIVE) source/ruts.c
+$(OUT)/test_survey: source/survey.c
+$(OUT)/test_mesas $(OUT)/test_talus $(OUT)/test_lines: $(DRIVE) source/landmarks.c source/weather.c
 $(OUT)/test_axles $(OUT)/test_crawl: $(DRIVE)
 $(OUT)/test_surface: $(WORLD)
 $(OUT)/test_weather: source/weather.c
@@ -40,4 +50,4 @@ $(OUT)/test_uds: $(NET) source/net.c tests/mock/3ds.h
 $(OUT)/test_uds: FLAGS += -Itests/mock -isystem "$(DEVKITPRO)/libctru/include"
 $(OUT)/%: tests/%.c $(wildcard source/*.h) tests/Makefile
 	@mkdir -p $(OUT)
-	$(HOST_CC) $(FLAGS) $(filter %.c,$^) -lm -o $@
+	$(HOST_CC) $(FLAGS) $(filter-out $(EXCLUDE),$(filter %.c,$^)) -lm -o $@

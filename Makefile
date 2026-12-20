@@ -111,6 +111,9 @@ else
 $(OUTPUT).3dsx	:	$(OUTPUT).elf $(_3DSXDEPS)
 
 $(OFILES_SOURCES) : $(HFILES)
+# Keep simulation and streamed geometry at -O2. Compact menus and SD I/O
+# leave space for the procedural material and map code in the install ZIP.
+main.o board.o chart.o atlas.o survey.o ruts.o save.o album.o photos.o net.o sound.o : CFLAGS += -Os
 
 $(OUTPUT).elf	:	$(OFILES)
 

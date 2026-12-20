@@ -465,41 +465,111 @@ bool site_blocked(float x, float z) {
     return false;
 }
 
-/* A short lookout on the canyon rim. The summit convoy still uses the
- * tall fire tower on the spur. Legs share one ground sample. */
+/* The four posts land on separate patches of the second bench. */
 static void rim_tower(Scene *s, float x, float z) {
-    float y = world_height(s->site.x + x, s->site.z + z) - s->y;
+    float foot[4], y = 0;
     for (int i = 0; i < 4; i++) {
         float sx = x + (i & 1 ? 1.35f : -1.35f);
         float sz = z + (i & 2 ? 1.35f : -1.35f);
-        box(s, 0x8a8078, sx, y + 4.2f, sz, .18f, 4.2f, .18f);
+        foot[i] = world_height(s->site.x + sx, s->site.z + sz) - s->y;
+        y = fmaxf(y, foot[i]);
+    }
+    for (int i = 0; i < 4; i++) {
+        float sx = x + (i & 1 ? 1.35f : -1.35f);
+        float sz = z + (i & 2 ? 1.35f : -1.35f);
+        float h = (y - foot[i] + 9.6f) * .5f;
+        box(s, 0x8a8078, sx, y + 8.5f - h, sz, .18f, h, .18f);
     }
     box(s, 0x6e5044, x, y + 8.55f, z, 1.7f, .12f, 1.7f);
-    box(s, 0xc47848, x, y + 9.55f, z, 1.35f, .9f, 1.35f);
+    box(s, 0xc47848, x, y + 9.1f, z, 1.35f, .48f, 1.35f);
+    box(s, 0x36545a, x, y + 10.f, z, 1.33f, .46f, 1.33f);
     box(s, 0x8d3a32, x, y + 10.55f, z, 1.75f, .16f, 1.75f);
 }
 
 static void supply_crate(Scene *s, float x, float z) {
     float y = world_height(s->site.x + x, s->site.z + z) - s->y;
-    box(s, 0x8a5a32, x, y + .38f, z, .55f, .32f, .42f);
+    box(s, 0x8a5a32, x, y + .33f, z, .55f, .37f, .42f);
     box(s, GOLD, x, y + .72f, z, .58f, .06f, .45f);
+    if (!s->close) return;
+    /* Two hoops and a pale diagonal brace are legible across the wash. */
+    for (int i = -1; i <= 1; i += 2) {
+        float a = x + i * .36f, b = z + i * .431f;
+        face(s, IRON, 1, pt(a - .054f, y + .79f, z - .45f), pt(a + .054f, y + .79f, z - .45f),
+             pt(a + .054f, y + .79f, z + .45f), pt(a - .054f, y + .79f, z + .45f));
+        face(s, CUT, .95f, pt(x - .48f, y, b), pt(x - .23f, y, b), pt(x + .48f, y + .66f, b),
+             pt(x + .23f, y + .66f, b));
+        for (int side = -1; side <= 1; side += 2) {
+            float d = x + side * .36f;
+            face(s, IRON, 1, pt(d - .054f, y, b), pt(d + .054f, y, b),
+                 pt(d + .054f, y + .66f, b), pt(d - .054f, y + .66f, b));
+        }
+    }
 }
 
-/* The lip stays in the blocked wall. The sheet leans into the open floor.
- * Every pocket that draws a falls emits the same triangle count. */
+/* A free span cannot be expressed by the height field. Sweep a ragged
+ * polygon through both shoulders, leaving the undercut open to traffic. */
+static void sandstone_arch(Scene *s) {
+    static const float cut[][3] = {
+        {-12, 2, 8}, {-7.6f, .4f, 10.2f}, {-5.4f, 3.9f, 10.4f}, {-3.7f, 5.7f, 9.4f},
+        {-.6f, 6.8f, 9.2f}, {2.6f, 6.5f, 8.8f}, {4.8f, 4.7f, 9.5f}, {7.3f, .6f, 10}, {12, 1, 8}};
+    static const Color bands[] = {0x87352b, 0xc0613d, 0xf7b375, 0xfaca8b,
+                                  0xee9a56, 0xb05336, 0x7d342f, 0x622e2c};
+    Point rings[2][8];
+    for (int i = 0; i < 9; i++) {
+        float x = cut[i][0], low = cut[i][1], top = cut[i][2];
+        float z = -18 + .19f * ((i * 2) % 5 - 2), w = 1.1f + .12f * fabsf(x);
+        Point *p = rings[i & 1], *q = rings[1 - (i & 1)];
+        p[0] = pt(x, low, z - .65f * w);
+        p[1] = pt(x, low + .55f, z - w);
+        p[2] = pt(x, top - .7f, z - .94f * w);
+        p[3] = pt(x, top, z - .73f * w);
+        p[4] = pt(x, top - .14f, z + .7f * w);
+        p[5] = pt(x, top - .9f, z + w);
+        p[6] = pt(x, low + .6f, z + .92f * w);
+        p[7] = pt(x, low + .09f, z + .62f * w);
+        if (i)
+            for (int j = 0; j < 8; j++) {
+                int k = (j + 1) & 7;
+                face(s, bands[j], .89f + .05f * (i % 3), q[j], p[j], p[k], q[k]);
+            }
+    }
+    rock(s, 0xc87848, -7.f, .9f, -18.f, 2.4f, 7.2f, 2.7f);
+    rock(s, 0xb85f38, 7.f, .9f, -18.f, 2.5f, 7.7f, 2.5f);
+}
+
+/* A spring over the lower ledge. Its head and feet follow the same
+ * terrain samples as the truck, including the variable bed thickness. */
 static void canyon_falls(Scene *s) {
-    float x = 8.6f, z = 6.f;
-    rock(s, 0xc4845a, x, 5.4f, z, 2.4f, 6.2f, 2.2f);
-    for (int k = 0; k < 6; k++) {
-        float a = k / 6.f, b = (k + 1) / 6.f;
-        float sway = .1f * sinf(s->time * 2.4f + a * 4.f);
-        float next = .1f * sinf(s->time * 2.4f + b * 4.f);
-        float y0 = 7.6f - 8.2f * a * a, y1 = 7.6f - 8.2f * b * b;
-        float z0 = z + .35f + 1.15f * a, z1 = z + .35f + 1.15f * b;
-        float x0 = x - 1.7f - 1.1f * a, x1 = x - 1.7f - 1.1f * b;
-        face(s, k % 2 ? 0xdff7f8 : 0x8fd4e4, 1, pt(x0, y0, z0 - .55f + sway),
-             pt(x0 + 1.3f, y0, z0 + .55f + sway), pt(x1 + 1.35f, y1, z1 + .6f + next),
-             pt(x1, y1, z1 - .6f + next));
+    float top = world_height(s->site.x + 13, s->site.z + 6) - s->y;
+    float low = world_height(s->site.x + 7, s->site.z + 6) - s->y;
+    Point sheet[2][6];
+    static const Color water[] = {0xe0ffff, 0x6abdd0, 0xc1f2f9, 0x81d4df, 0xe0ffff};
+    static const float disperse[] = {-.96f, -.82f, -.39f, -.14f, .76f, 1};
+    static const float reach[] = {.2f, .25f, -.5f, -.32f, .28f, .1f};
+    int layers = s->close ? 8 : 4;
+    for (int k = 0; k <= layers; k++) {
+        float t = (float)k / layers;
+        float sway = sinf(s->time * 2.4f + t * 4);
+        float y = top + .14f - (top - low + .5f) * t * t;
+        float x = 13 - 6 * t, z = 6 + .18f * sway, w = 1.25f + .62f * t;
+        Point *p = sheet[k & 1], *q = sheet[1 - (k & 1)];
+        float shimmer = .9f + .09f * sinf(17 * t - 6 * s->time);
+        for (int i = 0; i < 6; i++) {
+            p[i] = pt(x + t * reach[i], y, z + w * disperse[i]);
+            if (k && i) face(s, water[i - 1], shimmer, q[i - 1], q[i], p[i], p[i - 1]);
+        }
+    }
+    if (!s->close) return;
+    /* Foamy shallows, with a split fringe of airborne spray. */
+    Point last = pt(8.65f, low + .08f, 6);
+    for (int i = 1; i <= 12; i++) {
+        float a = i * .52359878f, wave = .085f * sinf(s->time * 4 + a * 3);
+        Point edge = pt(6.9f + 1.75f * cosf(a), low + .08f, 6 + 2.5f * sinf(a));
+        triangle(s, i % 2 ? 0x67bec8 : 0x8dd6d9, 1, pt(7, low + .18f, 6), last, edge);
+        triangle(s, 0xe6ffff, 1, pt(7, low + .24f, 6),
+                 pt(7 + 1.35f * cosf(a), low + .22f, 6 + 1.68f * sinf(a)),
+                 pt(7 + cosf(a + .4f), low + .44f + wave, 6 + 1.12f * sinf(a + .4f)));
+        last = edge;
     }
 }
 
@@ -511,14 +581,17 @@ static void canyon_set(Scene *s, int pocket) {
     s->x = cx - world_origin_x();
     s->y = world_height(cx, cz);
     s->z = cz - world_origin_z();
-    rock(s, 0xd09a6c, -11.f, 4.2f, -8.f, 3.8f, 10.2f, 12.f);
-    rock(s, 0xc4845a, -12.f, 3.4f, 12.f, 3.4f, 8.4f, 10.f);
-    rock(s, 0xb46e48, 11.f, 3.8f, 4.f, 3.6f, 9.6f, 13.f);
-    rock(s, 0xc49468, 12.2f, 2.8f, -12.f, 3.2f, 7.2f, 8.f);
-    rock(s, 0xe0b07a, -7.4f, 3.6f, -18.f, 2.1f, 6.8f, 2.2f);
-    rock(s, 0xc4845a, 7.4f, 3.6f, -18.f, 2.1f, 6.8f, 2.2f);
-    box(s, 0xd7a36a, 0, 6.7f, -18.f, 8.f, .55f, 1.35f);
-    rim_tower(s, 18.f, -6.f);
+    sandstone_arch(s);
+    rim_tower(s, 28.f, -6.f);
+    /* A pair of small, pale-capped cairns frames the optional traverse
+     * just upstream of the arch. Leave both lines clear of the stacks. */
+    for (int side = -1; side <= 1; side += 2) {
+        float x = 8 + side, z = -31 + .4f * x + 3.75f * side;
+        float y = world_height(cx + x, cz + z) - s->y;
+        rock(s, 0x793c2f, x, y, z, .64f, .38f, .59f);
+        rock(s, 0xdd6a38, x - .06f, y + .28f, z, .48f, .31f, .4f);
+        rock(s, 0xffe2ac, x, y + .5f, z, .32f, .29f, .27f);
+    }
     for (int i = 0; i < 3; i++) {
         float x, z;
         world_crate_spot(pocket, i, &x, &z, 0);
@@ -544,14 +617,15 @@ int sites_model(Vtx *v, float cx, float cz, float time) {
             s.z = s.site.z - world_origin_z();
             build[i](&s);
         }
-    /* Decorative canyon. Cull tighter than a district site so a camera
-     * stood on a landmark does not pull these walls into that mesh. */
+    /* The distant walls are terrain. Only the arch, lookout, crates
+     * and spring share this draw call with the six district sites. */
     int near = world_pocket_near(cz);
     for (int p = near - 1; p <= near + 1; p++) {
         float px, pz;
         world_pocket(p, &px, &pz);
         float dx = px - cx, dz = pz - cz;
         if (dx * dx + dz * dz > 240.f * 240.f) continue;
+        s.close = dx * dx + dz * dz < 95.f * 95.f;
         canyon_set(&s, p);
     }
     return s.n;

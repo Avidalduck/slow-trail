@@ -41,10 +41,11 @@ typedef struct {
     Vtx *vbo;
     int n;
     float tree_x[TREE_MAX], tree_z[TREE_MAX];
+    uint16_t first[TREE_MAX], end[TREE_MAX];
     int tree_count, has_cabin;
     float cabin_x, cabin_z;
     Rock rocks[ROCK_MAX];
-    int rock_count;
+    int rock_count, blocks;
 } Chunk;
 typedef struct {
     float x, z;
@@ -63,10 +64,16 @@ static int left[LAYERS], bottom[LAYERS], levels, pending, triangles, clipped;
 static float origin_x, origin_z, g_px, g_pz, g_home_x, g_home_z;
 static Vtx scratch[SCRATCH_MAX], *life;
 static const Vtx *photo_peer;
-static int peer_vertices,site_vertices,wreck_vertices;
-static const Vtx *photo_sites,*photo_wreck;
-void world_photo_sites(const Vtx *mesh,int n){photo_sites=mesh;site_vertices=n;}
-void world_photo_wreck(const Vtx *mesh,int n){photo_wreck=mesh;wreck_vertices=n;}
+static int peer_vertices, site_vertices, wreck_vertices;
+static const Vtx *photo_sites, *photo_wreck;
+void world_photo_sites(const Vtx *mesh, int n) {
+    photo_sites = mesh;
+    site_vertices = n;
+}
+void world_photo_wreck(const Vtx *mesh, int n) {
+    photo_wreck = mesh;
+    wreck_vertices = n;
+}
 static bool rendered;
 static Cabin g_cabins[MAX_CABINS];
 static int g_cabin_count;
@@ -180,10 +187,17 @@ static int outcrop(Chunk *s, int n, float x, float y, float z, uint32_t key, int
     return n;
 }
 
+/* Tabulate R - sqrt(R^2 - u^2) for both tyres. Shared offsets keep a
+ * larger tyre from missing a narrow peak reached by the stock tread. */
+static const float offset[] = {0, .08f, .16f, .24f, .32f, .40f, .46f};
+static const float stock[] = {0, .007689f, .031670f, .075326f, .147971f, .291938f};
+static const float large[] = {0, .006859f, .028072f, .065896f, .125762f, .223221f, .373563f};
+#include "talus.h"
+
 /* Two trunk quads and four fronds. Distant tiles stay a single crown. */
 static int add_palm(Vtx *v, int n, float x, float y, float z, float h, int level) {
     Color leaf = {.18f, .46f, .20f};
-    if (level > 0) return pyramid(v, n, x, y + h * .15f, z, h * .26f, h * .8f, leaf);
+    if (level > 1) return pyramid(v, n, x, y - 1, z, h * .25f, h + 1, leaf);
     n = mesh_quad(v, n, SCRATCH_MAX, x - .12f, y - .4f, z, x + .12f, y - .4f, z, x + .08f, y + h * .82f,
                   z, x - .08f, y + h * .82f, z, .55f, .36f, .22f, 1);
     n = mesh_quad(v, n, SCRATCH_MAX, x, y - .4f, z - .12f, x, y - .4f, z + .12f, x, y + h * .82f,
@@ -199,10 +213,46 @@ static int add_palm(Vtx *v, int n, float x, float y, float z, float h, int level
     return n;
 }
 
+/* Asymmetric faceted crowns with shaded undersides. Use the same seed,
+ * silhouette and trunk at both distances where a single tree is legible. */
+static int crown(Vtx *v, int n, float x, float y, float z, float w, float h, Color c, int sides) {
+    static const float dx[] = {1, .5f, -.5f, -1, -.5f, .5f, 1};
+    static const float dz[] = {0, .86f, .86f, 0, -.86f, -.86f, 0};
+    for (int j = 0; j < sides; j++) {
+        int i = j * 6 / sides, k = (j + 1) * 6 / sides;
+        float ax = x + w * dx[i], az = z + w * dz[i], ay = y + h * (.15f * dx[i] - .08f * dz[i]);
+        float bx = x + w * dx[k], bz = z + w * dz[k], by = y + h * (.15f * dx[k] - .08f * dz[k]);
+        Color sun = shade(c, 1.03f + .14f * dx[i] - .11f * dz[i]);
+        n = mesh_tri(v, n, SCRATCH_MAX, ax, ay, az, bx, by, bz, x + .25f * w, y + h, z, sun.r, sun.g,
+                     sun.b, 1);
+        n = mesh_tri(v, n, SCRATCH_MAX, ax, ay, az, bx, by, bz, x - .1f * w, y - h * .86f, z,
+                     .8f * sun.r, .68f * sun.g, .72f * sun.b, 1);
+    }
+    return n;
+}
+static int aspen(Vtx *v, int n, float x, float y, float z, float h, uint32_t key, int level) {
+    Color c = mix((Color){.87f, .27f, .095f}, (Color){1, .82f, .26f}, ((key >> 9) & 31) / 31.f);
+    if (level > 1) return pyramid(v, n, x, y - 1, z, h * .28f, h + 1, c);
+    float top = y + h * .71f, w = h * .018f;
+    n = mesh_quad(v, n, SCRATCH_MAX, x - w, y - .4f, z, x + w, y - .4f, z, x + w * .4f, top, z,
+                  x - w * .4f, top, z, .93f, .86f, .72f, 1);
+    if (!level) {
+        n = mesh_quad(v, n, SCRATCH_MAX, x, y - .4f, z - w, x, y - .4f, z + w, x, top, z + w * .4f, x,
+                      top, z - w * .4f, .61f, .61f, .54f, 1);
+        for (int i = 1; i <= 3; ++i) {
+            float b = y + .112f * h * i;
+            n = mesh_tri(v, n, SCRATCH_MAX, x - w, b, z - .015f, x + w, b + .16f, z - .015f, x - .6f * w,
+                         b + .18f, z - .015f, .24f, .20f, .15f, 1);
+        }
+        float side = key & 128 ? -1 : 1;
+        n = crown(v, n, x + side * h * .105f, y + h * .54f, z - .06f * h, h * .185f, h * .19f,
+                  shade(c, .87f), 4);
+    }
+    return crown(v, n, x, top, z, h * .245f, h * .30f, c, level ? 4 : 6);
+}
 static int add_tree(Vtx *v, int n, float x, float y, float z, float h, uint32_t key, int level) {
-    Color c = key % 11 == 0
-                  ? (Color){.90f, .57f, .17f}
-                  : mix((Color){.09f, .26f, .24f}, (Color){.24f, .44f, .28f}, (key & 255) / 255.f);
+    if (y < 122 && ((key >> 18) & 7) < (y < 58 ? 5u : 3u)) return aspen(v, n, x, y, z, h, key, level);
+    Color c = mix((Color){.07f, .23f, .22f}, (Color){.26f, .48f, .26f}, (key & 255) / 255.f);
     if (level == 1) {
         n = pyramid(v, n, x, y - .38f, z, h * .21f, h * .72f, shade(c, .8f));
         return pyramid(v, n, x, y + .33f * h, z, h * .16f, h * .67f, c);
@@ -315,7 +365,8 @@ static int props(Chunk *s, int n, float ox, float oz, int level) {
                 float near_x = world_trail(near_z).x - 11;
                 if ((fabsf(z - world_ford_z(z)) < 10 && x >= world_trail(z).x - 2 &&
                      x <= world_river_x(z) + 65) ||
-                    world_reserved(x,z) || a.trail > 0 || y < .7f || (fabsf(x - near_x) < 4 && fabsf(z - near_z) < 4))
+                    world_reserved(x, z) || world_crawl_clear(x, z) || a.trail > 0 || y < .7f ||
+                    (fabsf(x - near_x) < 4 && fabsf(z - near_z) < 4))
                     continue;
                 int placed_animal = 0;
                 if (i == 0 && level == 0 && y > 1.f && y < 195) {
@@ -335,14 +386,17 @@ static int props(Chunk *s, int n, float ox, float oz, int level) {
                     continue;
                 } else if (key % 5 < 2 && y < 185 + (key % 32) && a.rock < .52f &&
                            fabsf(x - nearest_trail(x, z).x) > 5) {
+                    int start = n;
+                    float h = 4.3f + (key >> 24) * .024f;
+                    n = world_redrock(x, z) > .45f ? add_palm(scratch, n, x, y, z, h + .8f, level)
+                                                   : add_tree(scratch, n, x, y, z, h, key, level);
                     if (!level && s->tree_count < TREE_MAX) {
                         int j = s->tree_count++;
                         s->tree_x[j] = x;
                         s->tree_z[j] = z;
+                        s->first[j] = start;
+                        s->end[j] = n;
                     }
-                    float h = 4.3f + (key >> 24) * .024f;
-                    n = world_canyon(x, z) > .45f ? add_palm(scratch, n, x, y, z, h + .8f, level)
-                                                  : add_tree(scratch, n, x, y, z, h, key, level);
                 } else if (y >= 212) {
                     /* Keep the largest stones visible on approach and
                      * reserve an open line along each mountain track.
@@ -356,12 +410,13 @@ static int props(Chunk *s, int n, float ox, float oz, int level) {
                                 float w = 1.9f + (key & 3) * .15f;
                                 float h = .42f + ((key >> 3) & 3) * .06f;
                                 float base = y - ROCK_BURIAL, radius = w + .26f;
-                                s->rocks[s->rock_count++] = (Rock){.x = x,
-                                                                   .z = z,
-                                                                   .base_y = base,
-                                                                   .w = w,
-                                                                   .h = h,
-                                                                   .inv_radius_sq = 1.f / (radius * radius)};
+                                s->rocks[s->rock_count++] =
+                                    (Rock){.x = x,
+                                           .z = z,
+                                           .base_y = base,
+                                           .w = w,
+                                           .h = h,
+                                           .inv_radius_sq = 1.f / (radius * radius)};
                                 n = add_rock(scratch, n, x, base, z, w, h, key);
                             }
                         }
@@ -393,12 +448,15 @@ static int props(Chunk *s, int n, float ox, float oz, int level) {
                     n = add_rock(scratch, n, x, base, z, w, h, key);
                 }
             }
-    return n;
+    return garden_mesh(s, n, ox, oz, level);
 }
 typedef struct {
     float x, y, z;
     Color c;
+    float bedding;
+    int cover;
 } Point;
+static float near_grid[PER_LEVEL][CHUNK_N][CHUNK_N];
 static Point grid[CHUNK_N + 1][CHUNK_N + 1];
 
 static Point sample(float x, float z, int level) {
@@ -423,20 +481,30 @@ static Point sample(float x, float z, int level) {
         Color track = mix((Color){.76f, .52f, .32f}, (Color){.74f, .78f, .81f}, snow);
         c = mix(c, track, a.trail * (1 - .16f * level));
     }
-    float canyon = world_canyon(x, z);
-    if (canyon > 0) {
-        Color sand = {.86f, .55f, .36f};
-        Color wall = {.72f, .40f, .28f};
-        c = mix(c, mix(sand, wall, sat(a.rock)), canyon);
+    float red = world_redrock(x, z);
+    if (red > 0) {
+        Color sand = {.96f, .67f, .425f};
+        Color wall = {.84f, .36f, .20f};
+        float clay = sat((a.rock - .25f) * 1.65f);
+        c = mix(c, mix(sand, wall, clay), red);
     }
     float bog = world_bog(x, z);
-    if (bog > 0) c = mix(c, (Color){.33f, .36f, .22f}, bog * .85f);
-    return (Point){x, a.height, z, c};
+    if (bog > 0) c = mix(c, (Color){.31f, .215f, .145f}, bog * .90f);
+    if (snow > 0 && a.height > 230 && world_crawl_clear(x, z)) {
+        int r = (int)floorf(z / 3600.f);
+        float bed = sat((21 - fabsf(z - world_fan_z(r))) * .08f);
+        c = mix(c, (Color){.31f, .32f, .33f}, snow * bed * .76f);
+    }
+    int cover =
+        a.trail < .22f && a.rock < .61f && bog < .28f && (ground != SURF_MUD || a.moisture < .86f)
+            ? 1 + (red > .25f)
+            : 0;
+    return (Point){x, a.height, z, c, red * sat((a.rock - .42f) * 2.1f), cover};
 }
 static int triangle(int n, Point a, Point b, Point c, float dx, float dz, float step, float facet) {
     float slope2 = dx * dx + dz * dz;
     float sunlight = (.78f * step - .57f * dx + .28f * dz) / sqrtf(step * step + slope2);
-    float light = (.55f + .62f * fmaxf(0, sunlight)) * facet;
+    float light = (.52f + .66f * fmaxf(0, sunlight)) * facet;
     Point p[3] = {a, b, c};
     /* Wind scours the steep ribs. Keep the snowy flats bright. */
     float stone = 0;
@@ -446,7 +514,45 @@ static int triangle(int n, Point a, Point b, Point c, float dx, float dz, float 
         Color tint = p[i].c;
         if (stone > 0) tint = mix(tint, (Color){.42f, .42f, .44f}, stone);
         Color t = shade(tint, light);
-        n = mesh_vert(scratch, n, SCRATCH_MAX, p[i].x, p[i].y, p[i].z, t.r, t.g, t.b, 1);
+        n = mesh_vert(scratch, n, SCRATCH_MAX, p[i].x, p[i].y, p[i].z, t.r, t.g, t.b, 1 - p[i].bedding);
+    }
+    return n;
+}
+/* Scatter on the actual triangle planes. These clumps and water glints
+ * cost no extra height queries or per-frame updates. */
+static int verge(int n, int cx, int cz) {
+    int end = n + 288;
+    if (end > SCRATCH_MAX - 3) end = SCRATCH_MAX - 3;
+    for (int j = 0; j < 36 && n + 15 <= end; ++j) {
+        uint32_t k = mix_hash(cx, cz, j + 101);
+        int i = (int)(k & 255) % CHUNK_N, r = (int)((k >> 8) & 255) % CHUNK_N;
+        Point a = grid[r][i], b = grid[r][i + 1], c = grid[r + 1][i + 1];
+        float x = (a.x + b.x + c.x) / 3, y = (a.y + b.y + c.y) / 3, z = (a.z + b.z + c.z) / 3;
+        if (y < -.08f) {
+            float w = .14f + .03f * (k >> 28);
+            n = mesh_tri(scratch, n, SCRATCH_MAX, x - w, .02f, z, x + w, .02f, z + .025f, x, .02f,
+                         z + .09f, .67f, .87f, .90f, 1);
+            continue;
+        }
+        if (y > 223 || y < 0 || fabsf(c.y - a.y) > .94f || a.bedding > .15f || a.cover == 0) continue;
+        float size = .16f + .019f * (k >> 28);
+        Color tip = a.cover == 2 ? (Color){.92f, .67f, .32f}
+                                 : mix((Color){.36f, .52f, .24f}, (Color){.93f, .78f, .34f},
+                                       ((k >> 16) & 31) / 31.f);
+        for (int blade = 0; blade < 5; ++blade) {
+            float d = (blade - 2) * size * .41f;
+            float dx = (blade & 1) ? -.087f : .105f, dz = .074f;
+            float base = z + .23f * (blade % 3 - 1);
+            int t = n;
+            n = mesh_tri(scratch, n, SCRATCH_MAX, x + d - dx, y - .11f, base - dz, x + d + dx, y - .11f,
+                         base + dz, x + 1.42f * d, y + size * (blade % 2 ? 1.16f : .75f), base + .11f,
+                         tip.r, tip.g, tip.b, 1);
+            for (; t < n - 1; ++t) {
+                scratch[t].r *= .44f;
+                scratch[t].g *= .54f;
+                scratch[t].b *= .37f;
+            }
+        }
     }
     return n;
 }
@@ -464,13 +570,14 @@ static void build(Chunk *s, int cx, int cz, int level) {
     for (int z = 0; z < cells; z++)
         for (int x = 0; x < cells; x++) {
             Point a = grid[z][x], b = grid[z][x + 1], c = grid[z + 1][x + 1], d = grid[z + 1][x];
+            if (!level) near_grid[s - g_slots][z][x] = a.y;
             n = triangle(n, a, b, c, b.y - a.y, c.y - b.y, step, 1);
             n = triangle(n, a, c, d, c.y - d.y, d.y - a.y, step, .982f);
             if (a.y < 0 || b.y < 0 || c.y < 0 || d.y < 0) {
                 float k = (fabsf(a.z - world_ford_z(a.z)) < 10 ? .15f : 0) +
                           (mix_hash(cx * cells + x, cz * cells + z, 19) & 31) / 1024.f;
                 n = mesh_quad(scratch, n, SCRATCH_MAX, a.x, 0, a.z, b.x, 0, b.z, c.x, 0, c.z, d.x, 0,
-                              d.z, .15f + k, .49f + k, .55f + k, 1);
+                              d.z, .16f + k, .52f + k, .64f + k, 1);
             }
         }
     /* Downward skirts span the longest chord on the next coarser grid. */
@@ -497,6 +604,7 @@ static void build(Chunk *s, int cx, int cz, int level) {
             }
         }
     }
+    if (!level) n = verge(n, cx, cz);
     if (n == SCRATCH_MAX) clipped++;
     for (int i = 0; i < n; i++) {
         scratch[i].x -= origin_x;
@@ -519,6 +627,16 @@ static Chunk *slot(int l, int x, int z) {
 static bool ready(int l, int x, int z) {
     Chunk *s = slot(l, x, z);
     return s->vbo && s->cx == x && s->cz == z;
+}
+float world_grid_height(int i, int j) {
+    int cx = i / CHUNK_N - (i % CHUNK_N < 0);
+    int cz = j / CHUNK_N - (j % CHUNK_N < 0);
+    /* Terrain starts at vertex zero, but cells by the river can include
+     * water, so use the compact height array rather than a VBO stride. */
+    if (ready(0, cx, cz))
+        return near_grid[slot(0, cx, cz) - g_slots][j - cz * CHUNK_N][i - cx * CHUNK_N];
+    float step = CHUNK_WORLD / CHUNK_N;
+    return world_ground_sample(i * step, j * step).height;
 }
 static void release(Chunk *s) {
     if (s->vbo) linearFree(s->vbo);
@@ -801,15 +919,33 @@ static void draw_tile(const View *v, int l, int x, int z) {
     } else {
         Chunk *s = slot(l, x, z);
         if (s->vbo) {
-            v->submit(s->vbo, s->n);
-            triangles += s->n / 3;
+            /* A close orbit may put a tree crown between the truck and
+             * lens. Omit just that tree, retaining collision and scenery.
+             * A first-person photo has no camera boom and sees every tree. */
+            float bx = g_px - v->x, bz = g_pz - v->z;
+            float d2 = bx * bx + bz * bz;
+            int first = 0;
+            if (!l && d2 > 2 && d2 < 24 * 24 && fabsf(dx) < 38 && fabsf(dz) < 38) {
+                for (int i = 0; i < s->tree_count; ++i) {
+                    float tx = s->tree_x[i] - v->x, tz = s->tree_z[i] - v->z;
+                    float dot = tx * bx + tz * bz;
+                    float cross = tx * bz - tz * bx;
+                    if (dot > d2 || dot < -2 * sqrtf(d2) || cross * cross > 4.84f * d2) continue;
+                    int count = s->first[i] - first;
+                    if (count) v->submit(s->vbo + first, count);
+                    triangles += count / 3;
+                    first = s->end[i];
+                }
+            }
+            if (s->n > first) v->submit(s->vbo + first, s->n - first);
+            triangles += (s->n - first) / 3;
         }
     }
 }
 void world_draw(float cx, float cz, float fx, float fz, float far_plane, float time, Submit submit) {
     world_photo_peer(NULL, 0);
-    world_photo_sites(NULL,0);
-    world_photo_wreck(NULL,0);
+    world_photo_sites(NULL, 0);
+    world_photo_wreck(NULL, 0);
     View view = {cx, cz, fx, fz, far_plane, submit};
     triangles = 0;
     int l = levels - 1;
@@ -843,11 +979,6 @@ static inline float tread_distance(float x, float z, float fx, float fz, float i
 
 static float tyre_contact(const Rock *r, float dx, float dz, float ground, float fx, float fz,
                           float radius) {
-    /* Tabulate R - sqrt(R^2 - u^2) for both tyres. Shared offsets keep a
-     * larger tyre from missing a narrow peak reached by the stock tread. */
-    static const float offset[] = {0, .08f, .16f, .24f, .32f, .40f, .46f};
-    static const float stock[] = {0, .007689f, .031670f, .075326f, .147971f, .291938f};
-    static const float large[] = {0, .006859f, .028072f, .065896f, .125762f, .223221f, .373563f};
     const float *rise = radius > .42f ? large : stock;
     int end = radius > .42f ? 6 : 5;
     if (r->inv_width > 0) {
@@ -897,7 +1028,8 @@ static float tyre_contact(const Rock *r, float dx, float dz, float ground, float
     return support;
 }
 
-static float rock_contact(float x, float z, float radius, float ground, float fx, float fz) {
+float world_tyre_contact(float x, float z, float ground, float fx, float fz, float radius,
+                         const TyrePlane *plane) {
     /* A tyre can touch a rock centred across a tile seam. Look up only the
      * one to four overlapping slots and reject stale entries while streaming. */
     int x0 = (int)floorf((x - ROCK_REACH) / CHUNK_WORLD);
@@ -909,6 +1041,7 @@ static float rock_contact(float x, float z, float radius, float ground, float fx
         for (int cx = x0; cx <= x1; ++cx) {
             if (!ready(0, cx, cz)) continue;
             const Chunk *s = slot(0, cx, cz);
+            if (s->blocks) lift = fmaxf(lift, garden_contact(s, x, z, radius, ground, fx, fz, plane));
             for (int i = 0; i < s->rock_count; ++i) {
                 const Rock *r = &s->rocks[i];
                 float dx = x - r->x, dz = z - r->z;
@@ -933,11 +1066,11 @@ static float rock_contact(float x, float z, float radius, float ground, float fx
 }
 
 float world_rock_lift(float x, float z) {
-    return rock_contact(x, z, 0, 0, 0, 0);
+    return world_tyre_contact(x, z, 0, 0, 0, 0, NULL);
 }
 
 float world_tyre_lift_sized(float x, float z, float ground, float fx, float fz, float radius) {
-    return rock_contact(x, z, radius, ground, fx, fz);
+    return world_tyre_contact(x, z, ground, fx, fz, radius, NULL);
 }
 
 float world_tyre_lift(float x, float z, float ground, float fx, float fz) {
@@ -966,7 +1099,9 @@ int world_animal_count(void) {
 bool world_animal_flying(int kind) {
     return kind == SONGBIRD || kind == NIGHT_OWL || kind == BALD_EAGLE || kind == GREAT_BLUE_HERON;
 }
-bool world_animal_rare(int kind) {return wariness(species_id(kind))>=WILD_RARE;}
+bool world_animal_rare(int kind) {
+    return wariness(species_id(kind)) >= WILD_RARE;
+}
 bool world_animal_secret(int kind) {
     return wariness(species_id(kind)) == WILD_LEGENDARY;
 }
@@ -1058,7 +1193,8 @@ static bool clear_shot(Lens *lens, const Sighting *target, Joint ray, float dept
     if (lens->drawn) {
         if (obstructs(photo_peer, peer_vertices, eye, ray, near) ||
             obstructs(photo_sites, site_vertices, eye, ray, near) ||
-            obstructs(photo_wreck, wreck_vertices, eye, ray, near)) return false;
+            obstructs(photo_wreck, wreck_vertices, eye, ray, near))
+            return false;
         /* Test only animals close to the shot line. */
         for (int i = 0; i < seen.count; ++i) {
             const Sighting *other = &seen.animal[i];

@@ -102,7 +102,7 @@ void udsGenerateDefaultNetworkStruct(udsNetworkStruct *n, u32 id, u8 version, u8
 Result udsCreateNetwork(const udsNetworkStruct *n, const void *key, size_t bytes, udsBindContext *ctx,
                         u8 channel, u32 capacity) {
     assert(sim.initialized && !sim.bound && n->max_nodes == 2 && key && bytes > 0);
-    assert(bytes == sizeof "Slow Trail local drive v4" && !strcmp(key, "Slow Trail local drive v4"));
+    assert(bytes == sizeof "Slow Trail local drive v5" && !strcmp(key, "Slow Trail local drive v5"));
     assert(channel == 1 && capacity == UDS_DEFAULT_RECVBUFSIZE && ctx);
     if (sim.fault == CREATE) return -1;
     sim.bound = sim.hosted = true;
@@ -137,7 +137,7 @@ Result udsScanBeacons(void *buf, size_t size, udsNetworkScanInfo **results, size
 Result udsConnectNetwork(const udsNetworkStruct *n, const void *key, size_t bytes, udsBindContext *ctx,
                          u16 source, udsConnectionType type, u8 channel, u32 capacity) {
     assert(sim.initialized && !sim.bound && n->total_nodes == 1 && key && bytes);
-    assert(bytes == sizeof "Slow Trail local drive v4" && !strcmp(key, "Slow Trail local drive v4"));
+    assert(bytes == sizeof "Slow Trail local drive v5" && !strcmp(key, "Slow Trail local drive v5"));
     assert(ctx && source == UDS_HOST_NETWORKNODEID && type == UDSCONTYPE_Client);
     assert(channel == 1 && capacity == UDS_DEFAULT_RECVBUFSIZE);
     if (sim.fault == JOIN) return -1;

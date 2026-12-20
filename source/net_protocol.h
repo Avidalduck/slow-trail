@@ -3,7 +3,7 @@
 #include "net.h"
 #include <stddef.h>
 
-enum { TRAIL_VERSION = 4, TRAIL_BEACON_SIZE = 16, TRAIL_PACKET_SIZE = 84 };
+enum { TRAIL_VERSION = 5, TRAIL_BEACON_SIZE = 16, TRAIL_PACKET_SIZE = 84 };
 
 typedef struct {
     uint32_t seed, id;

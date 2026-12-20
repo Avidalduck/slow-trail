@@ -5,7 +5,7 @@
 #include <stdio.h>
 
 /* Two independent copies of the trip, kit and logbook. The only information
- * the players exchange is a stream of delayed, lossy v4 snapshots. */
+ * the players exchange is a stream of delayed, lossy v5 snapshots. */
 enum { LAG = 3 };
 typedef struct {
     uint8_t data[TRAIL_PACKET_SIZE];
@@ -35,7 +35,7 @@ static void send_pose(Player *p) {
     NetPose pose = snapshot_of(p);
     Packet *packet = &p->queue[slot];
     packet->ready = trail_send(&p->link, packet->data, &pose) && !p->mute && p->link.sent % 7;
-    if (packet->ready) assert(packet->data[3] == 4);
+    if (packet->ready) assert(packet->data[3] == 5);
 }
 
 static void receive_pose(Player *p, const Player *from) {

@@ -22,6 +22,7 @@ Hold Y                  Winch a partner or pull yourself toward a tree
 X                       Reset on a nearby trail
 Tap AUTO by the speed   Lock rear, then both axles, then back to AUTO
 Tap Trips / Start, Left  Expeditions, Garage and Atlas
+Tap Map +               Explore or pin a rock trail in Free drive
 Tap Lights              Toggle headlights
 Tap Horn / Honk         Sound the horn. Your partner hears it too
 
@@ -36,7 +37,7 @@ Start then X            Save and quit. Guests keep their solo autosave
 EXPEDITIONS
 Tap Trips or press Start then Left. L/R switches tabs. Pick a row with
 Up/Down or a tap. A confirms, B closes. In a convoy the host chooses
-the job. Follow the gold pin. Choosing Free drive ends the active job.
+the job. Follow the gold diamond. Choosing Free drive ends the active job.
 
 Supply run       Stop at the marked cabin to load, then at the mine.
                  Use low before the road turns away from the portal.
@@ -59,6 +60,20 @@ In Atlas check conditions one minute ahead at each destination.
 In free drive press A to mark one on the map. Visit all six.
 A storm in the valley can bring snow above the pass. Rain soaks the
 ground. Even after the sky clears, watch your grip on wet rock and mud.
+
+ROCK TRAILS
+Tap the map. Pan with the Circle Pad. L/R zoom, X centers, B closes.
+Tap a trail or press Up/Down, then A for guidance. Down shifts to low.
+Follow the gold diamond. The distance is straight to the trailhead.
+Drive near a question mark to uncover it. Your map survives reloading.
+
+Boulder Wash   Turn right past the Home cabin. Aim one front tyre at
+               a slab. L/R moves the camera around the suspension.
+Red Steps      Cross at the ford. Follow the wash past the arch.
+               Straddle the V. Two cairns before the arch mark a
+               second route up three terraces on your left.
+Split Ridge    Take the gold fork to the granite field. Try another
+               line or tap AUTO to lock the rear on steep steps.
 
 PICK A LINE
 Follow the pale road past the cabin. Look left for the first ford and
@@ -99,10 +114,11 @@ Later canyons repeat every few kilometres. A waterfall drops from the
 rim on every other canyon. The tall fire lookout on the ridge, and the
 falls on the survey loop, are still the trip landmarks.
 
-Shallow marshes and patches of quicksand sit on the river banks, away
-from the fords and the roads. Low range and a steady throttle will
-crawl out. Hold Y at a tree if you bog down. Mud or sand sticks to the
-lower panels until you drive into water deep enough to wash it off.
+Watch the banks for dark mud. Momentum helps. A spinning tyre digs
+deeper. In solo, Sink shows the deepest wheel in centimetres. Brake
+briefly, press Down for low, then Select and hold A to crawl out.
+Reverse or hold Y near a tree for help. Mud and sand wash off in water.
+Your local tracks are temporary and do not alter the next crossing.
 
 High slopes still climb as steep hills. Wide rock slabs sit off those
 tracks and can be crawled like other stones. A smaller watchtower
@@ -184,7 +200,8 @@ The game keeps data in /3ds/slowtrail/ (no hyphen).
   slot1.bin to slot3.bin    Manual checkpoints
   logbook.bin               Garage, badges, landmarks and active trip
   guide.bin                 Discoveries shared across your saves
-  parts.bin                 Canyon fittings. Separate from the autosave
+  parts.bin                 Canyon fittings. Keep .bak and .tmp copies
+  survey.XXXXXXXX           Exploration by world seed. Keep .bak too
   pic01.bmp to pic9999.bmp  Top-screen photos without shutter effects
 Previous Alpine saves still load. The original valley save.bin is
 separate. Keep .bak files for automatic recovery. Guests keep their

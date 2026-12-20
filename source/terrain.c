@@ -36,6 +36,17 @@ typedef struct {
 static District districts[4];
 #define BRIDGE_UPSTREAM 132.f
 
+/* Pocket coordinates stay in the same save/map frame as the crates. The
+ * downstream end of the climb is a bedding plane split by a single joint. */
+#define POCKET_Z0 528.f
+#define POCKET_STEP 2400.f
+typedef struct {
+    int index;
+    bool ready;
+    float x[11], slot, shoulder, scale, strike;
+} Mesa;
+static Mesa mesas[4];
+
 /* Inputs are finite. Avoid a libm call in the ARM vertex loop. */
 static inline float smaller(float x, float y) {
     return x < y ? x : y;
@@ -48,6 +59,7 @@ void terrain_seed(uint32_t seed) {
     world_key = seed;
     memset(valid, 0, sizeof valid);
     memset(districts, 0, sizeof districts);
+    memset(mesas, 0, sizeof mesas);
 }
 
 static inline float mix(float a, float b, float t) {
@@ -149,6 +161,14 @@ float world_ford_z(float z) {
 
 static float return_ford(int region) {
     return world_ford_z(region * 3600.f + 1300);
+}
+
+static float fan_notch(int district, float sign) {
+    return 1000 + 96 * knot(district, sign > 0 ? 0xeb2646adu : 0x24b256efu);
+}
+
+float world_fan_z(int district) {
+    return district * 3600.f + 96 + fan_notch(district, 1);
 }
 
 /* One climbing road on a much broader meandering valley. Easing both the
@@ -258,7 +278,7 @@ static const Section *section(float z) {
      * shifts from pass to pass, independently of the track bends. */
     cached->fan = 0;
     if (leg > 820 && leg < 1180) {
-        float notch = 1000 + 96 * knot(cell((z - 96) / 3600), sign > 0 ? 0xeb2646adu : 0x24b256efu);
+        float notch = fan_notch(cell((z - 96) / 3600), sign);
         cached->fan = 1 - fade(fabsf(leg - notch) / 84);
     }
     cached->rise = rise;
@@ -347,7 +367,118 @@ static float bank_track(const Site *p, float river, float z) {
     return mix(p[SITE_FALLS].x - 12, x, bend);
 }
 
+int world_pocket_near(float z) {
+    return cell((z - POCKET_Z0) / POCKET_STEP);
+}
+
+static float pocket_z(int p) {
+    return POCKET_Z0 + p * POCKET_STEP;
+}
+
+/* Compute the control points once, independently of the sampled terrain.
+ * A cold lookup can evict a row from the Section cache.
+ * A later wash may meet a ford or the trestle. Leave those approaches on
+ * the river side of the sandstone, even as the river bends underneath. */
+static const Mesa *mesa(int p) {
+    Mesa *m = &mesas[(unsigned)p & 3];
+    if (m->ready && m->index == p) return m;
+    m->index = p;
+    m->ready = true;
+    float cz = pocket_z(p);
+    float ford = world_ford_z(cz) - cz;
+    bool crossing = ford > -260 && ford < 370;
+    float rim = -1000;
+    for (int i = -10; i <= 5; i++) {
+        float t = 36.f * i;
+        const Section *s = section(cz + t);
+        float bank = s->river + s->half_width;
+        if (i < 0) {
+            float run = fade((t + 332) / 102);
+            m->x[-i] = bank + 26 + run * ((crossing ? 90 : 15) + 14 * knot(p * 16 + i, 0x699ee0ecu));
+        } else if (!i)
+            m->x[0] = bank + 38;
+        if (i >= -1 && i <= 1) rim = larger(rim, bank + (crossing ? 108 : 24));
+        if (i >= 2) rim = larger(rim, bank + (crossing ? 74 : -1));
+    }
+    /* Project the wash upstream from the arch, bounding the change in
+     * transverse position in both directions. A bend can then be driven
+     * at full lock even on banks pushed sideways by the ford apron. */
+    for (int i = 9; i > 0; i--) m->x[i] = larger(m->x[i], m->x[i + 1] - 31);
+    m->x[0] = larger(larger(m->x[0], rim), m->x[2] - 31);
+    m->x[1] = m->x[0];
+    for (int i = 2; i <= 10; i++) m->x[i] = larger(m->x[i], m->x[i - 1] - 31);
+    m->slot = 1.5f * cell((m->x[0] + 32 + 5 * knot(p, 0x85fea137u)) / 1.5f + .5f);
+    m->shoulder = smaller(34, 23 + 16 * knot(p, 0x358cfa15u));
+    m->scale = 1 + .17f * knot(p, 0xc3997bd7u);
+    m->strike = p ? .58f * knot(p, 0x3f98b174u) : .31f;
+    return m;
+}
+
+static const Mesa *near_mesa(float z, float *t) {
+    int p = world_pocket_near(z + 370);
+    *t = z - pocket_z(p);
+    return *t > -370 && *t < 265 ? mesa(p) : NULL;
+}
+
+void world_pocket(int pocket, float *x, float *z) {
+    if (x) *x = mesa(pocket)->x[0];
+    if (z) *z = pocket_z(pocket);
+}
+
+static float axis_x(const Mesa *m, float t) {
+    if (t < -36) {
+        float pos = smaller(-t / 36, 10);
+        int i = (int)pos;
+        if (i == 10) return m->x[10];
+        return mix(m->x[i], m->x[i + 1], ease(pos - i));
+    }
+    if (t < 60) return mix(m->x[0], m->slot, fade((t - 15) / 45));
+    return m->slot + m->shoulder * fade((t - 90) / 40) - 13 * fade((t - 130) / 39);
+}
+
+float world_mesa_x(int pocket, float offset) {
+    return axis_x(mesa(pocket), offset);
+}
+
+TrailPoint world_mesa_line(int pocket, float offset) {
+    const Mesa *m = mesa(pocket);
+    float x = axis_x(m, offset);
+    float dx = axis_x(m, offset + .5f) - axis_x(m, offset - .5f);
+    return (TrailPoint){x, world_height(x, pocket_z(pocket) + offset), dx};
+}
+
+/* Keep the existing foreshore and the bridge loop completely untouched.
+ * At the first ford a low gravel spit leads inland before the walls rise. */
+static float sandstone_weight(float dx, float t, float bank, float apron, float run) {
+    float buffer = 62 * fade((run + 62) / 42) * fade((BRIDGE_UPSTREAM + 18 - run) / 22);
+    float shore = fade((bank - 5 - larger(buffer, 48 * apron)) / 15);
+    float side = 1 - fade((fabsf(dx) - (dx > 0 ? 95 : 60)) / 61);
+    return shore * side * fade((t + 234) / 85) * fade((265 - t) / 90);
+}
+
+float world_redrock(float x, float z) {
+    float t;
+    const Mesa *m = near_mesa(z, &t);
+    if (!m || t < -234) return 0;
+    float run = z - district(cell(z / 3600))->sites[SITE_BRIDGE].z;
+    const Section *s = section(z);
+    float bank = x - s->river - s->half_width;
+    if (bank < 5) return 0;
+    return sandstone_weight(x - axis_x(m, t), t, bank, s->apron, run);
+}
+
+static bool mesa_reserved(float x, float z) {
+    float t;
+    const Mesa *m = near_mesa(z, &t);
+    if (!m || t > 38 || (m->index && t < -175)) return false;
+    float dx = x - axis_x(m, t);
+    float u = x - m->x[0];
+    if (u > 0 && u < 93 && fabsf(t + 31 - .4f * u) < 4) return true;
+    return fabsf(dx) < (fabsf(t) < 26 ? 6.f : 3.8f);
+}
+
 bool world_reserved(float x, float z) {
+    if (mesa_reserved(x, z)) return true;
     const District *d = district(cell(z / 3600));
     const Site *p = d->sites;
     if (fabsf(z - (d->region * 3600.f + 82)) < 4 && fabsf(x - d->rescue_x) < 4) return true;
@@ -418,6 +549,70 @@ static float river_loop(const District *d, const Section *s, float x, float z, f
     return h;
 }
 
+/* An alluvial wash cuts three beds of increasing hardness. The hard lips
+ * stay level across both walls as the floor climbs out through them. An
+ * oblique set of joints splits the high bench into rows of sandstone fins.
+ * Reuse the hill noise for erosion and keep extra noise out of wheel queries. */
+static float sandstone(const Mesa *m, float x, float t, float dx, float weight, float grit, float shelf,
+                       float rib, WorldSample *a) {
+    float d = fabsf(dx);
+    float floor = 8 + 6 * fade((t + 340) / 65) + 8 * fade((t + 247) / 56);
+    float rough = fade((fabsf(t) - 22) / 21);
+    float tilt = unit(dx * .08f + .5f) * 2 - 1;
+    floor += (.16f + .72f * rough) * shelf + (.065f + .16f * rough) * grit;
+    floor += rough * (1.25f * rib + tilt * (.58f + 1.52f * shelf));
+    if (t > 27) {
+        floor += 12 * fade((t - 27) / 30) + 6 * fade((t - 57) / 32);
+        floor += 16 * fade((t - 90) / 37) + 5 * fade((t - 130) / 15);
+        /* The joint sits exactly on a 1.5 m vertex column. The two front
+         * tyres straddle the notch and can climb either shoulder. */
+        float slot = fade((t - 60) / 5) * fade((90 - t) / 5);
+        float pinch = 1 - fabsf(t - 75) / 15;
+        floor += slot * ((.64f + .36f * pinch) * smaller(1, d / 1.5f) - .52f);
+    }
+    float lip = fade((t + 185) / 51);
+    float width = 8 + 3 * shelf + 2.5f * rib + .64f * grit;
+    width = mix(8.4f, width, rough);
+    float edge = d - width;
+    float exposed = fade((t - 19) / 16);
+    float wall = 0;
+    if (edge > 0) {
+        float ledge = 10 * fade(edge / 4.8f);
+        ledge += 13 * fade((edge - 9 + 3 * shelf) / 5);
+        ledge += 16 * fade((edge - 20 + 4 * rib) / 6);
+        /* Subparallel fins interrupted by transverse fractures. */
+        float joint = (x - m->x[0] + m->strike * t + 4 * shelf + 1.7f * rib) / 30;
+        float vein = fabsf(joint - cell(joint + .5f));
+        float fin = fade((.34f - vein) / .21f) * fade((edge - 17) / 13);
+        float stack = fade((.8f + shelf + .55f * rib) * .91f);
+        ledge += (11 + 23 * stack) * fin + 9 * stack * fade((edge - 35) / 14);
+        /* The lower rim breaks away on the river side of the last pitch. */
+        float drop = dx < 0 ? fade((t - 86) / 52) : 0;
+        float face = larger(0, 22 + ledge * m->scale - floor) * fade(edge / 2);
+        wall = lip * mix(face, -21 * fade(edge / 13), drop);
+        wall += lip * fade(edge / 7) * (1.3f * shelf + .19f * grit);
+        exposed = larger(exposed, fade(edge * .6f));
+    }
+    /* A tilted slab breaches all three ledges. Turn just before the
+     * arch and cross the exposed bedding to reach the lookout rim. */
+    float u = x - m->x[0];
+    if (t > -42 && t < 26 && u > 0 && u < 105) {
+        float lane = t + 31 - .4f * u;
+        float fill = fade((10 - fabsf(lane)) / 6) * fade((105 - u) / 13) * fade(u / 6);
+        float progress = unit((u - 5) / 78);
+        float grade = 39 * m->scale * mix(progress, ease(progress), .40f);
+        float slab = 22 + grade + lane * (.06f + .13f * rib) + .7f * shelf + .17f * grit;
+        wall = mix(wall, slab - floor, fill);
+        exposed = larger(exposed, fill);
+    }
+    if (a) {
+        float rock = unit(.20f + .66f * exposed + .15f * grit + .11f * shelf);
+        a->rock = mix(a->rock, rock, weight);
+        a->moisture = mix(a->moisture, .10f + .05f * shelf, weight);
+    }
+    return floor + wall;
+}
+
 static inline float surface(float x, float z, WorldSample *material, bool deck) {
     const District *sites = district(cell(z / 3600));
     const Section *s = section(z);
@@ -447,9 +642,25 @@ static inline float surface(float x, float z, WorldSample *material, bool deck) 
 
     /* A rolling hillside with successively shorter outcrops, hummocks and
      * wheel-scale bumps. Each scale dies away before reaching the bench. */
-    float spur = noise(x * 0.0063f - z * 0.0036f, z * 0.0063f + x * 0.0036f, 0x97f267d5u);
     float rib = noise(x * 0.0103f + z * 0.0089f, z * 0.0103f - x * 0.0089f, 0xea0d2973u);
     float shelf = noise(x * 0.029f - z * 0.019f, z * 0.029f + x * 0.019f, 0x548cbac1u);
+    const Mesa *m = NULL;
+    float t_mesa, mesa_dx = 0, red = 0;
+    if (x > s->river && bank > 5) {
+        m = near_mesa(z, &t_mesa);
+        if (m) {
+            /* A cold pocket lookup may have replaced this row. */
+            s = section(z);
+            mesa_dx = x - axis_x(m, t_mesa);
+            red = sandstone_weight(mesa_dx, t_mesa, bank, s->apron, run);
+            if (red == 1) {
+                /* The canyon completely replaces the underlying hills. */
+                if (material) *material = (WorldSample){0};
+                return sandstone(m, x, t_mesa, mesa_dx, 1, grit, shelf, rib, material);
+            }
+        }
+    }
+    float spur = noise(x * 0.0063f - z * 0.0036f, z * 0.0063f + x * 0.0036f, 0x97f267d5u);
     /* Fold the existing long-wave field around its zero contour to form
      * projecting ribs. The two shorter waves break each rib into linked
      * shoulders and saddles without a second noise pass on the handheld. */
@@ -534,6 +745,16 @@ static inline float surface(float x, float z, WorldSample *material, bool deck) 
         material->moisture = unit(0.51f - 0.38f * spur + 0.30f * rib + 0.18f * shelf + 0.13f * grit +
                                   0.4f * (1 - fade(bank * 0.021f)));
     }
+    if (m) {
+        float inlet = 0;
+        if (!m->index && t_mesa < -145)
+            inlet = fade((t_mesa + 355) / 44) * fade((-t_mesa - 145) / 45) * fade((bank - 5) / 13) *
+                    (1 - fade((fabsf(mesa_dx) - 5) / 20));
+        if (red > 0 || inlet > 0) {
+            float y = sandstone(m, x, t_mesa, mesa_dx, red, grit, shelf, rib, material);
+            h = mix(h, y, larger(red, inlet));
+        }
+    }
     Site mine = sites->sites[SITE_MINE], camp = sites->sites[SITE_CAMP];
     if (fabsf(z - mine.z) < 18 && d > 7) {
         float pad = larger(fabsf(x - mine.x), fabsf(z - mine.z));
@@ -563,25 +784,9 @@ WorldSample world_ground_sample(float x, float z) {
     return value;
 }
 
-/* Far-bank pockets. Height, the road, and surface kinds stay as they are.
- * These masks only color, slow, and decorate. */
-#define POCKET_Z0 528.f
-#define POCKET_STEP 2400.f
 static const float crate_x[3] = {-4.f, 4.f, 0.f};
 static const float crate_z[3] = {8.f, -6.f, 18.f};
 static const int crate_bit[3] = {PART_LIGHT, PART_PAINT, PART_SNORKEL};
-
-int world_pocket_near(float z) {
-    return cell((z - POCKET_Z0) / POCKET_STEP);
-}
-
-void world_pocket(int pocket, float *x, float *z) {
-    float cz = POCKET_Z0 + POCKET_STEP * (float)pocket;
-    const Section *s = section(cz);
-    float px = s->river + s->half_width + 38.f;
-    if (x) *x = px;
-    if (z) *z = cz;
-}
 
 void world_crate_spot(int pocket, int index, float *x, float *z, int *item) {
     float cx, cz;
@@ -593,22 +798,11 @@ void world_crate_spot(int pocket, int index, float *x, float *z, int *item) {
 }
 
 float world_canyon(float x, float z) {
-    const Section *row = section(z);
-    float road = row->road.x, high = row->high.x, spur = row->spur.x;
-    float bank = x - row->river - row->half_width;
-    if (bank < 12.f || bank > 64.f) return 0;
-    if (fabsf(x - road) < 24.f || fabsf(x - high) < 14.f || fabsf(x - spur) < 10.f) return 0;
-    int p0 = world_pocket_near(z);
-    float best = 0;
-    for (int p = p0 - 1; p <= p0 + 1; p++) {
-        float cx, cz;
-        world_pocket(p, &cx, &cz);
-        float dx = (x - cx) / 22.f, dz = (z - cz) / 64.f, r2 = dx * dx + dz * dz;
-        if (r2 >= 1.f) continue;
-        float v = 1.f - r2;
-        if (v > best) best = v;
-    }
-    return best;
+    float t;
+    const Mesa *m = near_mesa(z, &t);
+    if (!m || fabsf(t) > 64) return 0;
+    float dx = (x - m->x[0]) / 22.f;
+    return larger(0, 1 - dx * dx - t * t / 4096.f);
 }
 
 float world_bog(float x, float z) {
@@ -647,15 +841,10 @@ bool world_nearest_crate(float x, float z, float max_dist, unsigned owned, float
 }
 
 bool world_canyon_blocked(float x, float z) {
-    int p0 = world_pocket_near(z);
-    for (int p = p0 - 1; p <= p0 + 1; p++) {
-        float cx, cz;
-        world_pocket(p, &cx, &cz);
-        float lx = x - cx, lz = z - cz;
-        if (fabsf(lz) < 26.f && fabsf(lx) > 7.2f && fabsf(lx) < 15.5f) return true;
-        if (fabsf(lz + 18.f) < 2.4f && fabsf(lx) >= 3.f && fabsf(lx) < 9.5f) return true;
-        float tx = lx - 18.f, tz = lz + 6.f;
-        if (tx * tx + tz * tz < 3.2f * 3.2f) return true;
-    }
-    return false;
+    float t;
+    const Mesa *m = near_mesa(z, &t);
+    if (!m || fabsf(t) > 22) return false;
+    float dx = x - m->x[0], a = fabsf(dx) - 7.0f, b = t + 18;
+    if (a * a + b * b < 3.05f * 3.05f) return true;
+    return fabsf(dx - 28) < 2.4f && fabsf(t + 6) < 2.4f;
 }

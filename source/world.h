@@ -22,6 +22,8 @@ void world_spawn(float *x, float *z);
 void world_home(float *x, float *z);
 float world_origin_x(void);
 float world_origin_z(void);
+/* Integral indices into the 1.5 m near mesh. */
+float world_grid_height(int i, int j);
 typedef void (*Submit)(const Vtx *, int);
 void world_draw(float cx, float cz, float fx, float fz, float far_plane, float time, Submit submit);
 #define PHOTO_RANGE 30.f
@@ -81,11 +83,25 @@ int world_nearest_tree(float x, float z, float max_dist, float *out_x, float *ou
 int world_touch_cabin(float x, float z, float max_dist, float *out_x, float *out_z);
 /* Trees and cabins block driving. Rocks add to suspension height in metres. */
 int world_obstacle(float x, float z);
+/* The wash is by the first cabin (district 0). Use a pass district for
+ * the ridge and a pocket index for the mesa. t = 0..1 is the rock run,
+ * -1..0 leads in from the road for the wash and ridge. */
+enum CrawlLine { CRAWL_PRIMER, CRAWL_GRANITE, CRAWL_MESA, CRAWL_COUNT };
+const char *world_crawl_name(int line);
+void world_crawl_line(int line, int district, float t, float *x, float *z);
+bool world_crawl_clear(float x, float z);
 float world_rock_lift(float x, float z);
 /* Height above bare ground under a rolling tyre. (fx,fz) is unit forward. */
 float world_tyre_lift(float x, float z, float ground, float fx, float fz);
 /* Use the fitted tyre radius (.42 or .47 m). The stock wrapper above uses .42 m. */
 float world_tyre_lift_sized(float x, float z, float ground, float fx, float fz, float radius);
+/* Roll of the wheel and hub support on the local terrain plane.
+ * On a bank the tread meets a tilted slab to one side of the hub. */
+typedef struct {
+    float sin_roll, cos_roll, support;
+} TyrePlane;
+float world_tyre_contact(float x, float z, float ground, float fx, float fz, float radius,
+                         const TyrePlane *plane);
 int world_cabin_count(void);
 void world_cabin_at(int index, float *x, float *z);
 void world_set_cabins(const float *xs, const float *zs, int count);

@@ -20,6 +20,20 @@ Back up `/3ds/slowtrail/` on the SD card before updating. Extract `Slow-Trail.zi
 
 The master QR points to the current `slow-trail.3dsx` on GitHub. Scan it again on each system to install a new build. Relaunching uses the existing SD card copy.
 
+### Rock trails
+
+Tap **Map +** on the dashboard in Free drive, choose a trail, then press **A** for guidance. Use **Down** for low range on the approach. Follow the gold diamond through the turns. It points ahead along the route. The distance listed is straight to the trailhead.
+
+| Trail | Approach | Line to try |
+| --- | --- | --- |
+| Boulder Wash | Turn right just past the Home cabin. | Crawl over the first cluster with one front tyre on a slab. Orbit with L/R to watch the other axle flex. |
+| Red Steps | Follow the road to the ford, cross between the posts and turn upstream. Continue past the stone arch and three crates. | Straddle the V with a tyre on each shoulder. For another climb, turn left at the two cairns before the arch and traverse the three shelves. |
+| Split Ridge | Stay on the gold pass to the high granite field. | Move a tyre-width or two to find a lower step. If the open line stalls, stop and tap AUTO for rear lock. Try BOTH for harder ledges. |
+
+Press **Select** in low, then hold **A** to crawl. If the tyres dig in, stop spinning, brake for a couple of seconds and try crawl. Reverse, change line or winch if the chassis is resting on rock. The solo dash shows the deepest wheel sink in centimetres.
+
+The map opens up around the truck. A question mark changes into a marker when you drive close. Pan with the Circle Pad, zoom with L/R and recenter with X. B returns to the truck. Marking a rock trail replaces a personal landmark pin. Active expeditions keep their own guidance. The map records exploration across checkpoints. Pins and fresh mud tracks are temporary.
+
 ### First expedition
 
 Try **Roadside rescue** first. From Home follow the road to the stranded blue Scout at the gold pin. Park 4–23 m away. Release the pedals and hold Y until the truck is upright. In range, the rescue takes priority over a partner or a tree. Release Y before attaching to another target.
@@ -46,7 +60,7 @@ Each player sees their own SD card photos. Older captures show their filenames. 
 
 ### Local wireless for two
 
-Install **the same build on both systems** and enable local wireless. This release uses protocol v4. Earlier versions cannot join. Each system runs its own copy. There is no Download Play mode.
+Install **the same build on both systems** and enable local wireless. This release uses protocol v5. Earlier versions cannot join. Each system runs its own copy. There is no Download Play mode.
 
 1. The host presses **Start then Y**. The guest presses **Start then R**. Join scans once and picks the first compatible open room. Use one host at a time and retry if the scan misses it.
 2. The guest starts near the host. Tap **Honk** to alert the other driver or **Meet** to regroup. Both drivers share the terrain, day/night cycle and weather fronts. The host can stop at a cabin, hold B and tap A to advance the clock a quarter day for both.
@@ -62,6 +76,8 @@ The data directory is `/3ds/slowtrail/` without the hyphen. Existing Alpine auto
 | `alpine.bin` | Solo or host autosave every 20 seconds of driving and on Save & quit. Guests keep their solo autosave. |
 | `slot1.bin` through `slot3.bin` | Manual checkpoints with trip stage and cargo for the truck carrying it. Both drivers may save. Leave local play to load. |
 | `logbook.bin` | Personal badges, sites visited, fitted truck and gear, plus the active solo or host expedition. |
+| `survey.XXXXXXXX` and its `.bak` | Alternating exploration maps for each world seed. Keep both copies. |
+| `parts.bin` and `parts.bin.bak` | Light bar, paint and snorkel. The loader also checks stranded `parts.bin.tmp` files from earlier builds. |
 | `guide.bin` | Species discoveries, photo counts and closest distances across all trips and slots. |
 | `pic01.bmp` through `pic9999.bmp` | 400 × 240 photos captured before the shutter overlay. |
 
@@ -98,6 +114,11 @@ docker run --rm --platform linux/amd64 -v "$PWD:/work" -w /work \
 
 ### Terrain and suspension
 
+- Red sandstone districts recur every 2.4 km. The seeded stream bed, fins, tiers, ramps and V slot use the same terrain sampler that supports the tyres. The three crate sites are retained. Older saves in a reshaped slope may need X recovery.
+- Near boulders have sheared, tilted faces and a broken rim. Each wheel tests its tread against nearby blocks. Very small scree and grass are decorative. Granular surface detail and sandstone layers use two generated 128×128 textures. No downloaded map or texture pack is needed.
+- Mud drag responds to wheel loading, slip, moisture, tyre choice and how deep the wheel has dug. The visual tracks and clods belong to the local truck. They fade or expire without modifying the permanent terrain or the other truck’s traction.
+- The map keeps 2,048 sparse 320 m tiles per seed, about 291 KB of working memory. It retires the least recently visited tiles when full. A visit clears about 80 m of fog and feathers to 130 m. Site proximity uses a finer threshold on the same grid. Driving with a host on a different seed uses a temporary guest map.
+
 - A seed drives the valley, three road profiles, cliffs, surface materials, river and crossings. Distances are in metres. Positive Z is forward at spawn. Positive X appears on the left in the chase camera. The fork pattern repeats every 3.6 km with changing terrain. Streaming continues without an authored edge. Floating-point precision eventually limits very long journeys.
 - The steepest mountain faces cost wheel torque. Use low range and aim across the slope, avoiding excessive side lean. Projecting ridges and larger alpine boulders leave fewer straight climbs. Shallow water reduces grip. In deep water the truck floats and can paddle slowly towards shore or take a tow.
 - Four independent springs resolve weight transfer, bump stops, compression and rebound in steps of at most 1/60 s. Each tire samples the rock faces across a 42 or 47 cm rolling radius and 33 cm tread. A skid plate supports the chassis between the wheels. The truck carries momentum off ledges and can tumble, land facing backwards or overturn. Contact remains approximate, especially on tall rocks at speed.
@@ -114,7 +135,7 @@ docker run --rm --platform linux/amd64 -v "$PWD:/work" -w /work \
 
 ### Wireless behaviour
 
-Local play uses libctru UDS. The beacon supplies the seed and room ID. Each driver sends 84-byte v4 snapshots at 15 Hz, with immediate updates on flag changes and teleports. Each snapshot carries the truck position and orientation, forward and sideways speed, steering, wheel rotation, four spring positions, headlights, horn, towing and driving state, per-wheel offsets, rig, upgrades, lockers, trip progress and the clock. The host sends cumulative expedition credit for this guest so a missed completion frame can be recovered. A new guest starts a fresh credit window. The receiver checks the session, role, sequence, checksum and numeric bounds. The room does not authenticate player identities.
+Local play uses libctru UDS. The beacon supplies the seed and room ID. Each driver sends 84-byte v5 snapshots at 15 Hz, with immediate updates on flag changes and teleports. Each snapshot carries the truck position and orientation, forward and sideways speed, steering, wheel rotation, four spring positions, headlights, horn, towing and driving state, per-wheel offsets, rig, upgrades, lockers, trip progress and the clock. The host sends cumulative expedition credit for this guest so a missed completion frame can be recovered. A new guest starts a fresh credit window. The receiver checks the session, role, sequence, checksum and numeric bounds. The room does not authenticate player identities.
 
 Each system simulates its own truck. The display smooths steering and individual spring travel. Between samples, wheels turn at the signed road speed and correct towards the transmitted rotation. This keeps them turning in the right direction even when they roll more than half a turn between packets. Collisions use the latest position and velocity, including sideways motion. A paused driver remains solid but cannot be towed. A newly joined guest cannot collide until positioned. The host wins simultaneous tow requests. A lost tow never silently switches to a tree. Release and press Y again to retarget.
 
@@ -124,6 +145,10 @@ Contact and towing stop when a sample is more than 250 ms old. The truck disappe
 
 | Suite | Coverage |
 | --- | --- |
+| `test_mesas`, `test_talus`, `test_grounding` | Generated canyon access, slab profiles, tile seams and rendered tread support |
+| `test_lines`, `test_atlas` | Continuous drives from Home, alternate lines, pin-following, map scrolling and cache refresh at large coordinates |
+| `test_mud`, `test_ruts` | Wet-bank stalls, crawl recovery, momentum, tyre choice, tread paths, airborne spray, reversing and rebasing |
+| `test_survey`, `test_parts` | Exploration retention, seed changes, interrupted writes, recovery of legacy crate upgrades and retry |
 | `test_axles`, `test_surface`, `test_crawl` | Split traction, torque, steering, spring contact, surface distribution, two tyre sizes and alternative lines over two real boulders |
 | `test_expedition_drive` | Continuous supply run, rescue, gear fitting, hold and storm climb from spawn with regular controls |
 | `test_weather`, `test_landmarks` | Full weather cycles at multiple elevations, lighting, coverage, mesh bounds and landmark access |
@@ -152,10 +177,13 @@ Contact and towing stop when a sample is more than 250 ms old. The truck disappe
 4. Separate by more than 125 m. Check the map marker, horn, Meet and rejoining. Close and reopen a lid. Interrupt the link and verify the guest's solo save. Save a guest checkpoint, leave, load it and check settings and field guide after a restart.
 5. Try low, high, crawl, both drag settings, reverse, a cliff landing while braking and X recovery. Watch one tire cross a boulder. Check the C Stick tilt, L + R centring and ZL/ZR zoom. Photograph multiple animals, check the shutter sound, review and saved BMP orientation, then zoom a model in the guide.
 6. Choose Supply run. Let the guest load the crate. Leave and rejoin, then reload, deliver and check both garages. Have the host and guest reach the lookout several seconds apart. Check that the badge waits until both park. Restart on each system and verify that gear is retained.
-7. Record the handheld models, versions, route, worst frame times and any repeatable hitch. Physical radio, audio and frame pacing still require a handheld run.
+7. Follow the diamond from Home, try all three climbs and check the trailhead labels. Pan and zoom over the ford. Collect a fitting, quit, restart and verify the map and truck. Watch the riverbank tracks during a turn into wet mud, reverse and return to the road.
+8. Record the handheld models, versions, route, worst frame times and any repeatable hitch. Physical radio, audio and frame pacing still require a handheld run.
 
 ## Technical references
 
 - [devkitPro UDS example](https://github.com/devkitPro/3ds-examples/tree/master/network/uds) and [libctru interface](https://github.com/devkitPro/libctru/blob/master/libctru/include/3ds/services/uds.h)
 - [citro3d render queue](https://github.com/devkitPro/citro3d/blob/master/source/renderqueue.c) and [citro2d state setup](https://github.com/devkitPro/citro2d/blob/master/source/base.c)
 - [Nested terrain grids in GPU Gems 2](https://developer.nvidia.com/gpugems/gpugems2/part-i-geometric-complexity/chapter-2-terrain-rendering-using-gpu-based-geometry). Slow Trail generates its meshes on the CPU.
+- [Arches sandstone joints and fins](https://www.nps.gov/articles/nps-geodiversity-atlas-arches-national-park-utah.htm) and [Moab slickrock ledges](https://www.blm.gov/visit/hells-revenge-trailhead) informed the original canyon terrain.
+- [MudRunner's rendering breakdown](https://www.gamedeveloper.com/programming/mud-and-water-of-spintires-mudrunner) describes track overlap and spray. Slow Trail uses a small rolling pool of mesh strips and airborne particles.

@@ -1,0 +1,89 @@
+/* Measure the gap between submitted tyre and terrain triangles. The
+ * suspension's own height sampler must not supply the expected result. */
+#include "model.h"
+#include "world.h"
+#include <assert.h>
+#include <math.h>
+#include <stdio.h>
+
+static Vtx mesh[MODEL_CAP];
+static int tread[4][20];
+static float cx, cz, gap[4];
+
+/* Locate the two triangles of each tread face before posing the truck.
+ * Rotation, steering and suspension can all move the lowest point. */
+static void calibrate(void) {
+    int n = truck_model(mesh, &(Truck){0}, false, false), count[4] = {0};
+    for (int i = 0; i < n; i += 3) {
+        Vtx p = mesh[i];
+        if (fabsf(p.x) < .64f || p.r != p.g || fabsf(p.b - p.r - .025f) > .0001f ||
+            (p.r != .095f && p.r != .16f))
+            continue;
+        int slot = (p.x < 0) + 2 * (p.z < 0);
+        assert(count[slot] < 20);
+        tread[slot][count[slot]++] = i;
+    }
+    for (int i = 0; i < 4; ++i)
+        assert(count[i] == 20);
+}
+
+static void compare(const Vtx *v, int n) {
+    for (int i = 0; i < n; i += 3) {
+        const Vtx *p = v + i;
+        if (fabsf(p->x - cx) > 6 || fabsf(p->z - cz) > 6) continue;
+        float bx = p[1].x - p->x, bz = p[1].z - p->z;
+        float dx = p[2].x - p->x, dz = p[2].z - p->z;
+        float det = bx * dz - bz * dx;
+        if (fabsf(det) < .04f) continue;
+        for (int slot = 0; slot < 4; ++slot)
+            for (int k = 0; k < 20; ++k) {
+                const Vtx *t = mesh + tread[slot][k];
+                /* Sample across both tread edges and the interior. */
+                for (int a = 0; a <= 16; ++a)
+                    for (int b = 0; b <= 16 - a; ++b) {
+                        float u = a / 16.f, w = b / 16.f;
+                        float x = t->x - p->x + u * (t[1].x - t->x) + w * (t[2].x - t->x);
+                        float z = t->z - p->z + u * (t[1].z - t->z) + w * (t[2].z - t->z);
+                        float r = (x * dz - z * dx) / det, s = (bx * z - bz * x) / det;
+                        if (r < 0 || s < 0 || r + s > 1) continue;
+                        float y = t->y - p->y + u * (t[1].y - t->y) + w * (t[2].y - t->y);
+                        y -= r * (p[1].y - p->y) + s * (p[2].y - p->y);
+                        if (y < gap[slot]) gap[slot] = y;
+                    }
+            }
+    }
+}
+
+static void settle(float x, float z, float yaw, int wheel, bool mud) {
+    world_warm(x, z);
+    Truck t = {.low = true, .wetness = mud};
+    park(&t, x, z, yaw);
+    for (int i = 0; i < 180; ++i)
+        assert(drive_step(&t, (Controls){.brake = true}, 1.f / 60) == NORMAL);
+    assert(!t.tipped && !t.airborne && t.load[wheel] > .25f);
+    assert(mud ? t.sink[wheel] > .07f : t.tyre_lift[wheel] > .2f);
+    cx = t.x - world_origin_x();
+    cz = t.z - world_origin_z();
+    for (int i = 0; i < 4; ++i)
+        gap[i] = 100;
+    truck_model(mesh, &t, false, false);
+    world_draw(t.x, t.z - 8, 0, 1, 48, 0, compare);
+    printf("At %.2f, %.2f wheel %d carries %.2f with %.1f cm clearance\n", t.x, t.z, wheel,
+           t.load[wheel], 100 * gap[wheel]);
+    for (int i = 0; i < 4; ++i)
+        if (t.load[i] > .25f) assert(fabsf(gap[i] + t.sink[i]) < .055f);
+}
+
+int main(void) {
+    world_init(71, true);
+    calibrate();
+    /* Opposing banks on Split Ridge and Red Steps. Before accounting for
+     * the shoulder on the downhill facet, these tyres hovered 10–12 cm. */
+    settle(-574.623779f, 1168.354736f, -1.569045f, 3, false);
+    settle(-597.395325f, 1168.354736f, -1.569045f, 1, false);
+    settle(238.454575f, 629.580566f, .599885f, 3, false);
+    /* The riverbank deliberately buries the loaded tread. */
+    settle(62, 260, 0, 1, true);
+    world_free();
+    return 0;
+}

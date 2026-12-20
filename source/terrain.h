@@ -37,6 +37,8 @@ float world_river_x(float z);
 float world_water(float x, float z);
 /* The nearest shallow crossing spans both banks at this z. */
 float world_ford_z(float z);
+/* Centre of the uphill rock fan between pass and spur. */
+float world_fan_z(int district);
 
 /* Cosmetic parts found in canyon crates. These are not garage kit bits. */
 #define PART_LIGHT 1
@@ -46,6 +48,12 @@ float world_ford_z(float z);
 /* Sandstone pocket on the far bank. The first one is about 500 m up the trail. */
 void world_pocket(int pocket, float *x, float *z);
 int world_pocket_near(float z);
+/* Sandstone wash and rim. Offset is metres in +Z from the crate bowl.
+ * First ford -368, mouth -150, arch -18, climb +38, overlook +155. */
+float world_mesa_x(int pocket, float offset);
+TrailPoint world_mesa_line(int pocket, float offset);
+/* Full sandstone outcrop, including the fins above the wash. */
+float world_redrock(float x, float z);
 /* 1 in the canyon bowl, 0 on the roads and outside the bowl. */
 float world_canyon(float x, float z);
 /* Soft marsh along the river banks. 0 on roads, fords, and reserved works. */
@@ -54,7 +62,7 @@ void world_crate_spot(int pocket, int index, float *x, float *z, int *item);
 /* Nearest crate whose bit is not set in owned, within max_dist metres. */
 bool world_nearest_crate(float x, float z, float max_dist, unsigned owned, float *ox, float *oz,
                          int *item);
-/* Sandstone walls, the arch feet, and the rim tower. The canyon centre stays open. */
+/* Only the arch piers and tower are solid props. The walls are terrain. */
 bool world_canyon_blocked(float x, float z);
 
 #endif

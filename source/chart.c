@@ -1,0 +1,256 @@
+#include "chart.h"
+#include "survey.h"
+#include "trip.h"
+#include "ui.h"
+#include <stdio.h>
+#include <math.h>
+
+static C3D_Tex paper;
+static AtlasView eye;
+static float mx, my, scale, half_w, half_h;
+static bool large;
+bool chart_init(void) {
+    if (!C3D_TexInit(&paper, ATLAS_SIZE, ATLAS_SIZE, GPU_RGBA8)) return false;
+    C3D_TexSetFilter(&paper, GPU_LINEAR, GPU_LINEAR);
+    C3D_TexSetWrap(&paper, GPU_REPEAT, GPU_REPEAT);
+    return true;
+}
+void chart_free(void) {
+    C3D_TexDelete(&paper);
+}
+static float xat(float x) {
+    return mx - (x - eye.x) * scale;
+}
+static float yat(float z) {
+    return my - (z - eye.z) * scale;
+}
+static bool inside(float x, float y, int margin) {
+    return fabsf(x - mx) < half_w - margin && fabsf(y - my) < half_h - margin;
+}
+static void arrow(float x, float y, float yaw, u32 color) {
+    float dx = -sinf(yaw), dy = -cosf(yaw);
+    for (int i = 0; i < 2; ++i) {
+        int s = (large ? 9 : 7) - i * 2;
+        u32 c = i ? color : INK;
+        C2D_DrawTriangle(x + dx * s * 1.5f, y + dy * s * 1.5f, c, x - dx * s + dy * s,
+                         y - dy * s - dx * s, c, x - dx * s - dy * s, y - dy * s + dx * s, c,
+                         .74f + .04f * i);
+    }
+}
+static void point(float x, float y, bool hidden, u32 color) {
+    C2D_DrawCircleSolid(x, y, .46f, 7, INK);
+    if (hidden) {
+        label(x - 6, y - 8, 12, .5f, GOLD, "?", true);
+    } else {
+        C2D_DrawCircleSolid(x, y, .48f, 5, color);
+        C2D_DrawCircleSolid(x, y, .49f, 2, INK);
+    }
+}
+static void stroke(Site a, Site b, u32 ink, float weight, bool outline) {
+    float x = xat(a.x), y = yat(a.z), x1 = xat(b.x), y1 = yat(b.z);
+    if (!inside(x, y, 2) || !inside(x1, y1, 2) || survey_light(a.x, a.z) < .3f ||
+        survey_light(b.x, b.z) < .3f)
+        return;
+    if (outline) C2D_DrawLine(x, y, INK, x1, y1, INK, weight + 1.7f, .22f);
+    C2D_DrawLine(x, y, ink, x1, y1, ink, weight, .26f);
+}
+static void roads(void) {
+    int steps = large ? 42 : 24;
+    float half = half_h / scale;
+    Site prev[3] = {0};
+    for (int j = 0; j <= steps; j++) {
+        float z = eye.z + half * (1 - 2.f * j / steps);
+        float track = world_trail(z).x, pass = world_pass(z).x, spur = world_spur(z).x;
+        Site row[] = {{track, z}, {pass, z}, {spur, z}};
+        for (int r = 0; r < 3; r++) {
+            if (j && (!r || (r == 1 ? track - pass > 4 : (pass - spur > 6 && (j & 1)))))
+                stroke(prev[r], row[r],
+                       r == 0   ? PAPER
+                       : r == 1 ? GOLD
+                                : RUST,
+                       r == 2 ? 1.6f : 2.2f, r < 2);
+            prev[r] = row[r];
+        }
+    }
+    float ford = world_ford_z(eye.z), x = world_river_x(ford), road = world_trail(ford).x;
+    if (fabsf(yat(ford) - my) < half_h) {
+        for (int j = 0; j < 16; j += 2)
+            stroke((Site){road + (x - road) * j / 16, ford},
+                   (Site){road + (x - road) * (j + 1) / 16, ford}, PAPER, 2, false);
+        if (inside(xat(x), yat(ford), 9) && survey_light(x, ford) > .7f)
+            C2D_DrawRectSolid(xat(x) - 6, yat(ford) - 2, .35f, 12, 4, GOLD);
+    }
+}
+static void place_name(float x, float y, const char *name, const Bearing *driver) {
+    if (!large || x < 55 || x > 345 || y < 36 || y > 209) return;
+    float tx = xat(driver->car->x), ty = yat(driver->car->z);
+    float label_y = y - 30;
+    if (label_y < 29 || (fabsf(x - tx) < 66 && fabsf(label_y + 9 - ty) < 26)) label_y = y + 12;
+    if (label_y > 194 || (fabsf(x - tx) < 66 && fabsf(label_y + 9 - ty) < 24)) return;
+    C2D_DrawRectSolid(x - 51, label_y, .5f, 102, 18, INK);
+    label(x - 50, label_y + 2, 100, .45f, PAPER, name, true);
+}
+static void features(const Bearing *driver) {
+    float half = half_h / scale;
+    int first = (int)floorf((eye.z - half - 24) / 300);
+    for (int i = first; i <= first + 1 + (int)(2 * half / 300); ++i) {
+        float z = 24 + i * 300.f, x = world_trail(z).x - 11;
+        float px = xat(x), py = yat(z);
+        if (!inside(px, py, 8) || survey_light(x, z) < .73f) continue;
+        C2D_DrawRectSolid(px - 5, py - 3, .4f, 10, 8, INK);
+        C2D_DrawRectSolid(px - 3, py - 3, .42f, 6, 7, PAPER);
+        C2D_DrawTriangle(px - 7, py - 2, RUST, px, py - 9, RUST, px + 7, py - 2, RUST, .44f);
+    }
+    /* In the field, only hint at sites on the edge of explored land. */
+    int district = (int)floorf((eye.z + 350) / 3600);
+    for (int region = district - 1; region <= district + 1; region++) {
+        if (fabsf(eye.z - (region * 3600.f + 1450.f)) > half + 1800.f) continue;
+        for (int k = 0; k < SITE_COUNT; k++) {
+            Site p = site_at(k, region);
+            float x = xat(p.x), y = yat(p.z);
+            if (!inside(x, y, 10) || survey_light(p.x, p.z) < .02f) continue;
+            bool seen = survey_seen(p.x, p.z);
+            point(x, y, !seen, PAPER);
+            if (seen) place_name(x, y, places[k], driver);
+        }
+    }
+    for (int line = 0; line < CRAWL_COUNT; line++) {
+        Trailhead h = trailhead_near(line, eye.z);
+        Site gate = trailhead_at(h, 0);
+        if (fabsf(eye.z - gate.z) > half + 200 || fabsf(eye.x - gate.x) > half_w / scale + 400) continue;
+        /* An interrupted rust line follows the known portion of the crawl.
+         * The wash also has a fork just beyond the first cabin. */
+        for (int j = line == CRAWL_PRIMER ? -12 : 0; j < 20; j += 2) {
+            float step = j < 0 ? 1.f / 12 : .05f;
+            stroke(trailhead_at(h, j * step), trailhead_at(h, (j + 1) * step), RUST, large ? 3 : 2,
+                   false);
+        }
+        if (line == CRAWL_MESA) {
+            for (int j = -332; j < 40; j += 20) {
+                float cz = gate.z - 40;
+                stroke((Site){world_mesa_x(h.region, j), cz + j},
+                       (Site){world_mesa_x(h.region, j + 10), cz + j + 10}, RUST, 2, false);
+            }
+        }
+        float x = xat(gate.x), y = yat(gate.z);
+        if (!inside(x, y, 10)) continue;
+        bool known = survey_seen(gate.x, gate.z);
+        point(x, y, !known, PAPER);
+        if (known) place_name(x, y, world_crawl_name(line), driver);
+    }
+}
+static void constrain(float *x, float *y) {
+    float k = fmaxf(1, fmaxf(fabsf(*x - mx) / (half_w - 12), fabsf(*y - my) / (half_h - 12)));
+    *x = mx + (*x - mx) / k;
+    *y = my + (*y - my) / k;
+}
+void chart_draw(AtlasView view, bool big, const Bearing *b) {
+    eye = view;
+    large = big;
+    mx = big ? 200 : 98;
+    my = big ? 120 : 101;
+    half_w = big ? 200 : 92;
+    half_h = big ? 120 : 72;
+    int w = big ? 120 : 92, h = 72;
+    float pixels = half_w * 2 / w;
+    scale = pixels / view.stride;
+    if (atlas_update(paper.data, eye)) C3D_TexFlush(&paper);
+    /* Restrict coordinates to a single repeat plus the visible width
+     * to keep the PICA's 24-bit floats precise in distant districts. */
+    float u = (-eye.x / view.stride - w * .5f) / ATLAS_SIZE,
+          v = (eye.z / view.stride + h * .5f) / ATLAS_SIZE;
+    u -= floorf(u);
+    v -= floorf(v - 1);
+    Tex3DS_SubTexture box = {w, h, u, v, u + w / (float)ATLAS_SIZE, v - h / (float)ATLAS_SIZE};
+    C2D_DrawImageAt((C2D_Image){&paper, &box}, mx - half_w, my - half_h, .12f, NULL, pixels, pixels);
+    roads();
+    features(b);
+    for (int i = 0; i < b->points; i++) {
+        float x = xat(b->path_x[i]), y = yat(b->path_z[i]);
+        if (inside(x, y, 2)) C2D_DrawRectSolid(x - 1, y - 1, .51f, 2, 2, INK);
+    }
+    if (b->pinned) {
+        float x = xat(b->target.x), y = yat(b->target.z);
+        /* At low zoom the short preview through a switchback would sit
+         * under the truck. Keep a separate directional pointer in view. */
+        float dx = x - xat(b->car->x), dy = y - yat(b->car->z);
+        float length = hypotf(dx, dy);
+        if (length > 0 && length < 22) {
+            x += dx * (22 - length) / length;
+            y += dy * (22 - length) / length;
+        }
+        constrain(&x, &y);
+        for (int i = 0; i < 2; i++) {
+            float r = i ? 7 : 9;
+            u32 c = i ? GOLD : INK;
+            C2D_DrawTriangle(x - r, y, c, x, y - r, c, x + r, y, c, .54f + .02f * i);
+            C2D_DrawTriangle(x - r, y, c, x, y + r, c, x + r, y, c, .54f + .02f * i);
+        }
+        C2D_DrawCircleSolid(x, y, .57f, 2, INK);
+    }
+    if (b->other) {
+        float x = xat(b->other->x), y = yat(b->other->z);
+        constrain(&x, &y);
+        arrow(x, y, b->other->yaw, b->other->ping ? GOLD : b->guest ? RUST : hud_rgb(38, 116, 205));
+    }
+    float x = xat(b->car->x), y = yat(b->car->z);
+    if (inside(x, y, 9)) arrow(x, y, b->car->yaw, b->guest ? hud_rgb(38, 116, 205) : RUST);
+    int metres = big ? 20 * eye.stride : 100;
+    char text[24];
+    snprintf(text, sizeof text, "%d m", metres);
+    C2D_DrawRectSolid(mx - half_w + 3, my + half_h - 25, .58f, metres * scale + 8, 23, INK);
+    C2D_DrawRectSolid(mx - half_w + 7, my + half_h - 6, .59f, metres * scale, 2, PAPER);
+    label(mx - half_w + 6, my + half_h - 24, metres * scale, .39f, PAPER, text, true);
+    if (big) {
+        C2D_DrawRectSolid(5, 5, .57f, 130, 22, INK);
+        label(9, 8, 122, .46f, GOLD, "N    /    Rock trails", false);
+        C2D_DrawRectSolid(207, 214, .57f, 188, 21, INK);
+        label(210, 217, 182, .4f, PAPER, "Gold   Pass     Rust   Crawl", true);
+    } else {
+        C2D_DrawRectSolid(142, 32, .58f, 45, 18, INK);
+        label(143, 34, 43, .4f, GOLD, "Map +", true);
+    }
+}
+void chart_menu(const Truck *t, int selection, Trailhead pin, bool job) {
+    static const char *const advice[] = {"Turn right past Home. Try low range.",
+                                         "Follow the gold pass. Lock the rear on slabs.",
+                                         "Cross the ford. Follow the wash past the arch."};
+    C2D_DrawRectSolid(0, 0, .13f, 320, 26, INK);
+    label(9, 4, 174, .56f, PAPER, "Rock trails", false);
+    label(182, 6, 129, .4f, GOLD, "L / R    Zoom", true);
+    for (int i = 0; i < CRAWL_COUNT; i++) {
+        Trailhead h = trailhead_near(i, t->z);
+        Site p = trailhead_at(h, 0);
+        bool known = survey_seen(p.x, p.z);
+        float d = hypotf(t->x - p.x, t->z - p.z);
+        int y = 31 + i * 40;
+        bool focus = i == selection;
+        C2D_DrawRectSolid(7, y, .3f, 306, 37, focus ? INK : HAZE);
+        C2D_DrawRectSolid(7, y, .32f, 4, 37, focus ? GOLD : RUST);
+        label(18, y + 8, 128, .51f, focus ? PAPER : INK, world_crawl_name(i), false);
+        char distance[24];
+        if (d < 1000)
+            snprintf(distance, sizeof distance, "%.0f m", d);
+        else
+            snprintf(distance, sizeof distance, "%.1f km", d / 1000);
+        label(143, y + 10, 74, .43f, focus ? GOLD : INK, known ? "Mapped" : "?   Scout", true);
+        label(220, y + 9, 82, .46f, focus ? PAPER : INK, distance, true);
+    }
+    Trailhead selected = trailhead_near(selection, t->z);
+    Site start = trailhead_at(selected, 0);
+    bool here = hypotf(t->x - start.x, t->z - start.z) < 24;
+    const char *tip = selection == CRAWL_GRANITE ? "Pick a line. Try REAR on the tall steps."
+                      : selection == CRAWL_MESA  ? "Straddle the V. Keep a tyre on each bank."
+                                                 : "Down for low, Select to crawl. Hold A.";
+    label(8, 154, 304, .448f, INK, here ? tip : advice[selection], true);
+    label(8, 176, 304, .42f, RUST,
+          job ? "Choose Free drive in Trips to set a pin."
+              : "Circle Pad   Pan      X   Center      Up / Down   Trail",
+          true);
+    button(6, 201, 140, 33, "B   Back", INK, PAPER);
+    button(151, 201, 163, 33,
+           job                     ? "Trip active"
+           : pin.line == selection ? "A   Remove pin"
+                                   : "A   Guide me",
+           job ? HAZE : RUST, job ? INK : PAPER);
+}

@@ -29,12 +29,16 @@
 #include "ui.h"
 #include "board.h"
 #include "weather.h"
+#include "strata.h"
+#include "ruts.h"
+#include "chart.h"
+#include "survey.h"
+#define SURVEY_PATH "sdmc:/3ds/slowtrail/survey"
 #define BOOK_PATH "sdmc:/3ds/slowtrail/logbook.bin"
 
 #define SAVE_PATH "sdmc:/3ds/slowtrail/alpine.bin"
 #define GUIDE_PATH "sdmc:/3ds/slowtrail/guide.bin"
 #define PARTS_PATH "sdmc:/3ds/slowtrail/parts.bin"
-#define PARTS_MAGIC 0x54524150u
 #define TRAIL_MAX 120
 #define MAP_X 6
 #define MAP_Y 29
@@ -50,6 +54,7 @@ typedef struct {
 } CabinRow;
 static Truck car;
 static uint8_t saved_parts;
+static bool parts_dirty;
 static Weather weather;
 static Trip trip, home_trip;
 static Board board = {.pin = -1};
@@ -72,6 +77,11 @@ static float cam_pitch, tilt_hint;
 static bool manual_pitch;
 static float trail_x[TRAIL_MAX], trail_z[TRAIL_MAX], gas;
 static int trail_count, trail_head;
+static bool map_open, have_atlas;
+static uint32_t atlas_seed;
+static int choice;
+static AtlasView page;
+static Trailhead guide_pin = {-1, 0};
 static char toast[96];
 static PhotoFrame snap, live;
 static bool snap_request;
@@ -147,6 +157,8 @@ static bool route_pin(Site *dest) {
     if (active_trip(&trip.state)) {
         if (trip.state.job == JOB_PHOTO) return false;
         *dest = objective(&trip.state);
+    } else if (guide_pin.line >= 0) {
+        *dest = trailhead_pin(guide_pin, car.x, car.z);
     } else if (board.pin >= 0)
         *dest = site_at(board.pin, board.region);
     else
@@ -154,6 +166,13 @@ static bool route_pin(Site *dest) {
     return true;
 }
 static void check_sites(void) {
+    if (guide_pin.line >= 0 && !active_trip(&trip.state) && !car.airborne) {
+        Site start = trailhead_at(guide_pin, 0);
+        if (hypotf(start.x - car.x, start.z - car.z) < 8) {
+            toast_set("Trailhead reached. Down for low, Select to crawl.");
+            guide_pin.line = -1;
+        }
+    }
     int reg = district(car.z);
     static const float reach[SITE_COUNT] = {17, 19, 20, 10, 8, 13};
     for (int i = 0; i < SITE_COUNT; i++) {
@@ -230,6 +249,7 @@ static void handle_board(u32 down, float dt) {
         }
         int id = (board.row + 1) % JOB_COUNT;
         if (!active_trip(&trip.state) || id != trip.state.job) {
+            guide_pin.line = -1;
             trip_start(&trip, id, car.z);
             sync_kit();
             book_dirty = true;
@@ -240,6 +260,7 @@ static void handle_board(u32 down, float dt) {
             toast_set("Choose Free drive in Trips before pinning.");
             return;
         }
+        guide_pin.line = -1;
         board.pin = board.pin == board.row ? -1 : board.row;
         board.region = district(car.z);
     }
@@ -267,6 +288,18 @@ static void remember_trail(void) {
 
 static void reset_view(void) {
     album_close();
+    ruts_clear();
+    map_open = false;
+    if (!have_atlas || atlas_seed != world_seed()) {
+        /* Solo is saved before joining a different world or switching slots.
+         * Never overwrite a solo map with a different host's terrain. */
+        have_atlas = true;
+        atlas_seed = world_seed();
+        guide_pin.line = -1;
+        atlas_reset();
+        if (!survey_open(guest ? NULL : SURVEY_PATH, atlas_seed))
+            toast_set("Map read failed. Check the SD card.");
+    }
     drive_modes = (DriveModes){0};
     convoy_reset(&link_state);
     cam_ready = false;
@@ -292,54 +325,34 @@ static void restore(const SaveData *s) {
     time_of_day = s->time_of_day;
     reset_view();
 }
-static bool save_game(void) {
-    bool logged = !book_dirty || save_book();
-    if (guest) return logged;
+static bool save_parts(void) {
     mkdir("sdmc:/3ds", 0777);
     mkdir("sdmc:/3ds/slowtrail", 0777);
+    parts_dirty = !parts_save(PARTS_PATH, &saved_parts);
+    car.parts = saved_parts;
+    return !parts_dirty;
+}
+static bool save_game(bool quitting) {
+    bool logged = !book_dirty || save_book();
+    mkdir("sdmc:/3ds", 0777);
+    mkdir("sdmc:/3ds/slowtrail", 0777);
+    /* Discovery and upgrades belong to this handheld. Save them even in
+     * a convoy. A damaged map should not disable loading or joining. */
+    if (!survey_save()) {
+        toast_set("Map save failed. Check the SD card.");
+        if (quitting) logged = false;
+    }
+    if (parts_dirty && !save_parts()) {
+        toast_set("Upgrades still unsaved. Check the SD card.");
+        if (quitting) logged = false;
+    }
+    if (guest) return logged;
     SaveData save = snapshot(&car, time_of_day);
     if (save_write(SAVE_PATH, &save)) return logged;
     toast_set("SD save failed. Check free space.");
     return false;
 }
 
-typedef struct {
-    uint32_t magic;
-    uint8_t bits;
-    uint8_t reserved[3];
-    uint32_t sum;
-} PartsSave;
-
-static uint32_t parts_sum(uint8_t bits) {
-    return PARTS_MAGIC ^ (0xA5C3u * bits) ^ 0x534C5452u;
-}
-static void load_parts(void) {
-    FILE *file = fopen(PARTS_PATH, "rb");
-    if (!file) return;
-    PartsSave rec;
-    bool ok = fread(&rec, 1, sizeof rec, file) == sizeof rec;
-    fclose(file);
-    if (!ok || rec.magic != PARTS_MAGIC || rec.sum != parts_sum(rec.bits) || (rec.bits & ~7u)) return;
-    saved_parts = rec.bits;
-    car.parts = saved_parts;
-}
-static bool save_parts(void) {
-    PartsSave rec = {.magic = PARTS_MAGIC, .bits = saved_parts, .sum = parts_sum(saved_parts)};
-    mkdir("sdmc:/3ds", 0777);
-    mkdir("sdmc:/3ds/slowtrail", 0777);
-    char temp[64];
-    snprintf(temp, sizeof temp, "%s.tmp", PARTS_PATH);
-    FILE *file = fopen(temp, "wb");
-    if (!file) return false;
-    bool ok = fwrite(&rec, 1, sizeof rec, file) == sizeof rec;
-    if (fclose(file)) ok = false;
-    if (!ok) {
-        remove(temp);
-        return false;
-    }
-    remove(PARTS_PATH);
-    return rename(temp, PARTS_PATH) == 0;
-}
 static void close_room(void) {
     net_close();
     if (guest) {
@@ -369,7 +382,7 @@ static void convoy(bool host) {
         }
         toast_set("Room open. Choose Join on the other system.");
     } else {
-        if (!save_game()) return;
+        if (!save_game(false)) return;
         if (!net_join(&seed)) {
             toast_set(net_status());
             return;
@@ -567,7 +580,8 @@ static void drive(float dt, u32 down) {
         if (world_nearest_crate(car.x, car.z, 3.4f, car.parts, &ox, &oz, &item)) {
             car.parts = (uint8_t)(car.parts | item);
             saved_parts = car.parts;
-            if (!save_parts()) toast_set("Crate fitted. The SD card did not store it.");
+            if (!save_parts())
+                toast_set("Crate fitted. SD save pending.");
             else if (item == PART_LIGHT)
                 toast_set("Light bar fitted.");
             else if (item == PART_PAINT)
@@ -806,10 +820,6 @@ static void submit(const Vtx *data, int count) {
     BufInfo_Add(buf, data, sizeof(Vtx), 2, 0x10);
     C3D_DrawArrays(GPU_TRIANGLES, 0, count);
 }
-#define MX (MAP_X + MAP_W / 2)
-#define MY (MAP_Y + MAP_H / 2)
-#define SCALE .41f
-
 void label(float x, float y, float width, float size, u32 color, const char *s, bool center) {
     C2D_Text t;
     C2D_TextParse(&t, text_buf, s);
@@ -827,115 +837,50 @@ void button(int x, int y, int w, int h, const char *s, u32 color, u32 ink) {
     C2D_DrawRectSolid(x, y, .34f, w, h, color);
     label(x + 3, y + (h - 15) * .5f, w - 6, .47f, ink, s, true);
 }
-static void marker(float x, float y, float a, u32 color) {
-    float dx = -sinf(a), dy = -cosf(a);
-    C2D_DrawTriangle(x + dx * 8, y + dy * 8, color, x - dx * 5 + dy * 5, y - dy * 5 - dx * 5, color,
-                     x - dx * 5 - dy * 5, y - dy * 5 + dx * 5, color, .75f);
-}
-static float mapx(float x) {
-    return MX - (x - car.x) * SCALE;
-}
-static float mapy(float z) {
-    return MY - (z - car.z) * SCALE;
-}
-static bool inside(float x, float y) {
-    return x >= MAP_X + 3 && x < MAP_X + MAP_W - 3 && y >= MAP_Y + 3 && y < MAP_Y + MAP_H - 3;
-}
 static void chart(void) {
-    /* World-aligned map cells form a ring. Driving one cell samples
-     * only the entering strip instead of rebuilding all 414 heights. */
-    static struct {
-        int x, z;
-        u32 color;
-    } cache[18][23];
-    static uint32_t seed;
-    static bool valid;
-    bool changed = !valid || seed != world_seed();
-    valid = true;
-    seed = world_seed();
-    int cx = (int)floorf(car.x * (SCALE / 8.f)), cz = (int)floorf(car.z * (SCALE / 8.f));
-    for (int j = 0; j < 18; j++) {
-        int z = cz + 9 - j, row = (z % 18 + 18) % 18;
-        for (int i = 0; i < 23; i++) {
-            int x = cx + 11 - i, col = (x % 23 + 23) % 23;
-            if (changed || cache[row][col].x != x || cache[row][col].z != z) {
-                cache[row][col].x = x;
-                cache[row][col].z = z;
-                float h = world_height((x + .5f) * (8 / SCALE), z * (8 / SCALE));
-                int band = (int)clampf(h / 22, 0, 10);
-                int snow = (int)clampf((h - 240) / 18, 0, 12);
-                cache[row][col].color = h < 0 ? SEA
-                                        : h > 240
-                                            ? hud_rgb(170 + 5 * snow, 171 + 5 * snow, 158 + 6 * snow)
-                                            : hud_rgb(180 - band * 11, 193 - band * 7, 139 - band * 5);
-            }
-            C2D_DrawRectSolid(MAP_X + i * 8, MAP_Y + j * 8, .12f, 8, 8, cache[row][col].color);
+    Bearing b = {.car = &car,
+                 .other = present ? &peer : NULL,
+                 .guest = guest,
+                 .path_x = trail_x,
+                 .path_z = trail_z,
+                 .points = trail_count};
+    b.pinned = route_pin(&b.target);
+    chart_draw(map_open ? page : (AtlasView){car.x, car.z, 4}, map_open, &b);
+}
+
+static void map_input(u32 down, float dt) {
+    circlePosition stick;
+    hidCircleRead(&stick);
+    float step = dt * 48 * page.stride;
+    page.x = clampf(page.x - step * pad_axis(stick.dx, 0), -1e7f, 1e7f);
+    page.z = clampf(page.z + step * pad_axis(stick.dy, 0), -1e7f, 1e7f);
+    if (down & KEY_X) {
+        page.x = car.x;
+        page.z = car.z;
+    }
+    if ((down & (KEY_R | KEY_ZR | KEY_DRIGHT)) && page.stride > 2) page.stride /= 2;
+    if ((down & (KEY_L | KEY_ZL | KEY_DLEFT)) && page.stride < 16) page.stride *= 2;
+    choice = (choice + CRAWL_COUNT + axis(down, KEY_DDOWN, KEY_DUP)) % CRAWL_COUNT;
+    if (tap(7, 31, 306, 120)) choice = (touch_y - 31) / 40;
+    bool back = (down & (KEY_B | KEY_START)) || tap(6, 201, 140, 33);
+    if (!back && !active_trip(&trip.state) && ((down & KEY_A) || tap(151, 201, 163, 33))) {
+        Trailhead dest = trailhead_near(choice, car.z);
+        if (guide_pin.line == choice) {
+            guide_pin.line = -1;
+            toast_set("Trail pin removed.");
+        } else {
+            guide_pin = dest;
+            board.pin = -1;
+            toast_set(choice == CRAWL_PRIMER ? "Down for low. Turn right past Home."
+                      : choice == CRAWL_MESA ? "Down for low. Follow the diamond to the ford."
+                                             : "Down for low. Follow the gold fork uphill.");
         }
+        back = true;
     }
-    for (int j = 0; j < MAP_H - 2; j += 3) {
-        float y = MAP_Y + j, z = car.z + (MY - y) / SCALE;
-        float x = mapx(world_trail(z).x), x1 = mapx(world_trail(z - 3 / SCALE).x);
-        if (x > MAP_X + 2 && x < MAP_X + MAP_W - 2 && x1 > MAP_X + 2 && x1 < MAP_X + MAP_W - 2)
-            C2D_DrawLine(x, y, PAPER, x1, y + 3, PAPER, 3, .28f);
+    if (back) {
+        paused = map_open = false;
+        consumed_keys |= hidKeysHeld() & (KEY_A | KEY_B | KEY_Y | KEY_R | KEY_L);
     }
-    for (int j = 0; j < MAP_H - 2; j += 3) {
-        float y = MAP_Y + j, z = car.z + (MY - y) / SCALE;
-        TrailPoint high = world_pass(z);
-        if (world_trail(z).x - high.x < 3) continue;
-        float x = mapx(high.x), x1 = mapx(world_pass(z - 3 / SCALE).x);
-        if (x > MAP_X + 2 && x < MAP_X + MAP_W - 2 && x1 > MAP_X + 2 && x1 < MAP_X + MAP_W - 2)
-            C2D_DrawLine(x, y, GOLD, x1, y + 3, GOLD, 3, .29f);
-    }
-    /* Leave the ridge to be found from the ground. Show short dashes
-     * nearby so the driver can plan the next turn over a blind crest. */
-    for (int j = 0; j < MAP_H - 2; j += 6) {
-        float y = MAP_Y + j, z = car.z + (MY - y) / SCALE;
-        if (fabsf(z - car.z) > 80) continue;
-        float ridge = world_spur(z).x;
-        if (fabsf(ridge - car.x) > 80 || world_pass(z).x - ridge < 6) continue;
-        float x = mapx(ridge), x1 = mapx(world_spur(z - 3 / SCALE).x);
-        C2D_DrawLine(x, y, RUST, x1, y + 3, RUST, 1.5f, .30f);
-    }
-    float ford = world_ford_z(car.z), fx = mapx(world_river_x(ford)), fy = mapy(ford);
-    if (inside(fx, fy)) {
-        float junction = mapx(world_trail(ford).x);
-        for (float u = fmaxf(fx + 5, MAP_X + 2); u < fminf(junction, MAP_X + MAP_W - 3); u += 5)
-            C2D_DrawRectSolid(u, fy, .38f, 3, 1, PAPER);
-        C2D_DrawRectSolid(fx - 5, fy - 2, .4f, 10, 4, GOLD);
-        float ly = fy < MAP_Y + 18 ? fy + 4 : fy - 15;
-        label(clampf(fx - 14, MAP_X, MAP_X + MAP_W - 34), ly, 34, .37f, INK, "FORD", true);
-    }
-    int first = (int)floorf((car.z - 180 - 24) / 300);
-    for (int i = first; i <= first + 2; i++) {
-        float z = 24 + i * 300, x = mapx(world_trail(z).x - 11), y = mapy(z);
-        if (!inside(x, y)) continue;
-        C2D_DrawRectSolid(x - 3, y - 2, .44f, 6, 6, PAPER);
-        C2D_DrawTriangle(x - 5, y - 2, RUST, x, y - 7, RUST, x + 5, y - 2, RUST, .46f);
-    }
-    for (int i = 0; i < trail_count; i++) {
-        float x = mapx(trail_x[i]), y = mapy(trail_z[i]);
-        if (inside(x, y)) C2D_DrawRectSolid(x - 1, y - 1, .5f, 2, 2, INK);
-    }
-    C2D_DrawRectSolid(MAP_X + 6, MAP_Y + MAP_H - 7, .55f, 41, 2, INK);
-    draw_text(MAP_X + 7, MAP_Y + MAP_H - 21, .36f, INK, "100 m");
-    if (present) {
-        float x = mapx(peer.x), y = mapy(peer.z);
-        float k = fmaxf(1, fmaxf(fabsf(x - MX) / 82, fabsf(y - MY) / 62));
-        marker(MX + (x - MX) / k, MY + (y - MY) / k, peer.yaw,
-               peer.ping ? GOLD
-               : guest   ? RUST
-                         : hud_rgb(6, 72, 137));
-    }
-    Site dest;
-    if (route_pin(&dest)) {
-        float dx = mapx(dest.x) - MX, dy = mapy(dest.z) - MY;
-        float scale = fmaxf(1, fmaxf(fabsf(dx) / 83, fabsf(dy) / 63));
-        float x = MX + dx / scale, y = MY + dy / scale;
-        C2D_DrawCircleSolid(x, y, .59f, 7, INK);
-        C2D_DrawCircleSolid(x, y, .60f, 5, GOLD);
-        C2D_DrawCircleSolid(x, y, .61f, 2, INK);
-    }
-    marker(MX, MY, car.yaw, guest ? hud_rgb(6, 72, 137) : RUST);
 }
 /* The two-column index always uses the same numbers, even before discovery. */
 enum { SLOT_COUNT = 3, CONFIRM_SAVE = 1, CONFIRM_LOAD = 2 };
@@ -1008,7 +953,7 @@ static void slot_input(u32 down) {
             return;
         }
         /* Keep an automatic return point before replacing the live trip. */
-        if (!save_game()) return;
+        if (!save_game(false)) return;
         trip_resume(&trip, &checkpoint, s.seed);
         board.pin = -1;
         book_dirty = true;
@@ -1216,8 +1161,11 @@ static void dashboard(void) {
     static const char *const terrain[] = {"Dirt", "Rock", "Mud", "Sand", "Snow", "Water"};
     snprintf(s, sizeof s, "%s  %s", gear, terrain[car.surface]);
     label(CAMP_X, 50, 70, .44f, RUST, s, false);
+    float rut = fmaxf(fmaxf(car.sink[0], car.sink[1]), fmaxf(car.sink[2], car.sink[3]));
     if (present)
         snprintf(s, sizeof s, "Peer %.0f m", hypotf(car.x - peer.x, car.z - peer.z));
+    else if (rut > .015f)
+        snprintf(s, sizeof s, "Sink %.0f cm", 100 * rut);
     else
         snprintf(s, sizeof s, "%dm  %.1fkm", (int)car.y, car.distance / 1000.f);
     label(CAMP_X, 67, 71, .39f, INK, s, false);
@@ -1266,7 +1214,8 @@ static void dashboard(void) {
     if (car.grime > .2f && car.depth < .08f)
         hint = car.coat == 2 ? "Sand on the paint. A river washes it off."
                              : "Mud on the paint. A river washes it off.";
-    if (world_bog(car.x, car.z) > .4f) hint = "Quicksand. Low range and a steady throttle.";
+    if (world_bog(car.x, car.z) > .4f || car.sink[2] > .05f || car.sink[3] > .05f)
+        hint = "Soft mud. Down for low, Select for steady crawl.";
     if (world_canyon(car.x, car.z) > .35f) hint = "Sandstone canyon. Park at a crate and press A.";
     {
         float ox, oz;
@@ -1292,15 +1241,39 @@ static void dashboard(void) {
             trip_hint(&trip.state, driver(), guest ? 2 : 1, s, sizeof s);
             hint = s;
         } else if (route_pin(&target)) {
-            snprintf(s, sizeof s, "%s    %.0f m", places[board.pin],
-                     hypotf(target.x - car.x, target.z - car.z));
+            const char *name =
+                guide_pin.line >= 0 ? world_crawl_name(guide_pin.line) : places[board.pin];
+            if (guide_pin.line >= 0) {
+                Site start = trailhead_at(guide_pin, 0);
+                const char *via = "Follow the diamond";
+                if (guide_pin.line == CRAWL_MESA) {
+                    if (target.x == world_trail(target.z).x)
+                        via = "Road to ford";
+                    else if (target.z == world_ford_z(start.z - 40))
+                        via = "Cross the ford";
+                    else
+                        via = "Follow the wash";
+                } else if (guide_pin.line == CRAWL_GRANITE)
+                    via = "Gold pass";
+                else if (car.z < 32)
+                    via = "Right past Home";
+                if (car.low)
+                    snprintf(s, sizeof s, "%s  %.0f m   /   %s", name,
+                             hypotf(start.x - car.x, start.z - car.z), via);
+                else
+                    snprintf(s, sizeof s, "%s   /   %s   /   Down for low", name, via);
+            } else
+                snprintf(s, sizeof s, "%s    %.0f m", name, hypotf(target.x - car.x, target.z - car.z));
             hint = s;
         } else if (gas > 0 && fabsf(car.speed) < .7f && car.rock > .05f)
             hint = car.locks ? "Try a new line. Put one tyre on the rock."
                              : "Tap axle diagram to lock the rear.";
         else if (car.distance < 5)
-            hint = "Tap AUTO to lock axles. Red means slip.";
+            hint = "Tap Map + to find the three rock trails.";
     }
+    if (rut > .13f && fabsf(car.speed) < .5f && !car.tipped && !car.winching)
+        hint = drive_modes.crawl ? "Bogged. Reverse out or hold Y to winch."
+                                 : "Spinning. Brake, Down, Select, then hold A.";
     label(7, 180, 306, .46f, INK, toast_t > 0 ? toast : hint, false);
     button(4, 204, 74, 30, "Camera", INK, PAPER);
     button(82, 204, 74, 30, car.lights ? "Lights on" : "Lights", car.lights ? GOLD : INK,
@@ -1317,6 +1290,7 @@ static int spray(Vtx *v, int n) {
         if (car.load[i] > .04f) slip = fmaxf(slip, car.slip[i]);
     if ((slip < .19f && speed < (car.floating ? .35f : 2.5f)) || car.tipped || car.airborne) return n;
     bool water = car.depth > .06f;
+    if (!water && (car.mud[0] + car.mud[1] + car.mud[2] + car.mud[3] > .15f)) return n;
     if (!water && slip < .19f && car.surface == SURF_ROCK) return n;
     bool white = water || car.surface == SURF_SNOW, mud = car.surface == SURF_MUD;
     float sx = sinf(car.yaw), sz = cosf(car.yaw);
@@ -1388,6 +1362,17 @@ static void headlights(float ox, float oz, float daylight) {
     C3D_FVUnifSet(GPU_VERTEX_SHADER, u_lamp_color, 1.15f * power, .93f * power, .62f * power, 0);
 }
 static void render(float dt) {
+    if (map_open) {
+        C2D_Prepare();
+        C2D_TextBufClear(text_buf);
+        C2D_TargetClear(target_top, INK);
+        C2D_SceneBegin(target_top);
+        chart();
+        C2D_TargetClear(target_bot, PAPER);
+        C2D_SceneBegin(target_bot);
+        chart_menu(&car, choice, guide_pin, active_trip(&trip.state));
+        return;
+    }
     if (album_active()) {
         C2D_Prepare();
         C2D_TextBufClear(text_buf);
@@ -1452,9 +1437,10 @@ static void render(float dt) {
         cam_z += (z - cam_z) * k;
         cam_y += (y - cam_y) * k;
         cam_ready = true;
-        for (int i = 1; i <= 5; i++) {
-            float u = i * .2f;
-            float ground = fmaxf(0, world_height(tx + (cam_x - tx) * u, tz + (cam_z - tz) * u)) + .75f;
+        for (int i = 1; i <= 8; i++) {
+            float u = i * .125f;
+            float px = tx + (cam_x - tx) * u, pz = tz + (cam_z - tz) * u;
+            float ground = fmaxf(0, world_height(px, pz) + world_rock_lift(px, pz)) + .75f;
             cam_y = fmaxf(cam_y, ty + (ground - ty) / u);
         }
         heading = atan2f(tx - cam_x, tz - cam_z);
@@ -1508,9 +1494,14 @@ static void render(float dt) {
         C3D_FVUnifSet(GPU_VERTEX_SHADER, u_tint, tr, tg, tb, 1);
         C3D_FVUnifSet(GPU_VERTEX_SHADER, u_fog_range, 18, 1.f / (far_plane - 18), 0, 0);
         headlights(ox, oz, tg);
+        surface_detail(true);
         world_draw(cam_x, cam_z, sinf(heading), cosf(heading), far_plane, anim_t, submit);
+        surface_detail(false);
         Vtx *truck = models + SKY_CAP;
         Vtx *scenery = truck + 3 * MODEL_CAP;
+        Vtx *tracks = scenery + SITE_CAP + WEATHER_CAP;
+        int pieces = ruts_draw(tracks, ox, oz);
+        if (pieces) submit(tracks, pieces);
         int sites = sites_model(scenery, car.x, car.z, anim_t);
         if (sites) {
             submit(scenery, sites);
@@ -1628,7 +1619,7 @@ static void scene_init(void) {
     u_lamp_color = shaderInstanceGetUniformLocation(program.vertexShader, "lampColor");
     Mtx_PerspTilt(&projection, C3D_AngleFromDegrees(52.0f), C3D_AspectRatioTop, 0.27f, 2600.0f, false);
     text_buf = C2D_TextBufNew(2048);
-    models = linearAlloc((SKY_CAP + 3 * MODEL_CAP + WEATHER_CAP + SITE_CAP) * sizeof(Vtx));
+    models = linearAlloc((SKY_CAP + 3 * MODEL_CAP + WEATHER_CAP + SITE_CAP + RUTS_CAP) * sizeof(Vtx));
     if (!models || !text_buf) svcBreak(USERBREAK_PANIC);
 }
 static void camera(void) {
@@ -1672,7 +1663,9 @@ static bool update(float dt) {
     retry_t -= dt;
     car.wetness = weather.wetness;
     car.snow = weather.snow;
-    if (board.open)
+    if (map_open)
+        map_input(down, dt);
+    else if (board.open)
         handle_board(down, dt);
     else if (album_active())
         album_input(down, dt);
@@ -1706,7 +1699,7 @@ static bool update(float dt) {
         if ((down & (KEY_A | KEY_START | KEY_B)) || tap(8, 200, 149, 34))
             paused = false;
         else if ((down & KEY_X) || tap(163, 200, 149, 34)) {
-            if (quit_warning || save_game()) return false;
+            if (quit_warning || save_game(true)) return false;
             quit_warning = true;
         } else if (down & KEY_SELECT)
             diagnostics = !diagnostics;
@@ -1759,10 +1752,25 @@ static bool update(float dt) {
     } else if (down & KEY_START) {
         paused = true;
         toast_t = 0;
+    } else if (!meet && tap(MAP_X, MAP_Y, MAP_W, MAP_H)) {
+        map_open = paused = true;
+        page = (AtlasView){car.x, car.z, 2};
+        float best = INFINITY;
+        for (int i = 0; i < CRAWL_COUNT; i++) {
+            Site p = trailhead_at(trailhead_near(i, car.z), 0);
+            float distance = hypotf(car.x - p.x, car.z - p.z);
+            if (distance < best) {
+                choice = i;
+                best = distance;
+            }
+        }
+        if (guide_pin.line >= 0) choice = guide_pin.line;
+        toast_t = 0;
     } else if (tap(4, 204, 74, 30))
         camera();
     else if (!meet) {
         drive(dt, down);
+        ruts_step(&car, dt);
         {
             int phase = day_phase(time_of_day);
             if (!guest) time_of_day = advance_day(time_of_day, dt);
@@ -1773,7 +1781,7 @@ static bool update(float dt) {
         }
         autosave_t += dt;
         if (autosave_t > 20) {
-            save_game();
+            save_game(false);
             autosave_t = 0;
         }
     }
@@ -1797,6 +1805,9 @@ int main(void) {
     APT_CheckNew3DS(&new_hw);
     if (new_hw) osSetSpeedupEnable(true);
     scene_init();
+    if (!chart_init()) svcBreak(USERBREAK_PANIC);
+    pigment(&grit, false);
+    pigment(&beds, true);
     if (guide_load(GUIDE_PATH, &guide)) {
         for (int i = 0; i < ANIMAL_KINDS; i++)
             if (guide.entry[i].photos) {
@@ -1816,10 +1827,12 @@ int main(void) {
         park(&car, 0, 0, 0);
         reset_view();
     }
-    load_parts();
+    if (!parts_load(PARTS_PATH, &saved_parts)) toast_set("Check the SD card. Upgrade read failed.");
+    car.parts = saved_parts;
     weather = weather_at(time_of_day, car.y, world_seed());
     sound_start();
-    if (!active_trip(&trip.state)) toast_set(DRIVE_HINT);
+    if (!active_trip(&trip.state) && toast_t <= 0)
+        toast_set("A gas   B brake    Tap Map + for rock trails");
     u64 prev = svcGetSystemTick();
     bool running = true;
     while (aptMainLoop()) {
@@ -1840,18 +1853,22 @@ int main(void) {
         running = update(dt);
         if (running) {
             world_update(car.x, car.z);
+            if (!meet && !car.airborne && survey_visit(car.x, car.z)) atlas_reveal(car.x, car.z);
             if (!paused && !meet && !album_active()) world_wildlife_step(dt, car.speed);
             render(dt);
         }
         C3D_FrameEnd(0);
         if (!running) break;
     }
-    if (running) save_game();
+    if (running) save_game(false);
     net_close();
     sound_stop();
     C3D_FrameBegin(C3D_FRAME_SYNCDRAW);
     album_close();
     world_free();
+    chart_free();
+    C3D_TexDelete(&grit);
+    C3D_TexDelete(&beds);
     linearFree(models);
     C3D_FrameEnd(0);
     C2D_TextBufDelete(text_buf);

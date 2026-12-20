@@ -17,7 +17,11 @@ static void inspect(const Vtx *data, int n) {
         Vtx a = data[k];
         assert(isfinite(a.x + a.y + a.z + a.r + a.g + a.b + a.a));
         assert(fabsf(a.x) < 6000 && fabsf(a.z) < 6000);
-        assert(a.g >= 0 && a.r >= 0 && a.b >= 0 && a.a == 1);
+        assert(a.g >= 0 && a.r >= 0 && a.b >= 0);
+        /* Only sandstone can have a bedding weight in the fourth channel. */
+        assert(a.a >= 0 && a.a <= 1);
+        if (a.a < 1)
+            assert(world_redrock(a.x + world_origin_x(), a.z + world_origin_z()) > 0);
     }
     vertices += n;
     draws++;

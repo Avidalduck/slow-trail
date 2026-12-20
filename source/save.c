@@ -1,9 +1,12 @@
+#define _POSIX_C_SOURCE 200809L
 #include "save.h"
 #include "rig.h"
 #include "journey.h"
 #include <stdio.h>
 #include <string.h>
 #include <math.h>
+#include <errno.h>
+#include <unistd.h>
 
 #define MAGIC 0x534c5452u
 #define VERSION 2u
@@ -139,6 +142,82 @@ bool save_write(const char *path, const SaveData *data) {
     Record r = {.drive = *data};
     return commit_record(path, &r, sizeof *data);
 }
+
+/* Keep the original 12-byte parts.bin, including the three reserved zeros. */
+typedef struct {
+    uint32_t magic;
+    uint8_t bits, reserved[3];
+    uint32_t sum;
+} PartsSave;
+_Static_assert(sizeof(PartsSave) == 12, "Canyon fittings save layout");
+enum { ALL_PARTS = PART_LIGHT | PART_PAINT | PART_SNORKEL, MISSING = -1, DAMAGED = -2, IO_ERROR = -3 };
+static PartsSave parts_record(uint8_t bits) {
+    uint32_t magic = 0x54524150u;
+    return (PartsSave){.magic = magic, .bits = bits, .sum = magic ^ (0xA5C3u * bits) ^ 0x534C5452u};
+}
+static int read_parts(const char *path) {
+    errno = 0;
+    FILE *file = fopen(path, "rb");
+    if (!file) return errno == ENOENT ? MISSING : IO_ERROR;
+    PartsSave rec;
+    bool complete = fread(&rec, 1, sizeof rec, file) == sizeof rec;
+    bool extra = complete && fgetc(file) != EOF;
+    bool error = ferror(file) || (!extra && !feof(file));
+    if (fclose(file) || error) return IO_ERROR;
+    if (!complete || extra || (rec.bits & ~ALL_PARTS)) return DAMAGED;
+    PartsSave expected = parts_record(rec.bits);
+    return memcmp(&rec, &expected, sizeof rec) ? DAMAGED : rec.bits;
+}
+static bool write_parts(const char *path, uint8_t bits) {
+    PartsSave rec = parts_record(bits);
+    FILE *file = fopen(path, "wb");
+    if (!file) return false;
+    bool ok = fwrite(&rec, 1, sizeof rec, file) == sizeof rec && !fflush(file) && !ferror(file) &&
+              !fsync(fileno(file));
+    if (fclose(file) || !ok) return false;
+    return read_parts(path) == bits;
+}
+static bool sync_parts(const char *path, uint8_t *bits, bool save) {
+    if (!path || !*path || strlen(path) > 180 || (*bits & ~ALL_PARTS)) return false;
+    char bak[192], temp[192];
+    snprintf(bak, sizeof bak, "%s.bak", path);
+    snprintf(temp, sizeof temp, "%s.tmp", path);
+    const char *files[] = {bak, path, temp};
+    int old[3], have[3];
+    bool fresh = true, readable = true, found = false;
+    for (int i = 0; i < 3; ++i) {
+        old[i] = read_parts(files[i]);
+        fresh &= old[i] == MISSING;
+        readable &= old[i] != IO_ERROR;
+        found |= old[i] >= 0;
+        have[i] = old[i] >= 0 ? old[i] : 0;
+        *bits |= have[i];
+    }
+    /* A read error may hide a fitting. Do not truncate any file this time. */
+    if (!readable) return false;
+    if (!save) return fresh || found;
+
+    /* libctru can delete a rename target before retrying. Instead, flush
+     * and verify a complete copy in a file with no unique discoveries.
+     * Usually this is .bak. A stranded legacy .tmp can also hold progress. */
+    int first = 0;
+    while (first < 3 && (have[first] & ~(have[(first + 1) % 3] | have[(first + 2) % 3])))
+        ++first;
+    if (first == 3) return true; /* Three unique fittings on disk. Nothing left to add. */
+    if (old[first] != *bits && !write_parts(files[first], *bits)) return false;
+    for (int i = 0; i < 2; ++i)
+        if (i != first && old[i] != *bits && !write_parts(files[i], *bits)) return false;
+    if (old[2] != MISSING || first == 2) remove(temp);
+    return true;
+}
+bool parts_load(const char *path, uint8_t *bits) {
+    *bits = 0;
+    return sync_parts(path, bits, false);
+}
+bool parts_save(const char *path, uint8_t *bits) {
+    return sync_parts(path, bits, true);
+}
+
 bool guide_load(const char *path, Guide *out) {
     Record r;
     if (!read_backup(path, &r, sizeof *out)) return false;

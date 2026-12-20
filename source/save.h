@@ -17,6 +17,12 @@ bool save_lights(const SaveData *s);
 bool save_write(const char *path, const SaveData *data);
 bool save_load(const char *path, SaveData *out);
 
+/* Canyon fittings only accumulate. Load returns all recoverable bits even on
+ * I/O trouble. No files is a clean first run. Save merges the SD copies back
+ * into *bits before writing. Retry a failed save with these bits intact. */
+bool parts_load(const char *path, uint8_t *bits);
+bool parts_save(const char *path, uint8_t *bits);
+
 /* Per-handheld collection survives guest sessions and solo save upgrades.
  * Slot numbers are stable. Leave room for additional species. */
 #define GUIDE_SLOTS 32

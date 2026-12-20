@@ -282,3 +282,39 @@ bool world_reserved(float x, float z) {
     (void)z;
     return false;
 }
+/* Keep special districts outside the dry pad, even when the production
+ * tile builder asks for a rock line, a wash or the nearest route. */
+TrailPoint world_spur(float z) {
+    return world_trail(z);
+}
+int world_pocket_near(float z) {
+    (void)z;
+    return 0;
+}
+float world_mesa_x(int pocket, float offset) {
+    (void)pocket;
+    return world_trail(offset).x;
+}
+TrailPoint world_mesa_line(int pocket, float offset) {
+    (void)pocket;
+    return world_trail(offset);
+}
+float world_fan_z(int district) {
+    (void)district;
+    return 5000;
+}
+float world_canyon(float x, float z) {
+    (void)x;
+    (void)z;
+    return 0;
+}
+float world_redrock(float x, float z) {
+    (void)x;
+    (void)z;
+    return 0;
+}
+float world_bog(float x, float z) {
+    (void)x;
+    (void)z;
+    return 0;
+}
