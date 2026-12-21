@@ -189,6 +189,29 @@ bool recover(Truck *t) {
     return on_trail(t, t->x, t->z, t->z, 6, empty, NULL);
 }
 
+bool rally_cabin(Truck *t, int index, int self, const NetPose *peers[NET_PLAYERS + 1],
+                 const Site *wreck) {
+    if (!t || index < 0 || index >= world_cabin_count()) return false;
+    float x, z;
+    world_cabin_at(index, &x, &z);
+    /* Aim for the pullout, not the building. Resolve the spot against
+     * loaded scenery and the same slot grid as Meet before moving. */
+    Truck next = *t;
+    next.x = world_trail(z).x;
+    next.z = z;
+    const NetPose *empty[NET_PLAYERS + 1] = {0};
+    bool ok = self ? rally_park(&next, self, peers, 0, wreck)
+                   : on_trail(&next, next.x, z, z, 6, empty, wreck);
+    /* A fallback beyond the loaded pullout would leave the driver out
+     * of sight of the cabin. Keep the starting position in that case. */
+    if (!ok || hypotf(next.x - x, next.z - z) > 42) {
+        world_warm(t->x, t->z);
+        return false;
+    }
+    *t = next;
+    return true;
+}
+
 bool rally_park(Truck *t, int self, const NetPose *peers[NET_PLAYERS + 1], int target,
                 const Site *wreck) {
     if (!t || !peers || self < 1 || self > NET_PLAYERS || target < 0 || target > NET_PLAYERS ||

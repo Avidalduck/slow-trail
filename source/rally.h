@@ -15,6 +15,10 @@ bool resume_nearby(Truck *t, bool below);
 // Road placement for cabin travel and saves obstructed by changed terrain.
 bool recover(Truck *t);
 
+/* The index belongs to the current world's saved list. Use seat 0 for solo. */
+bool rally_cabin(Truck *t, int index, int self, const NetPose *peers[NET_PLAYERS + 1],
+                 const Site *wreck);
+
 // Park near a chosen driver. With target zero, select a road parking
 // position reserved for this slot, even on simultaneous cabin trips.
 bool rally_park(Truck *t, int self, const NetPose *peers[NET_PLAYERS + 1], int target,

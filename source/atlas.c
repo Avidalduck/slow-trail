@@ -2,7 +2,54 @@
 #include "survey.h"
 #include "surface.h"
 #include <math.h>
+#include <stdio.h>
 #include <string.h>
+
+int cabin_rows(CabinRow *rows, int limit, float x, float z) {
+    int n = 0;
+    for (int i = 0; i < world_cabin_count(); ++i) {
+        CabinRow row = {.index = i};
+        world_cabin_at(i, &row.x, &row.z);
+        row.dist = hypotf(row.x - x, row.z - z);
+        int k = 0;
+        while (k < n && rows[k].dist < row.dist) ++k;
+        if (k >= limit) continue;
+        if (n < limit) ++n;
+        for (int j = n - 1; j > k; --j) rows[j] = rows[j - 1];
+        rows[k] = row;
+    }
+    return n;
+}
+
+void cabin_name(char name[12], float z) {
+    int id = (int)roundf((z - 24) / 300);
+    if (!id) strcpy(name, "Home");
+    else snprintf(name, 12, "%c%02d", id < 0 ? 'S' : 'N', id < 0 ? -id : id);
+}
+
+void cabin_map_open(CabinMap *map, AtlasView view) {
+    map->count = cabin_rows(map->rows, MAX_CABINS, view.x, view.z);
+    map->selected = 0;
+    map->view = view;
+    cabin_select(map, 0, 0, 0);
+}
+
+void cabin_select(CabinMap *map, int step, int page, int tapped) {
+    if (!map->count) return;
+    int i = map->selected, group = i / CABINS_PER_PAGE;
+    int pages = (map->count + CABINS_PER_PAGE - 1) / CABINS_PER_PAGE;
+    if (tapped >= 0) {
+        i = group * CABINS_PER_PAGE + tapped;
+        if (tapped >= CABINS_PER_PAGE || i >= map->count) return;
+    } else if (page) {
+        i = ((group + page + pages) % pages) * CABINS_PER_PAGE;
+    } else {
+        i = (i + step + map->count) % map->count;
+    }
+    map->selected = i;
+    map->view.x = map->rows[i].x;
+    map->view.z = map->rows[i].z;
+}
 
 /* Fog is continuous. Road and river classes are sampled independently.
  * A few hundred terrain queries populate a new view. Moving one tile

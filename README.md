@@ -6,7 +6,15 @@ An off-road game for New Nintendo 3DS, New Nintendo 3DS XL and New Nintendo 2DS 
 
 Back up `/3ds/slowtrail/` on the SD card before updating. Extract `Slow-Trail.zip` and merge its `3ds` folder into the card root. Open `/3ds/slow-trail/slow-trail.3dsx` through the Homebrew Launcher. [PLAY.txt](PLAY.txt) includes the full control list, rescue instructions and save locations.
 
-**Updating to Boulder Country 10.0** — Back up your saves and install 10.0 on every handheld. Look for **Boulders / 10.0** at startup. Seeds, checkpoints, photos and discoveries carry over. The mountains have changed. If a rock now occupies your parking spot, loading looks for stable ground nearby before trying the nearest trail.
+**Updating to Cabin Return 10.1** — Look for **Cabins / 10.1** at startup. Your existing saves and cabin discoveries carry over. This update keeps the 10.0 terrain and wireless protocol.
+
+### Respawn at a cabin
+
+Tap **Map + → Cabins** or press **Y** on the open map. The list starts with the closest cabin. Tap a row or press **Up / Down** to preview its gold house on the top screen. Use **Prev / Next** or **Left / Right** for more cabins. Press **X** to find the selected cabin again after panning.
+
+Press **A** or tap **Respawn** to park on the road beside that cabin. **B** closes the map without moving. You keep your truck, equipment and trip. Fast travel restarts the clean driving challenge. In local play only your truck moves.
+
+Each world remembers Home and up to 31 other cabins. Driving within 13 m adds a cabin to the list. You can still tap one of the three closest camps on the dashboard. To rest, stop at the cabin, hold **B** and tap **A**. The host controls rest for the convoy.
 
 ### Find the boulder climb
 
@@ -137,7 +145,7 @@ Wildlife has a size-dependent contact volume. Speed relative to the truck contro
 
 ### Local wireless for two to four
 
-Install **10.0 on every console** and enable local wireless. Guests use the host’s terrain type and seed. Earlier builds generate different mountains and cannot join. Each system needs a copy of the game.
+Use **10.1** for cabin respawns from the map and enable local wireless. Guests use the host’s terrain type and seed. Version 10.0 can join. Older versions generate different mountains and cannot join. Each system needs a copy of the game.
 
 1. On one system press **Start then Y** to host as P1. Each of the other systems presses **Start then R** to join. Join scans once for the first compatible open room. Retry if the scan misses it. Start with one host nearby.
 2. Check the player count in the top strip of the dashboard. Match the truck paint to the numbered map markers. P1 is orange, P2 blue, P3 green and P4 purple. A driver keeps their number if someone else leaves. The host sets the clock and can rest at a cabin with B held and a tap of A.
@@ -261,6 +269,7 @@ Contact and towing stop when a sample is more than 250 ms old. A truck disappear
 | `test_drops` | Gravity, 4WD, cliff landings, drag brake, water, obstacle escape, rollover and X recovery |
 | `test_recovery` | Canyon rollovers, repeat resets, driving away and simultaneous four-player recovery across multiple seeds and canyons |
 | `test_fleet` | Four-truck impacts and pileups, different radio delays, two concurrent cables, competing rescuers and rejoining |
+| `test_cabins` | Distance sorting, all 32 saved destinations, paging and partial pages, solo respawns in three worlds and four simultaneous arrivals |
 | `test_rally` | Simultaneous cabin jumps, repeat resets, staggered and simultaneous arrivals, obstacles and missing targets |
 | `test_convoy` | 60 paired collision and clearance checks, peer wheels, 36 boulder rescues, river towing and release |
 | `test_boulders` | Rock silhouettes and coverage, both sides of each fork in all three climates, stable loading at six old parking spots |
@@ -278,7 +287,7 @@ Contact and towing stop when a sample is more than 250 ms old. A truck disappear
 
 ## Handheld acceptance run
 
-1. Back up the SD save directories. Launch 10.0 from Homebrew on New 3DS and New 2DS XL with fresh and existing saves. On a fresh card create all three worlds, drive, take a photo and use Start then L between them. Relaunch, check the three positions and open the separate albums and checkpoints. Verify an earlier drive resumes in Pine Valley. Use Start then Select to check the session peak, longest stage, slowest autosave, GPU time, command buffer usage, triangles, tiles and free linear memory. Compare solo to a full room in the same spot.
+1. Back up the SD save directories. Launch 10.1 from Homebrew on New 3DS and New 2DS XL with fresh and existing saves. On a fresh card create all three worlds, drive, take a photo and use Start then L between them. Relaunch, check the three positions and open the separate albums and checkpoints. Verify an earlier drive resumes in Pine Valley. Use Start then Select to check the session peak, longest stage, slowest autosave, GPU time, command buffer usage, triangles, tiles and free linear memory. Compare solo to a full room in the same spot.
 2. Try Join without a host. Host one room and add guests one at a time until all show 4/4. Compare markers, truck colours, shared sky and landmarks. Have P1 rest at a cabin while P4 browses photos. Compare clocks after closing the roll. Confirm the clock stops while P1 pauses. Watch each truck steer, reverse, crawl over a rock and toggle lights.
 3. Try a push, a glancing impact and two rescues simultaneously, including a guest pulling a guest. Compete for one target. Brake, pause, reset and tap Meet during separate pulls. Verify releases. Choose different trucks with Meet, then send everyone to Home at once. Check there are four distinct parking spots. In Redrock Canyon, roll a truck near the arch and tap Reset. Press X together by Red Steps. Verify all four trucks remain in the canyon, separated and upright. Save and resume there.
 4. Separate by more than 125 m. Check the map, horn and Meet. Disconnect P2 mid-tow. Check that P3 and P4 can still play. Rejoin, check for stale cables or badges, then close the host. Verify each solo save. Save a guest checkpoint, leave, load it and check settings and field guide after restarting.
@@ -287,7 +296,8 @@ Contact and towing stop when a sample is more than 250 ms old. A truck disappear
 7. Follow the diamond from Home, try all four climbs and check the trailhead labels. In Redrock drive both forks of Marble Pass. Float under the central arches, save, reload and check that the truck is still afloat. Try Meet near a wall. Pan and zoom over the ford. Collect a fitting, quit, restart and verify the map and truck. Watch the riverbank tracks during a turn into wet mud, reverse and return to the road.
 8. Start in Frost, take a moving convoy photo with Y and check all four trucks stay visible during the save. Toggle Start → ZL, relaunch and verify the pad direction. Compare the local award pages in each world.
 9. On the gold pass take opposite sides of both towers with a second truck. Check the split lines on the zoomed map and rejoin above each outcrop. Cross from the saddle to the rust ridge, save on a block and resume. Check distant silhouettes and frame time on the way down.
-10. Record the handheld models, versions, route, worst frame times and any repeatable hitch. Physical radio, audio and frame pacing still require a handheld run.
+10. Open Map + with five or more cabins. Select a cabin on the next page. Cancel and verify the truck stayed put. Try again, confirm the named destination, then save and reopen the world. Check that the truck and camps match. Repeat with all four drivers choosing one cabin.
+11. Record the handheld models, versions, route, worst frame times and any repeatable hitch. Physical radio, audio and frame pacing still require a handheld run.
 
 ## Technical references
 

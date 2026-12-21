@@ -50,9 +50,6 @@
 #define CAMP_H 23
 #define DRIVE_HINT "A gas   B brake   Up high   Down low   X reset"
 
-typedef struct {
-    float x, z, dist;
-} CabinRow;
 static const WorldFiles *files;
 static uint32_t home_seed;
 static bool change_world;
@@ -98,6 +95,8 @@ static bool map_open, have_atlas;
 static uint32_t atlas_seed;
 static int choice;
 static AtlasView page;
+static CabinMap cabins;
+static bool cabin_tab;
 static Trailhead guide_pin = {-1, 0};
 static char toast[96];
 static PhotoFrame snap, live;
@@ -528,16 +527,22 @@ static bool park_clear(Truck *next, int target) {
     Site wreck;
     return rally_park(next, net_slot(), contact, target, rescue_site(&wreck));
 }
-static bool move_to_road(Truck next) {
-    bool found = net_active() ? park_clear(&next, 0) : recover(&next);
-    if (!found) {
-        world_warm(car.x, car.z);
-        toast_set("No clear spot. Try another camp.");
-        return false;
+static void return_to_cabin(const CabinRow *row) {
+    Site wreck;
+    if (!rally_cabin(&car, row->index, net_active() ? net_slot() : 0, contact, rescue_site(&wreck))) {
+        toast_set("No clear spot. Try another cabin.");
+        return;
     }
-    car = next;
     reset_view();
-    return true;
+    rescue_latched = false;
+    trip.input &= ~ACTION_PULL;
+    float x, z;
+    by_camp = world_touch_cabin(car.x, car.z, 13, &x, &z);
+    char name[12], msg[48];
+    cabin_name(name, row->z);
+    snprintf(msg, sizeof msg, "Parked by %s.", name);
+    toast_set(msg);
+    autosave_t = 21;
 }
 static void reset_truck(void) {
     Site wreck;
@@ -674,23 +679,6 @@ static void meet_input(u32 down) {
         regroup(selection);
     }
 }
-static int camps(CabinRow rows[3]) {
-    int n = 0;
-    for (int i = 0; i < world_cabin_count(); i++) {
-        float x, z;
-        world_cabin_at(i, &x, &z);
-        CabinRow a = {x, z, hypotf(x - car.x, z - car.z)};
-        int k = 0;
-        while (k < n && rows[k].dist < a.dist)
-            k++;
-        if (k == 3) continue;
-        if (n < 3) n++;
-        for (int j = n - 1; j > k; j--)
-            rows[j] = rows[j - 1];
-        rows[k] = a;
-    }
-    return n;
-}
 static void drive(float dt, u32 down) {
     u32 held = hidKeysHeld() & ~consumed_keys;
     circlePosition pad, c;
@@ -739,13 +727,8 @@ static void drive(float dt, u32 down) {
     if (tap(CAMP_X, CAMP_Y, 117, CAMP_H * 3)) {
         CabinRow rows[3];
         int k = (touch_y - CAMP_Y) / CAMP_H;
-        if (k < camps(rows)) {
-            TrailPoint road = world_trail(rows[k].z);
-            Truck next = car;
-            park(&next, road.x, rows[k].z, atanf(road.dx_dz));
-            if (!move_to_road(next)) return;
-            toast_set("Parked by the cabin.");
-            autosave_t = 20;
+        if (k < cabin_rows(rows, 3, car.x, car.z)) {
+            return_to_cabin(&rows[k]);
             return;
         }
     }
@@ -772,7 +755,7 @@ static void drive(float dt, u32 down) {
     if (cabin) {
         int count = world_cabin_count();
         world_remember_cabin(x, z);
-        if (world_cabin_count() > count) toast_set("Cabin found. Tap its name to return.");
+        if (world_cabin_count() > count) toast_set("Cabin found. Return via Map + or Camps.");
         if ((down & KEY_A) && (held & KEY_B) && fabsf(car.speed) < .25f) {
             /* Keep braking if A is released first. Ignore gas if B is released first. */
             consumed_keys |= held & (KEY_A | KEY_Y);
@@ -1070,25 +1053,54 @@ static void chart(void) {
                  .path_z = trail_z,
                  .points = trail_count};
     b.pinned = route_pin(&b.target);
-    chart_draw(map_open ? page : (AtlasView){car.x, car.z, 4}, map_open, &b);
+    AtlasView view = map_open ? page : (AtlasView){car.x, car.z, 4};
+    if (map_open && cabin_tab && cabins.count) {
+        view = cabins.view;
+        b.cabin = &cabins.rows[cabins.selected];
+    }
+    chart_draw(view, map_open, &b);
 }
 
 static void map_input(u32 down, float dt) {
+    bool back = (down & (KEY_B | KEY_START)) || tap(6, 201, 140, 33);
+    bool accept = (down & KEY_A) || tap(151, 201, 163, 33);
+    if (!back && ((down & KEY_Y) || tap(0, 0, 320, 26))) {
+        cabin_tab = (down & KEY_Y) ? !cabin_tab : touch_x >= 160;
+        return;
+    }
+    AtlasView *view = cabin_tab ? &cabins.view : &page;
     circlePosition stick;
     hidCircleRead(&stick);
-    float step = dt * 48 * page.stride;
-    page.x = clampf(page.x - step * pad_axis(stick.dx, 0), -1e7f, 1e7f);
-    page.z = clampf(page.z + step * pad_axis(stick.dy, 0), -1e7f, 1e7f);
-    if (down & KEY_X) {
-        page.x = car.x;
-        page.z = car.z;
+    float step = dt * 48 * view->stride;
+    view->x = clampf(view->x - step * pad_axis(stick.dx, 0), -1e7f, 1e7f);
+    view->z = clampf(view->z + step * pad_axis(stick.dy, 0), -1e7f, 1e7f);
+    u32 zoom_in = KEY_R | KEY_ZR | (cabin_tab ? 0 : KEY_DRIGHT);
+    u32 zoom_out = KEY_L | KEY_ZL | (cabin_tab ? 0 : KEY_DLEFT);
+    if ((down & zoom_in) && view->stride > 2) view->stride /= 2;
+    if ((down & zoom_out) && view->stride < 16) view->stride *= 2;
+    int move = axis(down, KEY_DDOWN, KEY_DUP);
+    int row = tap(7, 28, 306, 124) ? (touch_y - 28) / 31 : -1;
+    if (cabin_tab) {
+        int turn = 0;
+        if (cabins.count > CABINS_PER_PAGE) {
+            turn = axis(down, KEY_DRIGHT, KEY_DLEFT);
+            if (tap(7, 157, 68, 37)) turn = -1;
+            if (tap(245, 157, 68, 37)) turn = 1;
+        }
+        if (move || turn || row >= 0 || (down & KEY_X))
+            cabin_select(&cabins, move, turn, row);
+        else if (!back && accept && cabins.count) {
+            return_to_cabin(&cabins.rows[cabins.selected]);
+            back = true;
+        }
+    } else {
+        if (down & KEY_X) {
+            page.x = car.x;
+            page.z = car.z;
+        }
+        choice = row >= 0 ? row : (choice + TRAIL_COUNT + move) % TRAIL_COUNT;
     }
-    if ((down & (KEY_R | KEY_ZR | KEY_DRIGHT)) && page.stride > 2) page.stride /= 2;
-    if ((down & (KEY_L | KEY_ZL | KEY_DLEFT)) && page.stride < 16) page.stride *= 2;
-    choice = (choice + TRAIL_COUNT + axis(down, KEY_DDOWN, KEY_DUP)) % TRAIL_COUNT;
-    if (tap(7, 28, 306, 124)) choice = (touch_y - 28) / 31;
-    bool back = (down & (KEY_B | KEY_START)) || tap(6, 201, 140, 33);
-    if (!back && !active_trip(&trip.state) && ((down & KEY_A) || tap(151, 201, 163, 33))) {
+    if (!cabin_tab && !back && !active_trip(&trip.state) && accept) {
         Trailhead dest = trailhead_near(choice, car.z);
         if (guide_pin.line == choice) {
             guide_pin.line = -1;
@@ -1523,13 +1535,11 @@ static void dashboard(void) {
     snprintf(s, sizeof s, "CAMPS %d   %s", world_cabin_count(), car.drag ? "HOLD" : "FREE");
     label(CAMP_X, 87, 117, .4f, INK, s, false);
     CabinRow rows[3];
-    int count = camps(rows);
+    int count = cabin_rows(rows, 3, car.x, car.z);
     for (int i = 0; i < count; i++) {
-        int id = (int)roundf((rows[i].z - 24) / 300);
-        if (id == 0)
-            snprintf(s, sizeof s, "Home   %.0f m", rows[i].dist);
-        else
-            snprintf(s, sizeof s, "%c%02d   %.0f m", id < 0 ? 'S' : 'N', abs(id), rows[i].dist);
+        char name[12];
+        cabin_name(name, rows[i].z);
+        snprintf(s, sizeof s, "%s   %.0f m", name, rows[i].dist);
         button(CAMP_X, CAMP_Y + i * CAMP_H, 117, CAMP_H - 2, s, HAZE, INK);
     }
     const char *hint = DRIVE_HINT;
@@ -1738,7 +1748,7 @@ static void render(float dt) {
         chart();
         C2D_TargetClear(target_bot, PAPER);
         C2D_SceneBegin(target_bot);
-        chart_menu(&car, choice, guide_pin, active_trip(&trip.state));
+        chart_menu(&car, choice, guide_pin, active_trip(&trip.state), cabin_tab ? &cabins : NULL);
         return;
     }
     if (album_active()) {
@@ -2254,6 +2264,8 @@ static bool update(float dt) {
     } else if (!meet && tap(MAP_X, MAP_Y, MAP_W, MAP_H)) {
         map_open = paused = true;
         page = (AtlasView){car.x, car.z, 2};
+        cabin_tab = false;
+        cabin_map_open(&cabins, page);
         float best = INFINITY;
         for (int i = 0; i < TRAIL_COUNT; i++) {
             Site p = trailhead_at(trailhead_near(i, car.z), 0);
@@ -2313,7 +2325,7 @@ static void loading(const char *stage) {
     C2D_DrawTriangle(150, 96, GOLD, 184, 49, GOLD, 220, 96, GOLD, .44f);
     C2D_DrawTriangle(186, 96, PAPER, 217, 61, PAPER, 251, 96, PAPER, .45f);
     label(0, 110, 400, .95f, PAPER, "SLOW TRAIL", true);
-    label(0, 149, 400, .48f, GOLD, "BOULDER COUNTRY   /   10.0", true);
+    label(0, 149, 400, .48f, GOLD, "CABIN RETURN   /   10.1", true);
     C2D_TargetClear(target_bot, PAPER);
     C2D_SceneBegin(target_bot);
     label(0, 103, 320, .56f, INK, stage, true);

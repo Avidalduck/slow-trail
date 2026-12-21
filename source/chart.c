@@ -102,6 +102,12 @@ static void place_name(float x, float y, const char *name, const Bearing *driver
     C2D_DrawRectSolid(x - 51, label_y, .5f, 102, 18, INK);
     label(x - 50, label_y + 2, 100, .45f, PAPER, name, true);
 }
+static void cabin_icon(float x, float y, float depth, u32 roof) {
+    C2D_DrawRectSolid(x - 6, y - 3, depth, 12, 10, INK);
+    C2D_DrawRectSolid(x - 4, y - 3, depth + .01f, 8, 8, PAPER);
+    C2D_DrawRectSolid(x - 1, y + 1, depth + .02f, 3, 5, INK);
+    C2D_DrawTriangle(x - 8, y - 2, roof, x, y - 9, roof, x + 8, y - 2, roof, depth + .03f);
+}
 static void features(const Bearing *driver) {
     float half = half_h / scale;
     int first = (int)floorf((eye.z - half - 24) / 300);
@@ -109,9 +115,7 @@ static void features(const Bearing *driver) {
         float z = 24 + i * 300.f, x = world_trail(z).x - 11;
         float px = xat(x), py = yat(z);
         if (!inside(px, py, 8) || survey_light(x, z) < .73f) continue;
-        C2D_DrawRectSolid(px - 5, py - 3, .4f, 10, 8, INK);
-        C2D_DrawRectSolid(px - 3, py - 3, .42f, 6, 7, PAPER);
-        C2D_DrawTriangle(px - 7, py - 2, RUST, px, py - 9, RUST, px + 7, py - 2, RUST, .44f);
+        cabin_icon(px, py, .40f, RUST);
     }
     /* In the field, only hint at sites on the edge of explored land. */
     int district = (int)floorf((eye.z + 350) / 3600);
@@ -262,9 +266,30 @@ void chart_draw(AtlasView view, bool big, const Bearing *b) {
     label(mx - half_w + 6, my + half_h - 24, metres * scale, .39f, PAPER, text, true);
     if (big) {
         C2D_DrawRectSolid(5, 5, .57f, 130, 22, INK);
-        label(9, 8, 122, .46f, GOLD, biome_name(b->car->x, b->car->z), false);
-        C2D_DrawRectSolid(207, 214, .57f, 188, 21, INK);
-        label(210, 217, 182, .4f, PAPER, "Gold   Pass     Rust   Crawl", true);
+        const CabinRow *c = b->cabin;
+        const char *area = c ? biome_name(c->x, c->z) : biome_name(b->car->x, b->car->z);
+        label(9, 8, 122, .46f, GOLD, area, false);
+        C2D_DrawRectSolid(306, 5, .57f, 89, 22, INK);
+        label(309, 8, 83, .42f, PAPER, "L / R   Zoom", true);
+        if (c) {
+            /* A saved destination can be off the currently revealed paper.
+             * Show its actual position without revealing any more terrain. */
+            float px = xat(c->x), py = yat(c->z);
+            if (inside(px, py, 16)) {
+                C2D_DrawCircleSolid(px, py, .68f, 15, INK);
+                C2D_DrawCircleSolid(px, py, .69f, 13, GOLD);
+                C2D_DrawCircleSolid(px, py, .70f, 11, INK);
+                cabin_icon(px, py, .71f, GOLD);
+            }
+            char name[12];
+            cabin_name(name, c->z);
+            snprintf(text, sizeof text, "Cabin   %s", name);
+            C2D_DrawRectSolid(132, 211, .57f, 136, 24, INK);
+            label(136, 215, 128, .48f, GOLD, text, true);
+        } else {
+            C2D_DrawRectSolid(207, 214, .57f, 188, 21, INK);
+            label(210, 217, 182, .4f, PAPER, "Gold   Pass     Rust   Crawl", true);
+        }
     } else {
         C2D_DrawRectSolid(142, 32, .58f, 45, 18, INK);
         label(143, 34, 43, .4f, GOLD, "Map +", true);
@@ -272,13 +297,67 @@ void chart_draw(AtlasView view, bool big, const Bearing *b) {
         label(12, 34, 87, .4f, PAPER, biome_name(b->car->x, b->car->z), true);
     }
 }
-void chart_menu(const Truck *t, int selection, Trailhead pin, bool job) {
+static void row_distance(int y, float d, bool focus) {
+    char distance[24];
+    if (d < 1000)
+        snprintf(distance, sizeof distance, "%.0f m", d);
+    else
+        snprintf(distance, sizeof distance, "%.1f km", d / 1000);
+    label(220, y + 5, 82, .46f, focus ? PAPER : INK, distance, true);
+}
+static void cabin_menu(const CabinMap *map) {
+    int first = map->selected / CABINS_PER_PAGE * CABINS_PER_PAGE;
+    for (int i = first; i < first + CABINS_PER_PAGE && i < map->count; ++i) {
+        const CabinRow *c = &map->rows[i];
+        int y = 28 + (i - first) * 31;
+        bool focus = i == map->selected;
+        C2D_DrawRectSolid(7, y, .30f, 306, 29, focus ? INK : HAZE);
+        C2D_DrawRectSolid(7, y, .32f, 4, 29, focus ? GOLD : RUST);
+        cabin_icon(26, y + 15, .34f, focus ? GOLD : RUST);
+        char name[12];
+        cabin_name(name, c->z);
+        label(42, y + 5, 62, .49f, focus ? GOLD : INK, name, false);
+        label(108, y + 6, 111, .43f, focus ? PAPER : INK, biome_name(c->x, c->z), false);
+        row_distance(y, c->dist, focus);
+    }
+    if (map->count <= 2) {
+        label(10, 100, 300, .47f, INK, "Drive within 13 m of a cabin", true);
+        label(10, 119, 300, .47f, INK, "to add it to this map.", true);
+    }
+    if (map->count > CABINS_PER_PAGE) {
+        char info[32];
+        int pages = (map->count + CABINS_PER_PAGE - 1) / CABINS_PER_PAGE;
+        snprintf(info, sizeof info, "Page %d of %d", first / CABINS_PER_PAGE + 1, pages);
+        button(7, 157, 68, 37, "Prev", HAZE, INK);
+        button(245, 157, 68, 37, "Next", HAZE, INK);
+        label(77, 156, 166, .46f, INK, info, true);
+        label(77, 176, 166, .41f, INK, "Up / Down   Choose", true);
+    } else {
+        label(8, 155, 304, .45f, INK, "Select a cabin to see it on the map.", true);
+        label(8, 176, 304, .42f, RUST, "Up / Down   Choose      X   Locate cabin", true);
+    }
+    button(6, 201, 140, 33, "B   Back", INK, PAPER);
+    char action[32] = "No cabins";
+    if (map->count) {
+        char name[12];
+        cabin_name(name, map->rows[map->selected].z);
+        snprintf(action, sizeof action, "A   Respawn at %s", name);
+    }
+    button(151, 201, 163, 33, action, map->count ? RUST : HAZE, map->count ? PAPER : INK);
+}
+void chart_menu(const Truck *t, int selection, Trailhead pin, bool job, const CabinMap *cabins) {
+    char title[32];
+    snprintf(title, sizeof title, "%sCabins (%d)", cabins ? "" : "Y    ", world_cabin_count());
+    button(0, 0, 160, 26, cabins ? "Y    Rock trails" : "Rock trails", cabins ? INK : GOLD,
+           cabins ? PAPER : INK);
+    button(160, 0, 160, 26, title, cabins ? GOLD : INK, cabins ? INK : PAPER);
+    if (cabins) {
+        cabin_menu(cabins);
+        return;
+    }
     static const char *const advice[] = {
         "Turn right past Home. Try low range.", "Follow the gold pass. Lock the rear on slabs.",
         "Take the crossing. Follow the narrow gorge.", "Cross the basin. Aim for the high bridge."};
-    C2D_DrawRectSolid(0, 0, .13f, 320, 26, INK);
-    label(9, 4, 174, .56f, PAPER, "Rock trails", false);
-    label(182, 6, 129, .4f, GOLD, "L / R    Zoom", true);
     for (int i = 0; i < TRAIL_COUNT; i++) {
         Trailhead h = trailhead_near(i, t->z);
         Site p = trailhead_at(h, 0);
@@ -289,13 +368,8 @@ void chart_menu(const Truck *t, int selection, Trailhead pin, bool job) {
         C2D_DrawRectSolid(7, y, .3f, 306, 29, focus ? INK : HAZE);
         C2D_DrawRectSolid(7, y, .32f, 4, 29, focus ? GOLD : RUST);
         label(18, y + 4, 128, .51f, focus ? PAPER : INK, world_crawl_name(i), false);
-        char distance[24];
-        if (d < 1000)
-            snprintf(distance, sizeof distance, "%.0f m", d);
-        else
-            snprintf(distance, sizeof distance, "%.1f km", d / 1000);
+        row_distance(y, d, focus);
         label(143, y + 6, 74, .43f, focus ? GOLD : INK, known ? "Mapped" : "?   Scout", true);
-        label(220, y + 5, 82, .46f, focus ? PAPER : INK, distance, true);
     }
     Trailhead selected = trailhead_near(selection, t->z);
     Site start = trailhead_at(selected, 0);

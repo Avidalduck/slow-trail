@@ -21,7 +21,7 @@ $(OUT)/test_tumble: EXCLUDE := source/world.c
 $(OUT)/test_format: source/format.c
 BINS += test_achievements test_recovery test_photoworker test_biomes
 BINS += test_rim
-BINS += test_boulders
+BINS += test_boulders test_cabins
 $(OUT)/test_boulders: $(DRIVE) source/landmarks.c source/weather.c source/rally.c
 $(OUT)/test_boulders: EXCLUDE := source/world.c
 $(OUT)/test_rim: $(DRIVE) source/landmarks.c source/weather.c
@@ -49,6 +49,7 @@ $(OUT)/test_grounding: $(DRIVE) source/model.c
 $(OUT)/test_parts: $(WORLD) source/save.c
 $(OUT)/test_parts: EXCLUDE := source/save.c
 $(OUT)/test_atlas: $(DRIVE) source/atlas.c source/survey.c
+$(OUT)/test_cabins: $(DRIVE) source/atlas.c source/survey.c source/rally.c source/landmarks.c source/save.c
 $(OUT)/test_mud: $(DRIVE)
 $(OUT)/test_ruts: $(DRIVE) source/ruts.c
 $(OUT)/test_survey: source/survey.c

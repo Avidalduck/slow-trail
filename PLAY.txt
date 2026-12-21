@@ -1,4 +1,4 @@
-SLOW TRAIL   /   BOULDER COUNTRY 10.0
+SLOW TRAIL   /   CABIN RETURN 10.1
 New Nintendo 3DS, New Nintendo 3DS XL and New Nintendo 2DS XL
 
 INSTALL OR UPDATE
@@ -6,8 +6,8 @@ Back up /3ds/slowtrail/ on your SD card before updating. Extract the ZIP
 and merge its 3ds folder into the card root. Check that this file exists.
     /3ds/slow-trail/slow-trail.3dsx
 Open Slow Trail in the Homebrew Launcher. For local play, install
-10.0 on every system. The host shares both world type and seed.
-Check for BOULDERS / 10.0 at startup. The master QR follows new builds.
+10.1 on every system. The host shares both world type and seed.
+Check for CABINS / 10.1 at startup. The master QR follows new builds.
 Version-specific codes, including the 9.0 QR, keep their original build.
 Old save in a new rock face? The game looks for a safe spot nearby
 when you load. Back up your saves before updating the terrain.
@@ -47,7 +47,7 @@ Hold Y                  Winch a partner or pull yourself toward a tree
 X                       Right the truck where you rolled over
 Tap AUTO by the speed   Lock rear, then both axles, then back to AUTO
 Tap Trips / Start, Left  Trips, Garage, Atlas and Awards
-Tap Map +               Explore or pin a rock trail in Free drive
+Tap Map +               Respawn at a cabin or pin a rock trail
 Tap Lights              Toggle headlights
 Tap Horn / Honk         Sound the horn. Every driver hears it
 
@@ -184,7 +184,7 @@ Your local tracks are temporary and do not alter the next crossing.
 Wide rock slabs sit off the main trails. Crawl over them in low.
 
 LOCAL WIRELESS
-1. Enable local wireless. Install version 10.0 on every system.
+1. Enable local wireless. Install version 10.1 on every system.
 2. One driver presses Start then Y to host. Up to three others press
    Start then R to join. You can also tap Local, then Host or Join.
    Join tries the first compatible open room. Retry if needed.
@@ -209,8 +209,15 @@ Release Y before picking a new target. Pausing, Camera, losing contact
 or moving too far apart breaks the tow. Press X to reset instead.
 
 CAMPS AND DAYLIGHT
-Drive within 13 m of a cabin to discover it. Tap one of the three
-nearest listed camps to return. Stop at a cabin, hold B and tap A
+Tap Map + then Cabins, or press Y on the map. Tap a cabin or use
+Up/Down to preview it. Change pages with Prev/Next or Left/Right.
+X locates the selected cabin. Press A or tap Respawn to park by it.
+B closes the map without moving. Y switches back to Rock trails.
+
+Each world remembers Home and the 31 most recent cabin discoveries.
+Drive within 13 m to add a cabin. You can also tap one of the three
+nearest camps on the dashboard. In a convoy only your truck moves.
+Fast travel restarts Clean run. Stop at a cabin, hold B and tap A
 to rest for a quarter of a day. A full day and night take 15 minutes
 of driving. The host controls the clock and can rest for everyone.
 Time stops while the host pauses or takes photos. Guests can still
