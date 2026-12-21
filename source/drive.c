@@ -380,11 +380,6 @@ void park_on_layer(Truck *t, float x, float z, float yaw, bool below) {
                  .parts = t->parts};
     suspension(t, 0, 0, 0);
 }
-void recover(Truck *t) {
-    TrailPoint p = nearest_trail(t->x, t->z);
-    park(t, p.x, t->z, atanf(p.dx_dz));
-}
-
 static bool locked(const Truck *t, int i) {
     return t->locks >= (i < 2 ? 2 : 1);
 }

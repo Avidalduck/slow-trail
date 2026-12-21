@@ -2,6 +2,7 @@
 #include "model.h"
 #include "save.h"
 #include "world.h"
+#include "rally.h"
 #include "wildlife.h"
 #include <assert.h>
 #include <math.h>
@@ -327,7 +328,7 @@ static void motion(void) {
     }
     assert(deep && a.x > x + 1 && a.y > -.9f);
     dist = a.distance;
-    recover(&a);
+    assert(recover(&a));
     assert(a.speed == 0 && a.distance == dist && a.depth == 0 && a.x == world_trail(a.z).x);
     world_free();
     puts("Brakes, reverse, gearbox, steering, winch, obstacles, deep water and recovery passed");

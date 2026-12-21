@@ -412,8 +412,8 @@ static void restore(const SaveData *s) {
     // Older worlds could park in what is now a column or a wall.
     if ((!save_under_bridge(s) && formations_solid(car.x, car.z)) ||
         formations_wall(car.x, car.z, car.y, sinf(car.yaw), cosf(car.yaw))) {
-        recover(&car);
-        toast_set("New terrain here. Moved to the nearest trail.");
+        toast_set(recover(&car) ? "New terrain here. Moved to the nearest trail."
+                                : "Trail blocked. Try a camp.");
     }
     car.parts = saved_parts;
     time_of_day = s->time_of_day;
@@ -509,7 +509,8 @@ static bool park_clear(Truck *next, int target) {
     return rally_park(next, net_slot(), contact, target, trip.state.job == JOB_RESCUE ? &wreck : NULL);
 }
 static bool move_to_road(Truck next) {
-    if (net_active() && !park_clear(&next, 0)) {
+    bool found = net_active() ? park_clear(&next, 0) : recover(&next);
+    if (!found) {
         world_warm(car.x, car.z);
         toast_set("No clear spot. Try another camp.");
         return false;
@@ -519,9 +520,7 @@ static bool move_to_road(Truck next) {
     return true;
 }
 static void reset_truck(void) {
-    Truck next = car;
-    recover(&next);
-    if (!move_to_road(next)) return;
+    if (!move_to_road(car)) return;
     consumed_keys |= hidKeysHeld() & (KEY_A | KEY_B | KEY_Y);
     toast_set("Recovered on the trail.");
 }
@@ -702,11 +701,12 @@ static void drive(float dt, u32 down) {
         toast_set(car.low ? "Low range. Select toggles crawl." : "High range.");
         toast_t = 1.6f;
     }
-    if ((down & KEY_X) || (car.tipped && tap(197, 27, 117, 56))) {
+    bool dashboard_tap = tap(CAMP_X, 27, 117, 56);
+    if ((down & KEY_X) || (car.tipped && dashboard_tap)) {
         reset_truck();
         return;
     }
-    if (tap(197, 27, 117, 56)) {
+    if (dashboard_tap) {
         car.locks = (car.locks + 1) % 3;
         toast_set(car.locks == 2 ? "Both axles locked. Wider turns."
                   : car.locks    ? "Rear locked. Red tyres are slipping."
@@ -1390,39 +1390,42 @@ static void dashboard(void) {
         return;
     }
     chart();
-    snprintf(s, sizeof s, "%02d km/h", (int)(fabsf(car.speed) * 3.6f + .5f));
-    label(CAMP_X, 27, 72, .63f, INK, s, false);
-    const char *gear = car.floating        ? "FLOAT"
-                       : car.speed < -.1f  ? "REV"
-                       : drive_modes.crawl ? "CRAWL"
-                       : car.low           ? "LOW"
-                                           : "HIGH";
-    static const char *const terrain[] = {"Dirt", "Rock", "Mud", "Sand", "Snow", "Water"};
-    snprintf(s, sizeof s, "%s  %s", gear, terrain[car.surface]);
-    label(CAMP_X, 50, 70, .44f, RUST, s, false);
     float rut = fmaxf(fmaxf(car.sink[0], car.sink[1]), fmaxf(car.sink[2], car.sink[3]));
-    if (rut > .015f)
-        snprintf(s, sizeof s, "Sink %.0f cm", 100 * rut);
-    else if (closest) {
-        int id = contact[link_state.candidate] ? link_state.candidate : closest;
-        snprintf(s, sizeof s, "P%d   %.0f m", id,
-                 hypotf(car.x - contact[id]->x, car.z - contact[id]->z));
-    } else
-        snprintf(s, sizeof s, "%dm  %.1fkm", (int)car.y, car.distance / 1000.f);
-    label(CAMP_X, 67, 71, .39f, INK, s, false);
-    C2D_DrawRectSolid(271, 27, 0, 44, 56, INK);
-    C2D_DrawRectSolid(292, 36, 0, 2, 18, HAZE);
-    for (int i = 0; i < 4; ++i) {
-        int y = i < 2 ? 31 : 49;
-        bool locked = car.locks == 2 || (i >= 2 && car.locks);
-        if (!(i % 2)) C2D_DrawRectSolid(280, y + 5, 0, 25, locked ? 4 : 2, locked ? GOLD : HAZE);
-        u32 col = car.load[i] < .05f  ? hud_rgb(86, 109, 104)
-                  : car.slip[i] > .2f ? hud_rgb(255, 93, 49)
-                                      : PAPER;
-        C2D_DrawRectSolid(i % 2 ? 301 : 277, y, 0, 8, 12, col);
+    if (car.tipped) {
+        button(CAMP_X, 27, 117, 56, "X   Reset", RUST, PAPER);
+    } else {
+        snprintf(s, sizeof s, "%02d km/h", (int)(fabsf(car.speed) * 3.6f + .5f));
+        label(CAMP_X, 27, 72, .63f, INK, s, false);
+        const char *gear = car.floating        ? "FLOAT"
+                           : car.speed < -.1f  ? "REV"
+                           : drive_modes.crawl ? "CRAWL"
+                           : car.low           ? "LOW"
+                                               : "HIGH";
+        static const char *const terrain[] = {"Dirt", "Rock", "Mud", "Sand", "Snow", "Water"};
+        snprintf(s, sizeof s, "%s  %s", gear, terrain[car.surface]);
+        label(CAMP_X, 50, 70, .44f, RUST, s, false);
+        if (rut > .015f)
+            snprintf(s, sizeof s, "Sink %.0f cm", 100 * rut);
+        else if (closest) {
+            int id = contact[link_state.candidate] ? link_state.candidate : closest;
+            snprintf(s, sizeof s, "P%d   %.0f m", id,
+                     hypotf(car.x - contact[id]->x, car.z - contact[id]->z));
+        } else
+            snprintf(s, sizeof s, "%dm  %.1fkm", (int)car.y, car.distance / 1000.f);
+        label(CAMP_X, 67, 71, .39f, INK, s, false);
+        C2D_DrawRectSolid(271, 27, 0, 44, 56, INK);
+        C2D_DrawRectSolid(292, 36, 0, 2, 18, HAZE);
+        for (int i = 0; i < 4; ++i) {
+            int y = i < 2 ? 31 : 49;
+            bool locked = car.locks == 2 || (i >= 2 && car.locks);
+            if (!(i % 2)) C2D_DrawRectSolid(280, y + 5, 0, 25, locked ? 4 : 2, locked ? GOLD : HAZE);
+            u32 col = car.load[i] < .05f  ? hud_rgb(86, 109, 104)
+                      : car.slip[i] > .2f ? hud_rgb(255, 93, 49)
+                                          : PAPER;
+            C2D_DrawRectSolid(i % 2 ? 301 : 277, y, 0, 8, 12, col);
+        }
+        label(272, 63, 42, .40f, GOLD, car.locks == 2 ? "BOTH" : car.locks ? "REAR" : "AUTO", true);
     }
-    label(272, 63, 42, .40f, GOLD, car.locks == 2 ? "BOTH" : car.locks ? "REAR" : "AUTO", true);
-    if (car.tipped) button(CAMP_X, 28, 117, 53, "X   Reset", RUST, PAPER);
     snprintf(s, sizeof s, "CAMPS %d   %s", world_cabin_count(), car.drag ? "HOLD" : "FREE");
     label(CAMP_X, 87, 117, .4f, INK, s, false);
     CabinRow rows[3];
@@ -2169,7 +2172,7 @@ static void loading(const char *stage) {
     C2D_DrawTriangle(150, 96, GOLD, 184, 49, GOLD, 220, 96, GOLD, .44f);
     C2D_DrawTriangle(186, 96, PAPER, 217, 61, PAPER, 251, 96, PAPER, .45f);
     label(0, 110, 400, .95f, PAPER, "SLOW TRAIL", true);
-    label(0, 149, 400, .48f, GOLD, "MARBLE PASS   /   7.3", true);
+    label(0, 149, 400, .48f, GOLD, "MARBLE PASS   /   7.4", true);
     C2D_TargetClear(target_bot, PAPER);
     C2D_SceneBegin(target_bot);
     label(0, 103, 320, .56f, INK, stage, true);

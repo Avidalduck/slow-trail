@@ -1,5 +1,6 @@
 #include "controls.h"
 #include "world.h"
+#include "rally.h"
 #include <math.h>
 #include <assert.h>
 #include <stdio.h>
@@ -226,7 +227,7 @@ static void drop(float x, float z, float yaw, int hz, bool cliff) {
     else
         assert(max_roll > 1.8f);
     float distance = t.distance;
-    recover(&t);
+    assert(recover(&t));
     assert(t.drag && t.lights && !t.tipped && !t.airborne && t.distance == distance && t.speed == 0 &&
            t.slide == 0);
     assert(nearest_trail(t.x, t.z).x == t.x);

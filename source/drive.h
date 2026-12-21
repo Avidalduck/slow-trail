@@ -33,5 +33,4 @@ typedef struct {
 typedef enum { NORMAL, BLOCKED, NO_ANCHOR } DriveResult;
 void park_on_layer(Truck *t, float x, float z, float yaw, bool below);
 void park(Truck *t, float x, float z, float yaw);
-void recover(Truck *t);
 DriveResult drive_step(Truck *t, Controls pad, float dt);

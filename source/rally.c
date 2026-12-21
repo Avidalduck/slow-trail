@@ -31,6 +31,52 @@ static bool try_park(Truck *t, float x, float z, float yaw, const NetPose *peers
     *t = next;
     return true;
 }
+
+/* Choose the route at the crash site, before snapping to any road. The
+ * three mountain roads are across the river from the sandstone wash.
+ * Use the actual pocket for this seed, including south of the origin. */
+static bool on_trail(Truck *t, float x, float z, float nearest, float span, const NetPose *peers[],
+                     const Site *wreck) {
+    bool canyon = world_redrock(x, z) > 0;
+    float bowl = 0;
+    int pocket = 0;
+    if (canyon) {
+        pocket = world_pocket_near(z + 1200.f);
+        world_pocket(pocket, NULL, &bowl);
+    }
+    float warm_x = 0, warm_z = 0;
+    bool warmed = false;
+    for (int k = 0; k < (canyon ? 23 : 13); k++) {
+        /* First alternate nearby rows. At the outer cliffs keep looking
+         * inward toward this arch, still on the same seat's grid. */
+        int row = k % 2 ? -(k + 1) / 2 : k / 2;
+        if (k >= 13) row = nearest > bowl ? 6 - k : k - 6;
+        float tz = nearest + span * row;
+        TrailPoint p = canyon ? world_mesa_line(pocket, tz - bowl) : nearest_trail(x, tz);
+        if (canyon && world_redrock(p.x, tz) < .5f) continue;
+        /* Rock and tree contacts come from streamed near tiles. Reuse them
+         * within a row, but reload before probing beyond the near ring. */
+        if (!warmed || fabsf(tz - warm_z) > 24 || fabsf(p.x - warm_x) > 24) {
+            world_warm(p.x, tz);
+            warm_x = p.x;
+            warm_z = tz;
+            warmed = true;
+        }
+        float yaw = atanf(p.dx_dz);
+        if (try_park(t, p.x, tz, yaw, peers, wreck)) return true;
+        if (canyon && (try_park(t, p.x - 2.5f, tz, yaw, peers, wreck) ||
+                       try_park(t, p.x + 2.5f, tz, yaw, peers, wreck)))
+            return true;
+    }
+    world_warm(t->x, t->z);
+    return false;
+}
+
+bool recover(Truck *t) {
+    const NetPose *empty[NET_PLAYERS + 1] = {0};
+    return on_trail(t, t->x, t->z, t->z, 6, empty, NULL);
+}
+
 bool rally_park(Truck *t, int self, const NetPose *peers[NET_PLAYERS + 1], int target,
                 const Site *wreck) {
     if (!t || !peers || self < 1 || self > NET_PLAYERS || target < 0 || target > NET_PLAYERS ||
@@ -64,16 +110,5 @@ bool rally_park(Truck *t, int self, const NetPose *peers[NET_PLAYERS + 1], int t
             }
         }
     }
-    bool warmed = false;
-    for (int k = 0; k < 13; k++) {
-        float tz = nearest + span * (k % 2 ? (k + 1) / 2 : -k / 2);
-        TrailPoint p = nearest_trail(x, tz);
-        if (!warmed) {
-            world_warm(p.x, tz);
-            warmed = true;
-        }
-        if (try_park(t, p.x, tz, atanf(p.dx_dz), peers, wreck)) return true;
-    }
-    world_warm(t->x, t->z);
-    return false;
+    return on_trail(t, x, z, nearest, span, peers, wreck);
 }

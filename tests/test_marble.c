@@ -122,7 +122,7 @@ static void meet(Precinct p, float x, float z, float yaw) {
         assert(fabsf(t.y - y) < .5f && !t.tipped && !t.floating && fabsf(t.roll) < 1.26f);
         assert(!world_obstacle(t.x, t.z));
         if (z == p.z + 4) {
-            recover(&t);
+            assert(recover(&t));
             assert(!t.tipped && isfinite(t.y));
         }
     }

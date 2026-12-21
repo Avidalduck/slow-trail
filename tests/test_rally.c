@@ -115,7 +115,7 @@ static void same_tick(float z) {
     for (int i = 1; i <= NET_PLAYERS; i++) {
         seen[i] = NULL;
         Truck t = placed[i];
-        recover(&t);
+        t.tipped = true;
         assert(rally_park(&t, i, seen, 0, NULL));
         assert(t.x == placed[i].x && t.z == placed[i].z);
         seen[i] = &poses[i];

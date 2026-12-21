@@ -1,5 +1,6 @@
 #define _POSIX_C_SOURCE 200809L
 #include "profiles.h"
+#include "rally.h"
 #include "photos.h"
 #include "survey.h"
 #include "formation.h"
@@ -137,6 +138,21 @@ static void starts(void) {
             for (int frame = 0; frame < 125; frame++)
                 drive_step(&t, (Controls){.throttle = 1}, 1.f / 60);
             assert(isfinite(t.y) && !t.tipped && !t.floating && hypotf(t.x - s.x, t.z - s.z) > 4);
+            if (trial < 4) {
+                t.tipped = true;
+                t.roll = 3.14f;
+                assert(recover(&t) && !t.tipped && world_seed() == s.seed);
+                assert(hypotf(t.x - s.x, t.z - s.z) < 30);
+                if (i == 1) assert(world_redrock(t.x, t.z) > .8f);
+                if (i == 2) assert(t.y > 300);
+                SaveData parked = snapshot(&t, s.time_of_day), loaded;
+                assert(save_write(world_files[i].drive, &parked));
+                assert(save_load(world_files[i].drive, &loaded));
+                assert(loaded.seed == s.seed && loaded.x == t.x && loaded.z == t.z);
+                char backup[80];
+                snprintf(backup, sizeof backup, "%s.bak", world_files[i].drive);
+                assert(!unlink(backup));
+            }
             world_free();
             assert(!unlink(world_files[i].drive));
         }

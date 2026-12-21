@@ -6,7 +6,7 @@ An off-road homebrew game for New Nintendo 3DS, New Nintendo 3DS XL and New Nint
 
 Back up `/3ds/slowtrail/` on the SD card before updating. Extract `Slow-Trail.zip` and merge its `3ds` folder into the card root. Open `/3ds/slow-trail/slow-trail.3dsx` through the Homebrew Launcher. [PLAY.txt](PLAY.txt) includes the full control list, rescue instructions and save locations.
 
-**Updating to Marble Pass** — Reinstall the 3DSX on each handheld. Relaunching opens the copy on the SD card. Look for **Marble Pass / 7.3** on the loading screen. This build adds twelve achievements, new camera controls and shared headlight beams. The shader still outputs only position and colour. If startup stalls, record the last label on the lower screen and whether the logo appeared. Keep your save folder intact.
+**Updating to Marble Pass** — Reinstall the 3DSX on each handheld. Relaunching opens the copy on the SD card. Look for **Marble Pass / 7.4** on the loading screen. After a rollover in Redrock Canyon, **X** and the touchscreen reset look for a clear spot on the same sandstone trail. This works in solo and local play. The shader still outputs only position and colour. If startup stalls, record the last label on the lower screen and whether the logo appeared. Keep your save folder intact.
 
 ### Choose a world
 
@@ -30,7 +30,7 @@ On a fresh card all three rows are empty. Use Up/Down, L/R or tap a row to selec
 | Expeditions | Tap Trips or press Start then Left. L/R change tabs, Up/Down choose a row, A confirms and B returns to driving. |
 | Hold on a hill | D-pad Right enables the drag brake (HOLD). Release the pedals to slow and hold where traction allows. Left selects FREE. |
 | Look around | L looks left and R looks right. Circle Pad up raises the camera around the truck and down lowers it. Use the C Stick to look up to 80° above the horizon. L + R recentres the view. ZL zooms out, ZR in. |
-| Get unstuck | Release the pedals and hold Y for a partner or a tree within 23 m. X resets the truck on a nearby trail. |
+| Get unstuck | Release the pedals and hold Y for a partner or a tree within 23 m. Press X or tap Reset when overturned. Tap Home only to return to the valley. |
 | Photograph wildlife | Tap Camera. Aim with either stick. Pan with L/R or D-pad Left/Right and centre with L + R. Zoom in with ZR or D-pad Up, out with ZL or D-pad Down. A shoots, B returns to driving. |
 | Review and save | Press Start, then Up for the field guide, Right for the camera roll, Down for checkpoints, Select for diagnostics or X to quit. |
 
@@ -92,7 +92,7 @@ Each player sees their own SD card photos. Older captures show their filenames. 
 
 ### Local wireless for two to four
 
-Install **7.3** and enable local wireless. All 7.x builds use the same terrain and driving packets. Update every console for shared finishes and headlight beams. Versions before 7.0 cannot join. Each system runs its own copy. There is no Download Play mode.
+Install **7.4** and enable local wireless. All 7.x builds use the same terrain and driving packets. Update every console for shared finishes and headlight beams. Versions before 7.0 cannot join. Each system runs its own copy. There is no Download Play mode.
 
 1. On one system press **Start then Y** to host as P1. Each of the other systems presses **Start then R** to join. Join scans once for the first compatible open room. Retry if the scan misses it. Start with one host nearby.
 2. Check the player count in the top strip of the dashboard. Match the truck paint to the numbered map markers. P1 is orange, P2 blue, P3 green and P4 purple. A driver keeps their number if someone else leaves. The host sets the clock and can rest at a cabin with B held and a tap of A.
@@ -207,6 +207,7 @@ Contact and towing stop when a sample is more than 250 ms old. A truck disappear
 | `test_rocks` | Tire contact, seams, streaming, 72 valley and 12 alpine crossings |
 | `test_ride` | Rendered wheels and suspension over 432 crossings and 750 mid-rock restarts |
 | `test_drops` | Gravity, 4WD, cliff landings, drag brake, water, obstacle escape, rollover and X recovery |
+| `test_recovery` | Canyon rollovers, repeat resets, driving away and simultaneous four-player recovery across multiple seeds and canyons |
 | `test_fleet` | Four-truck impacts and pileups, different radio delays, two concurrent cables, competing rescuers and rejoining |
 | `test_rally` | Simultaneous cabin jumps, repeat resets, staggered and simultaneous arrivals, obstacles and missing targets |
 | `test_convoy` | 60 paired collision and clearance checks, peer wheels, 36 boulder rescues, river towing and release |
@@ -223,9 +224,9 @@ Contact and towing stop when a sample is more than 250 ms old. A truck disappear
 
 ## Handheld acceptance run
 
-1. Back up the SD save directories. Launch 7.3 from Homebrew on New 3DS and New 2DS XL with fresh and existing saves. On a fresh card create all three worlds, drive, take a photo and use Start then L between them. Relaunch, check the three positions and open the separate albums and checkpoints. Verify an earlier drive resumes in Pine Valley. Use Start then Select to check the session peak, longest stage, slowest autosave, GPU time, command buffer usage, triangles, tiles and free linear memory. Compare solo to a full room in the same spot.
+1. Back up the SD save directories. Launch 7.4 from Homebrew on New 3DS and New 2DS XL with fresh and existing saves. On a fresh card create all three worlds, drive, take a photo and use Start then L between them. Relaunch, check the three positions and open the separate albums and checkpoints. Verify an earlier drive resumes in Pine Valley. Use Start then Select to check the session peak, longest stage, slowest autosave, GPU time, command buffer usage, triangles, tiles and free linear memory. Compare solo to a full room in the same spot.
 2. Try Join without a host. Host one room and add guests one at a time until all show 4/4. Compare markers, truck colours, shared sky and landmarks. Have P1 rest at a cabin while P4 browses photos. Compare clocks after closing the roll. Confirm the clock stops while P1 pauses. Watch each truck steer, reverse, crawl over a rock and toggle lights.
-3. Try a push, a glancing impact and two rescues simultaneously, including a guest pulling a guest. Compete for one target. Brake, pause, reset and tap Meet during separate pulls. Verify releases. Choose different trucks with Meet, then send everyone to Home at once. Check there are four distinct parking spots.
+3. Try a push, a glancing impact and two rescues simultaneously, including a guest pulling a guest. Compete for one target. Brake, pause, reset and tap Meet during separate pulls. Verify releases. Choose different trucks with Meet, then send everyone to Home at once. Check there are four distinct parking spots. In Redrock Canyon, roll a truck near the arch and tap Reset. Press X together by Red Steps. Verify all four trucks remain in the canyon, separated and upright. Save and resume there.
 4. Separate by more than 125 m. Check the map, horn and Meet. Disconnect P2 mid-tow. Check that P3 and P4 can still play. Rejoin, check for stale cables or badges, then close the host. Verify each solo save. Save a guest checkpoint, leave, load it and check settings and field guide after restarting.
 5. Try low, high, crawl, both drag settings, reverse, a cliff landing while braking and X recovery. Watch one tire cross a boulder. Check Circle Pad height, C Stick tilt, L + R centring, ZL out and ZR in. Photograph multiple animals, check the shutter sound, review and saved BMP orientation, then zoom a model in the guide.
 6. Start Supply run. Have P4 collect a crate. Disconnect P2 and verify P4 keeps it. Disconnect P4 and check that the crate returns to the cabin. Finish the job after rejoining and inspect all four garages. On Summit convoy, park three trucks and check that the badge waits for the fourth. Fit a reward under Awards. Restart each system to verify gear and finishes. At night switch on only P2’s lights and check for a moving pool of light from P1, P3 and P4.

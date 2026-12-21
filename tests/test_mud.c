@@ -4,6 +4,7 @@
 #include "rig.h"
 #include "surface.h"
 #include "world.h"
+#include "rally.h"
 #include <assert.h>
 #include <stdio.h>
 
@@ -74,7 +75,7 @@ static void bank(int fps) {
     run(&cable, (Controls){.winch = true}, fps, fps);
     assert(cable.winching && hypotf(cable.x - stuck.x, cable.z - stuck.z) > 1);
     float dug = mean(stuck.sink), gained = escape.z - stuck.z;
-    recover(&stuck);
+    assert(recover(&stuck));
     assert(mean(stuck.sink) == 0 && mean(stuck.mud) == 0 && stuck.grime > .9f);
     printf("%d Hz bank, %.1f cm bogged, %.1f m crawl recovery, %.1f m rolling, %.1f m on mud tyres\n",
            fps, 100 * dug, gained, rolling.z - idle.z, tread.z - idle.z);
@@ -107,9 +108,12 @@ static void transition(void) {
 
 int main(void) {
     world_init(71, true);
-    world_warm(62, 260);
-    for (int fps = 15; fps <= 60; fps *= 2)
+    /* Each bank run ends with X, which streams the recovery road. */
+    for (int fps = 15; fps <= 60; fps *= 2) {
+        world_warm(62, 260);
         bank(fps);
+    }
+    world_warm(62, 260);
     transition();
     world_free();
     return 0;
