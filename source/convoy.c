@@ -17,7 +17,7 @@ void convoy_pause(Convoy *c) {
 NetPose convoy_pose(const Convoy *c, const Truck *t, bool ping, bool fixed, bool staging) {
     uint8_t flags = staging ? NET_STAGING : fixed ? NET_FIXED : c->power;
     if (t->tipped) flags |= NET_WRECK;
-    if (t->airborne || t->floating) flags |= NET_UNGROUNDED;
+    if ((t->airborne && (!c->towing || t->airtime > .32f)) || t->floating) flags |= NET_UNGROUNDED;
     if (t->lights) flags |= NET_LIGHTS;
     bool tow = c->towing && !staging && !fixed;
     if (tow) flags |= NET_TOW;
@@ -203,6 +203,7 @@ static void bump(ConvoyContact *last, Truck *t, const NetPose *p, Vec start, flo
         if (!world_obstacle(x, z)) {
             t->x = x;
             t->z = z;
+            drive_ground(t);
         }
     }
     last->touching = true;
@@ -218,8 +219,10 @@ static void reel(Truck *t, const NetPose *p, float dt) {
     cable = scale(cable, 1 / d);
     float a = dot(f, cable), b = dot(side(f), cable);
     float rate = t->speed * a + t->slide * b;
-    float target = fminf(4.1f, fmaxf(0, (d - 4.2f) * 1.5f));
-    float impulse = bound(target - rate, dt * 17.f);
+    float target = fminf(5.5f, fmaxf(0, (d - 4.2f) * 2.f));
+    float slope = fmaxf(0, a * t->grade + b * t->bank);
+    float load = fminf(target, dt * (9.81f * slope / (1 + slope * slope) + t->resistance));
+    float impulse = bound(target + load - rate, dt * 32.f);
     t->speed += impulse * a;
     t->slide += impulse * b;
     /* A slow recovery pull on level ground rights an overturned chassis
@@ -325,10 +328,10 @@ DriveResult convoy_step_group(Convoy *c, Truck *t, Controls pad, const NetPose *
     /* Integrate the local truck for exactly dt, regardless of headcount.
      * Feed a single cable into the ordinary 60 Hz recovery substeps. */
     DriveResult result = NORMAL;
-    if (c->towed && !pad.brake && !t->airborne) {
+    if (c->towed && !pad.brake) {
         int n = (int)ceilf(60 * dt);
         for (int i = 0; i < n; i++) {
-            if (!t->airborne) reel(t, fleet[c->puller], dt / n);
+            if (!t->airborne || t->airtime < .32f) reel(t, fleet[c->puller], dt / n);
             DriveResult r = drive_step(t, pad, dt / n);
             if (r != NORMAL) result = r;
         }

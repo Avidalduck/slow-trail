@@ -134,6 +134,7 @@ static int blockfield(Chunk *chunk, int n, int level) {
             unsigned band = mix_hash((int)floorf((i + j * .47f) * .25f), (int)floorf(j * .19f), 1703);
             float x = (i + .5f) * 7.5f + (frac8(key) - .5f) * 5.f;
             float z = row + (frac8(key >> 8) - .5f) * 5.4f;
+            if (world_cut_clear(x, z, 8)) continue;
             float main = world_trail(z).x, crest = fracture_crest(z);
             float clear, density, height;
             bool rim = x > main, core = false;
@@ -164,7 +165,12 @@ static int blockfield(Chunk *chunk, int n, int level) {
                 core = fork > 9 && clear > 6.0f && fabsf(u) < 4.8f;
                 if (gap > 17 && fabsf(crest) > 280 && u > -6 && u < gap + 6) {
                     int seam = (int)floorf(z / 120.f + .5f);
-                    clear = fminf(clear, .94f * fabsf(z - rock_bend(x, seam)));
+                    /* Join neighbouring breaks halfway up the slope. A
+                     * bad line between tall fins now has a sideways exit.
+                     * Keep low slabs for articulation along the traverse. */
+                    float route = .94f * fabsf(z - rock_bend(x, seam));
+                    if (gap > 50) route = fminf(route, .78f * fabsf(u - gap * .5f));
+                    clear = fminf(clear, route);
                 }
                 if (fabsf(crest) < 245 && gap > 140 && u > -8 && u < gap + 8) {
                     float t = u / gap;
@@ -276,7 +282,7 @@ static float bed_lift(float x, float z, float ground, float fx, float fz, float 
     return fmaxf(0, top - ground - (plane ? plane->support : radius));
 }
 
-bool world_block_wall(float x, float z, float y, float fx, float fz) {
+bool world_block_wall(float x, float z, float y, Bumper bumper) {
     int x0 = (int)floorf((x - 11) / CHUNK_WORLD), x1 = (int)floorf((x + 11) / CHUNK_WORLD);
     int z0 = (int)floorf((z - 11) / CHUNK_WORLD), z1 = (int)floorf((z + 11) / CHUNK_WORLD);
     for (int j = z0; j <= z1; ++j) {
@@ -288,11 +294,7 @@ bool world_block_wall(float x, float z, float y, float fx, float fz) {
                 if (s->m.h < 2.5f || fabsf(s->m.x - x) > s->m.rx + 2 ||
                     fabsf(s->m.z - z) > s->m.rz + 2)
                     continue;
-                for (int e = -1; e <= 1; e += 2)
-                    for (int f = -1; f <= 1; f += 2)
-                        if (massif_top(s, x + 1.72f * e * fx + .89f * f * fz,
-                                      z + 1.72f * e * fz - .89f * f * fx) > y + 1.48f)
-                            return true;
+                if (massif_blocks(s, x, z, y, bumper)) return true;
             }
         }
     }

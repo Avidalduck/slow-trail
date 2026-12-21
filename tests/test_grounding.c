@@ -74,6 +74,40 @@ static void settle(float x, float z, float yaw, int wheel, bool mud) {
         if (t.load[i] > .25f) assert(fabsf(gap[i] + t.sink[i]) < .055f);
 }
 
+/* Drop onto the sloping, triangulated exit while steering. Read back the
+ * actual rendered tyre vertices after each step, including first impact.
+ * Each world shifts the crest relative to the near mesh. */
+static void drop(int fps) {
+    Crosscut c = world_cut(0, 2);
+    float z = c.z + 19;
+    Truck t = {.low = true, .drag = true};
+    world_warm(c.x, z);
+    park(&t, c.x, z, 3.03f);
+    t.y += 7;
+    t.heave = -32;
+    t.airborne = true;
+    t.speed = 6;
+    float worst = 0;
+    int grounded = 0;
+    for (int frame = 0; frame < fps * 2; frame++) {
+        world_update(t.x, t.z);
+        Controls cpad = {.steer = frame < fps / 3 ? .7f : -.3f, .brake = frame > fps / 2};
+        assert(drive_step(&t, cpad, 1.f / fps) == NORMAL);
+        truck_model(mesh, &t, false, false);
+        for (int i = 0; i < 4; i++)
+            for (int j = 0; j < 20; j++)
+                for (int k = 0; k < 3; k++) {
+                    Vtx p = mesh[tread[i][j] + k];
+                    float x = p.x + world_origin_x(), z = p.z + world_origin_z();
+                    assert(world_mesh_ready(x, z));
+                    worst = fmaxf(worst, world_mesh_height(x, z) - p.y - t.sink[i]);
+                }
+        if (!t.airborne) grounded++;
+    }
+    printf("World %d, %d Hz, drop maximum tread penetration %.2f mm\n", biome_world(), fps, 1000 * worst);
+    assert(worst < .009f && grounded > fps && !t.tipped);
+}
+
 int main(void) {
     world_init(71, true);
     calibrate();
@@ -85,5 +119,11 @@ int main(void) {
     /* The riverbank deliberately buries the loaded tread. */
     settle(62, 260, 0, 1, true);
     world_free();
+    for (int k = BIOME_PINE; k <= BIOME_FROST; ++k) {
+        biome_set(k);
+        world_init(71, true);
+        for (int fps = 15; fps <= 60; fps *= 2) drop(fps);
+        world_free();
+    }
     return 0;
 }

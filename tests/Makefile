@@ -21,7 +21,8 @@ $(OUT)/test_tumble: EXCLUDE := source/world.c
 $(OUT)/test_format: source/format.c
 BINS += test_achievements test_recovery test_photoworker test_biomes
 BINS += test_rim
-BINS += test_boulders test_cabins
+BINS += test_boulders test_cabins test_crossings
+$(OUT)/test_crossings: $(DRIVE) source/landmarks.c source/rally.c source/save.c
 $(OUT)/test_boulders: $(DRIVE) source/landmarks.c source/weather.c source/rally.c
 $(OUT)/test_boulders: EXCLUDE := source/world.c
 $(OUT)/test_rim: $(DRIVE) source/landmarks.c source/weather.c

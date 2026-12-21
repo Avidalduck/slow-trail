@@ -54,6 +54,19 @@ float world_ford_z(float z);
 /* Centre of the uphill rock fan between pass and spur. */
 float world_fan_z(int district);
 
+/* Crosscuts run from the high trail to the valley. The timber/stone
+ * span has no piers, with a second driveable surface underneath it. */
+enum { CROSSCUT_COUNT = 6 };
+#define CUT_HALF 14.f
+#define CUT_WIDTH 3.4f
+typedef struct {
+    float x, z, y, west, east, grade;
+} Crosscut;
+Crosscut world_cut(int district, int index);
+bool world_cut_clear(float x, float z, float margin);
+bool world_cut_below(float x, float y, float z);
+bool world_cut_rail(float x, float z);
+
 /* An outlying court or the terraces and viaduct in the first band
  * of each district. The temple is GATE_NORTH beyond a viaduct. */
 typedef struct {

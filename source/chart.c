@@ -84,6 +84,20 @@ static void roads(void) {
             prev[r] = row[r];
         }
     }
+    for (int d = (int)floorf((eye.z - half) / 3600); d <= (int)floorf((eye.z + half) / 3600); d++)
+        for (int i = 0; i < CROSSCUT_COUNT; i++) {
+            Crosscut c = world_cut(d, i);
+            if (fabsf(c.z - eye.z) > half || c.east <= c.west) continue;
+            float step = (c.east - c.west + 10) / 24;
+            for (int j = 0; j < 24; j++) {
+                float x = c.west - 5 + j * step;
+                stroke((Site){x, c.z}, (Site){x + step, c.z}, PAPER, 1.5f, true);
+            }
+            stroke((Site){c.x - CUT_HALF, c.z}, (Site){c.x + CUT_HALF, c.z}, GOLD, 3, true);
+            for (int sign = -1; sign <= 1; sign += 2)
+                stroke((Site){c.x, c.z + 5 * sign}, (Site){c.x, c.z + 28 * sign},
+                       hud_rgb(81, 225, 207), 1.8f, true);
+        }
     float ford = world_ford_z(eye.z), x = world_river_x(ford), road = world_trail(ford).x;
     if (fabsf(yat(ford) - my) < half_h) {
         for (int j = 0; j < 16; j += 2)

@@ -16,7 +16,7 @@ static const Boulder upper = {-25.340f, 314.599f, -1.5707963f};
 enum { STANDARD, REAR_LOCK, BOTH_LOCK };
 
 typedef struct {
-    float seconds, progress, hung, twist;
+    float seconds, progress, hung, twist, spinning;
     float slip_delta[2], phase_delta[2], torque_delta[2];
 } Climb;
 
@@ -43,6 +43,7 @@ static Climb crawl(Boulder rock, float offset, int rig, int kit, int locks, int 
         Controls pad = drive_controls(&modes, keys, &t, false, dt);
         assert(modes.crawl);
         float load[4] = {t.load[0], t.load[1], t.load[2], t.load[3]};
+        float before = t.phase[0];
         DriveResult result = drive_step(&t, pad, dt);
         assert(result == NORMAL && !t.tipped && !t.floating);
         assert(isfinite(t.x + t.y + t.z + t.speed + t.pitch + t.roll));
@@ -63,6 +64,9 @@ static Climb crawl(Boulder rock, float offset, int rig, int kit, int locks, int 
         /* On the skid plate with less than one corner's static weight left
          * on all four tyres together. Exclude jumps and individual wheel lifts. */
         if (!t.airborne && supported < 1 && world_rock_lift(t.x, t.z) > .45f) c.hung += dt;
+        /* Once the body stops, the visible wheel still rotates under A,
+         * whether the skid plate or a tyre is supporting the weight. */
+        if (!t.airborne && fabsf(t.speed) < .04f && fabsf(t.phase[0] - before) > dt) c.spinning += dt;
         for (int axle = 0; axle < 2; ++axle) {
             int l = axle * 2, r = l + 1;
             c.twist = fmaxf(c.twist, fabsf(t.spring[l] - t.spring[r]));
@@ -82,7 +86,7 @@ static void clearance(int fps) {
     Climb built = crawl(lower, 0, RIG_WAGON, KIT_LIFT | KIT_TYRES, STANDARD, fps);
     /* One tyre over the crown articulates the suspension. Extra clearance
      * lets the same wagon take the less forgiving line down the middle. */
-    assert(centre.hung > .3f && centre.progress < 1);
+    assert(centre.hung > .3f && centre.progress < 1 && centre.spinning > 1.f);
     assert(tyre.progress >= 4 && tyre.twist > .25f && tyre.hung < centre.hung);
     assert(lifted.progress >= 4 && lifted.hung < centre.hung);
     assert(built.progress >= 4 && built.hung < centre.hung);

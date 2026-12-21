@@ -13,4 +13,8 @@ bool viaduct_pier(float x, float z);
 bool formations_solid(float x, float z);
 float formations_lift(float x, float z, float ground, float fx, float fz, float radius,
                       const TyrePlane *plane);
-bool formations_wall(float x, float z, float y, float fx, float fz);
+bool formations_block(float x, float z, float y, Bumper bumper);
+/* Conservative clearance for parking and blind convoy arrivals. */
+static inline bool formations_wall(float x, float z, float y, float fx, float fz) {
+    return formations_block(x, z, y, (Bumper){fx, fz, 0, 0});
+}

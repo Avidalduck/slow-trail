@@ -10,6 +10,8 @@
 #include <stdio.h>
 #include <string.h>
 #include <assert.h>
+#include "controls.h"
+#include "rig.h"
 #include "model.h"
 #include "world.h"
 #include "habitat.h"
@@ -18,6 +20,7 @@ enum { N_CASES = 3 };
 enum { CREEP, LOW, HIGH, REV, N_MODES };
 
 static const float ground = 10.0f;
+static float ramp;
 typedef struct {
     float x, z, h;
 } Stone;
@@ -44,8 +47,7 @@ int biome_world(void) {
 }
 float world_height(float x, float z) {
     (void)x;
-    (void)z;
-    return ground;
+    return ground + ramp * fmaxf(-4, fminf(24, z));
 }
 float world_rim_x(float z) {
     return world_trail(z).x;
@@ -76,6 +78,7 @@ float world_water(float x, float z) {
     return 0;
 }
 WorldSample world_sample(float x, float z) {
+    if (ramp) return (WorldSample){world_height(x, z), 1, 0, .3f};
     float grass = !selected || hypotf(x - selected->x, z - selected->z) < .01f;
     return (WorldSample){world_height(x, z), 1.f - grass, 1.f, 0};
 }
@@ -272,8 +275,91 @@ static void restart(void) {
                 assert((t.z - start) * dir > 4 && !t.tipped);
             }
 }
+/* Sample the entire screen, including points behind the eye in plan
+ * view. Only triangles actually submitted by the renderer count. */
+static float ray_x[45], ray_z[45];
+static bool hit[45];
+static void floor_triangles(const Vtx *v, int n) {
+    for (int i = 0; i < n; i += 3) {
+        const Vtx *p = v + i;
+        if (p->y != ground || p[1].y != ground || p[2].y != ground) continue;
+        float bx = p[1].x - p->x, bz = p[1].z - p->z;
+        float cx = p[2].x - p->x, cz = p[2].z - p->z;
+        float area = bx * cz - bz * cx;
+        if (fabsf(area) < .01f) continue;
+        for (int k = 0; k < 45; k++) {
+            if (hit[k]) continue;
+            float dx = ray_x[k] - p->x, dz = ray_z[k] - p->z;
+            float u = (dx * cz - dz * cx) / area, w = (bx * dz - bz * dx) / area;
+            hit[k] = u >= -.0001f && w >= -.0001f && u + w <= 1.0001f;
+        }
+    }
+}
+
+static void overhead(void) {
+    for (int i = 0; i < 24; i++) {
+        float fx = sinf(i * .26179939f), fz = cosf(i * .26179939f);
+        float h = cosf(1.31f), v = sinf(1.31f);
+        for (int zoom = 1; zoom <= 4; zoom *= 2) {
+            float d = 12.f * zoom;
+            float x = -14.7f - d * h * fx, z = 14.8f - d * h * fz;
+            world_update(-14.7f, 14.8f);
+            for (int k = 0; k < 45; k++) {
+                float col = (k % 9 - 4) * .203f, row = (k / 9 - 2) * .2437f;
+                float t = d * v / (v - row * h), forward = h + row * v;
+                ray_x[k] = x + t * (fx * forward + fz * col) - world_origin_x();
+                ray_z[k] = z + t * (fz * forward - fx * col) - world_origin_z();
+                hit[k] = false;
+            }
+            world_draw_eye(x, ground + d * v, z, fx * h, -v, fz * h, 1800, 0, floor_triangles);
+            for (int k = 0; k < 45; k++) assert(hit[k]);
+        }
+    }
+    puts("3,240 high-angle screen rays covered at 24 headings, including corners behind the eye");
+}
+
+static void steep_starts(void) {
+    static const float grades[] = {.75f, 1, 1.35f, 1.60f};
+    for (int g = 0; g < 4; g++) {
+        ramp = grades[g];
+        world_init(7733, true);
+        world_warm(0, 0);
+        for (int fps = 15; fps <= 60; fps *= 2) {
+            for (int rig = 0; rig < RIG_COUNT; rig++) {
+                Truck t = {.rig = rig, .kit = KIT_CARGO, .low = true};
+                park(&t, 0, 0, 0);
+                DriveModes m = {.crawl = true};
+                for (int frame = 0; frame < fps * 3; frame++) {
+                    Controls a = drive_controls(&m, (DrivePad){.a = true}, &t, false, 1.f / fps);
+                    assert(a.throttle == .28f && !a.brake);
+                    assert(drive_step(&t, a, 1.f / fps) == NORMAL && !t.tipped);
+                    if (!frame) assert(t.torque[0] + t.torque[2] > 0 && t.speed > 0);
+                }
+                assert(t.z > 3 && t.speed > .8f && t.speed <= 2.f);
+            }
+            Truck w = {.low = true};
+            park(&w, 0, 0, 0);
+            Controls cable = {.winch = true};
+            assert(drive_step(&w, cable, 1.f / fps) == NORMAL && w.winching);
+            float anchor = w.anchor_z;
+            for (int i = 0; i < fps * 2; i++) {
+                assert(drive_step(&w, cable, 1.f / fps) == NORMAL);
+                assert(w.winching && w.anchor_z == anchor && !w.tipped);
+            }
+            assert(w.z > 6 && w.z < anchor);
+            drive_step(&w, (Controls){0}, 1.f / fps);
+            assert(!w.winching);
+        }
+        world_free();
+    }
+    ramp = 0;
+    puts("Loaded crawl hill starts and cable-only pulls on 75 to 160 percent grades passed");
+}
+
 int main(void) {
+    steep_starts();
     build();
+    overhead();
     world_free();
     calibrate();
     for (int i = 0; i < N_CASES; i++) {
@@ -344,4 +430,21 @@ Precinct world_precinct(int band) {
 float world_gate_line(Precinct p, float v) {
     (void)v;
     return p.x;
+}
+Crosscut world_cut(int district, int index) {
+    (void)district;
+    (void)index;
+    return (Crosscut){0};
+}
+bool world_cut_clear(float x, float z, float margin) {
+    (void)x;
+    (void)z;
+    (void)margin;
+    return false;
+}
+bool world_cut_below(float x, float y, float z) {
+    return world_cut_clear(x, z, y);
+}
+bool world_cut_rail(float x, float z) {
+    return world_cut_clear(x, z, 0);
 }

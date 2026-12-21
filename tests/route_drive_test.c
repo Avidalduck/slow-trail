@@ -63,8 +63,8 @@ static float follow(uint32_t seed, int direction, bool low, float throttle, int 
 /* Drive straight uphill from the gold pass to the outer ridge. The
  * natural fan near z=1140 lets a low-range truck climb through. High
  * range must run out of torque, then a downshift should rescue the
- * climb. The steeper rib 160 m along the same pass should thwart even
- * low range. Reversing must not bypass grip. */
+ * climb. Low range should also clear the steeper rib 160 m along
+ * the pass, in either direction of the drivetrain. */
 static bool shortcut(float z, bool low, int direction) {
     world_init(71, true);
     TrailPoint start = world_pass(z);
@@ -132,7 +132,7 @@ int main(void) {
         distance += follow(71, direction, true, 1, 2);
         distance += follow(27183, direction, true, 1, 2);
         if (!shortcut(1140, true, direction) || !shortcut(1140, false, direction) ||
-            shortcut(1300, true, direction)) {
+            !shortcut(1300, true, direction)) {
             fprintf(stderr, "Unexpected mountain shortcut behavior in direction %d\n", direction);
             return EXIT_FAILURE;
         }

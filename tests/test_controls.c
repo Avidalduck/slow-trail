@@ -140,6 +140,14 @@ static void crawl(void) {
     assert(drive_controls(&m, toggle, &t, true, .03f).throttle == 0);
     Controls c = drive_controls(&m, gas, &t, true, .03f);
     assert(c.steer == 1 && c.throttle == .28f);
+    /* Gravity after a crest can make velocity negative for one step.
+     * A must drive through that rollback, but still stop a fast reverse. */
+    t.speed = -.38f;
+    c = drive_controls(&m, gas, &t, false, .03f);
+    assert(!c.brake && c.throttle == .28f);
+    t.speed = -2;
+    assert(drive_controls(&m, gas, &t, false, .03f).brake);
+    t.speed = 0;
     drive_controls(&m, toggle, &t, true, .03f);
     assert(drive_controls(&m, gas, &t, true, .03f).throttle == 1);
     drive_controls(&m, toggle, &t, true, .03f);

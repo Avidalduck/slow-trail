@@ -136,10 +136,23 @@ static void shape(Massif m, Shape *s) {
     assert(massif_tyre(s, m.x, m.z - m.rz - 1, 1, 0, .47f) == -1e8f);
 }
 
+/* Tip a real slab to a 45 degree ramp. The uphill bumper has room
+ * when pitched, but a two metre step still stops the same truck. */
+static void bumper_clearance(Shape s) {
+    float x = s.m.x, z = s.m.z, y = s.m.base;
+    for (int i = 0; i < 29; ++i) s.p[i].y = y + s.p[i].z - z;
+    Bumper flat = {0, 1, 0, 0}, pitched = {0, 1, 1.72f * .7071f, 0};
+    assert(massif_blocks(&s, x, z, y, flat));
+    assert(!massif_blocks(&s, x, z, y, pitched));
+    assert(massif_blocks(&s, x, z, y - 2, pitched));
+    assert(!massif_blocks(&s, x, z, y, (Bumper){0, -1, -pitched.nose_rise, 0}));
+}
+
 int main(void) {
     Shape s;
     Massif sample = {-15, 30, 53, 6, 6, 8, 19, 1};
     shape(sample, &s);
+    bumper_clearance(s);
     Vtx corner = mesh[0];
     sample.key++;
     shape(sample, &s);

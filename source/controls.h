@@ -103,7 +103,7 @@ static inline Controls drive_controls(DriveModes *mode, DrivePad p, const Truck 
     else if (p.crawl_pressed)
         mode->crawl = !mode->crawl;
     c.brake = (p.b && (!mode->reverse || mode->cabin_wait > 0 || truck->speed > 0)) ||
-              (p.a && truck->speed < 0);
+              (p.a && !p.y && truck->speed < (truck->low && !truck->brake ? -1.f : 0));
     if (p.a || p.y || mode->reverse)
         mode->reverse_window = 0;
     else if (truck->brake && truck->speed == 0)

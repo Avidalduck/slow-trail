@@ -38,17 +38,6 @@ static float scatter(void) {
     return (seed >> 16) / 65536.f;
 }
 
-/* Split each near cell on its low-to-high XZ diagonal, as in world.c. The smooth
- * collision height can lie below a bank's actual rendered surface. */
-static float floor_y(float x, float z) {
-    const float step = CHUNK_WORLD / CHUNK_N;
-    int i = (int)floorf(x / step), j = (int)floorf(z / step);
-    float u = (x - i * step) / step, v = (z - j * step) / step;
-    float a = world_grid_height(i, j), c = world_grid_height(i + 1, j + 1);
-    if (u > v) return a * (1 - u) + c * v + world_grid_height(i + 1, j) * (u - v);
-    return a * (1 - v) + c * u + world_grid_height(i, j + 1) * (v - u);
-}
-
 /* Dark, wet tread bounded by broken heaps of displaced soil. Keep each
  * heap's shape fixed as the open end grows. */
 static void cut(Vtx *v, Print a, Print b) {
@@ -66,7 +55,7 @@ static void cut(Vtx *v, Print a, Print b) {
         float w = (k ? -1 : 1) * (.35f + .56f * g);
         float x = p.x + (.25f + .5f * g) * (q.x - p.x) + w * b.dx;
         float z = p.z + (.25f + .5f * g) * (q.z - p.z) + w * b.dz;
-        float y = floor_y(x, z) + .045f + b.depth * (.04f + .09f * g);
+        float y = world_mesh_height(x, z) + .045f + b.depth * (.04f + .09f * g);
         r = .245f + .085f * g;
         mesh_tri(v, 6 + k * 3, 12, p.x, p.y, p.z, q.x, q.y, q.z, x, y, z, r, .61f * r, .35f * r, 1);
         Vtx *lip = &v[8 + k * 3];
@@ -108,7 +97,7 @@ void ruts_step(const Truck *t, float dt) {
         p->y += dt * (p->vy - 4.905f * dt);
         p->vy -= 9.81f * dt;
         if (p->vy < -6 || fabsf(p->x - px) > 26 || fabsf(p->z - pz) > 26 ||
-            p->y <= floor_y(p->x, p->z))
+            p->y <= world_mesh_height(p->x, p->z))
             p->size = 0;
     }
     if (t->airborne || t->floating || t->tipped || !(t->mud[0] + t->mud[1] + t->mud[2] + t->mud[3])) {
@@ -137,8 +126,8 @@ void ruts_step(const Truck *t, float dt) {
         float sx = sinf(angle), sz = cosf(angle);
         float d = fminf(1, .45f * t->mud[i] + 4 * t->sink[i]);
         float w = .145f + .055f * d, bias = i < 2 ? .026f : .039f;
-        Print b = {x, z, sz * w, -sx * w, floor_y(x + sz * w, z - sx * w) + bias,
-                   floor_y(x - sz * w, z + sx * w) + bias, d, 0};
+        Print b = {x, z, sz * w, -sx * w, world_mesh_height(x + sz * w, z - sx * w) + bias,
+                   world_mesh_height(x - sz * w, z + sx * w) + bias, d, 0};
         Print a = start[i];
         float dx = x - a.x, dz = z - a.z, dist = dx * dx + dz * dz;
         if (a.depth && dist > .001f && dist < 1.44f)
@@ -161,7 +150,7 @@ void ruts_step(const Truck *t, float dt) {
             float out = side * (.6f + kick * (1 + 2 * h));
             float cx = x - .19f * sign * sx + side * .15f * sz;
             float cz = z - .19f * sign * sz - side * .15f * sx;
-            spray[next] = (Clod){cx, floor_y(cx, cz) + .1f, cz, out * sz - back * sx,
+            spray[next] = (Clod){cx, world_mesh_height(cx, cz) + .1f, cz, out * sz - back * sx,
                                  .95f + (1.2f + 2 * u) * kick, -out * sx - back * sz,
                                  .044f + .074f * h};
             next = (next + 1) % CLODS;

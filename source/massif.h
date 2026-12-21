@@ -346,3 +346,16 @@ static inline float massif_top(const Shape *s, float x, float z) {
 static inline float massif_tyre(const Shape *s, float x, float z, float fx, float fz, float radius) {
     return massif_hub(s, x, z, fx, fz, radius, NULL) - radius;
 }
+
+/* Keep the horizontal safety margin, but let the uphill bumper climb
+ * with the chassis. A level height test mistakes the next part of the
+ * same sloping slab for a vertical wall. */
+static inline bool massif_blocks(const Shape *s, float x, float z, float y, Bumper p) {
+    for (int a = -1; a <= 1; a += 2)
+        for (int b = -1; b <= 1; b += 2) {
+            float top = massif_top(s, x + 1.72f * a * p.fx + .89f * b * p.fz,
+                                   z + 1.72f * a * p.fz - .89f * b * p.fx);
+            if (top > y + 1.48f + fmaxf(0, a * p.nose_rise + b * p.side_rise)) return true;
+        }
+    return false;
+}

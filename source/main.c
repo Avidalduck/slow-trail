@@ -816,15 +816,12 @@ static void drive(float dt, u32 down) {
     float old_yaw = car.yaw, old_x = car.x, old_z = car.z;
     bool was_towing = link_state.towing, was_towed = link_state.towed;
     DriveResult r = convoy_step_group(&link_state, &car, controls, contact, net_slot(), dt);
-    if (!car.airborne && site_blocked(car.x, car.z) && !site_blocked(old_x, old_z)) {
+    if (!car.airborne && ((site_blocked(car.x, car.z) && !site_blocked(old_x, old_z)) ||
+                          (world_canyon_blocked(car.x, car.z) && !world_canyon_blocked(old_x, old_z)))) {
         car.x = old_x;
         car.z = old_z;
         car.speed = car.slide = 0;
-    }
-    if (!car.airborne && world_canyon_blocked(car.x, car.z) && !world_canyon_blocked(old_x, old_z)) {
-        car.x = old_x;
-        car.z = old_z;
-        car.speed = car.slide = 0;
+        drive_ground(&car);
     }
     if (trip.state.job == JOB_RESCUE) {
         Journey where = trip.state;
@@ -835,6 +832,7 @@ static void drive(float dt, u32 down) {
             car.x = old_x;
             car.z = old_z;
             car.speed = car.slide = 0;
+            drive_ground(&car);
         }
     }
     float moved = hypotf(car.x - old_x, car.z - old_z);
@@ -850,7 +848,7 @@ static void drive(float dt, u32 down) {
         toast_t = 1.4f;
     }
     if (r == NO_ANCHOR && (down & KEY_Y))
-        toast_set((car.kit & KIT_RACK) ? "No tree within 32 m." : "No tree within 23 m.");
+        toast_set((car.kit & KIT_RACK) ? "No anchor within 32 m." : "No anchor within 23 m.");
     if (r == BLOCKED && toast_t <= 0) toast_set("Stopped. Press B to reverse or X to recover.");
     if (car.tipped && !link_state.towed && toast_t <= 0) toast_set("Rolled over. Press X to recover.");
     if (car.grade > .32f && !car.low && gas > 0 && toast_t <= 0 && !active_trip(&trip.state))
@@ -1878,7 +1876,9 @@ static void render(float dt) {
             slope = fmaxf(slope, (ground - anchor) / d);
         }
         cam_y = anchor + length * slope;
-        heading = atan2f(tx - cam_x, tz - cam_z);
+        /* Keep the boom under a short span while the cab is beneath it. */
+        if (below && world_cut_below(car.x, car.y, car.z))
+            cam_y = fminf(cam_y, car.y + 4.8f);
     }
     if (photo_mode) {
         lens_x = tx - cam_x;
@@ -1925,7 +1925,8 @@ static void render(float dt) {
         C3D_FVUnifSet(GPU_VERTEX_SHADER, u_tint, tr, tg, tb, 1);
         C3D_FVUnifSet(GPU_VERTEX_SHADER, u_fog_range, 18, 1.f / (far_plane - 18), .82f, 0);
         headlights(ox, oz, tg);
-        world_draw(cam_x, cam_z, sinf(heading), cosf(heading), far_plane, anim_t, submit);
+        world_draw_eye(cam_x, cam_y, cam_z, tx - cam_x, ty - cam_y, tz - cam_z, far_plane,
+                       anim_t, submit);
         Vtx *truck = models + SKY_CAP;
         Vtx *scenery = truck + (NET_PLAYERS + 1) * MODEL_CAP;
         Vtx *tracks = scenery + SITE_CAP + WEATHER_CAP;
@@ -2325,7 +2326,7 @@ static void loading(const char *stage) {
     C2D_DrawTriangle(150, 96, GOLD, 184, 49, GOLD, 220, 96, GOLD, .44f);
     C2D_DrawTriangle(186, 96, PAPER, 217, 61, PAPER, 251, 96, PAPER, .45f);
     label(0, 110, 400, .95f, PAPER, "SLOW TRAIL", true);
-    label(0, 149, 400, .48f, GOLD, "CABIN RETURN   /   10.1", true);
+    label(0, 149, 400, .48f, GOLD, "HIGH TORQUE   /   11.0", true);
     C2D_TargetClear(target_bot, PAPER);
     C2D_SceneBegin(target_bot);
     label(0, 103, 320, .56f, INK, stage, true);

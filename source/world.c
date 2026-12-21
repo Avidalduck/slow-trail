@@ -48,6 +48,7 @@ typedef struct {
     Vtx *vbo;
     int n;
     uint16_t begin, end_ground;
+    float base, top;
     float tree_x[TREE_MAX], tree_z[TREE_MAX];
     uint16_t first[TREE_MAX], end[TREE_MAX];
     int tree_count, has_cabin;
@@ -302,7 +303,7 @@ typedef struct {
     enum Cover cover;
     float wood;
 } Point;
-static float near_grid[PER_LEVEL][CHUNK_N][CHUNK_N];
+static float near_grid[PER_LEVEL][CHUNK_N + 1][CHUNK_N + 1];
 static Point grid[CHUNK_N + 1][CHUNK_N + 1];
 
 /* The distant triangular surface can differ markedly from the elevation
@@ -904,12 +905,15 @@ static void build(Chunk *s, int cx, int cz, int level) {
     for (int z = 0; z <= cells; z++)
         for (int x = 0; x <= cells; x++)
             grid[z][x] = sample(ox + x * step, oz + z * step, level);
+    if (!level)
+        for (int z = 0; z <= cells; z++)
+            for (int x = 0; x <= cells; x++)
+                near_grid[s - g_slots][z][x] = grid[z][x].y;
     light_grid(cells, step);
     bool water = false;
     for (int z = 0; z < cells; z++)
         for (int x = 0; x < cells; x++) {
             Point *a = &grid[z][x], *c = &grid[z + 1][x + 1];
-            if (!level) near_grid[s - g_slots][z][x] = a->y;
             n = ground_vertex(n, a);
             n = ground_vertex(n, a + 1);
             n = ground_vertex(n, c);
@@ -956,7 +960,10 @@ static void build(Chunk *s, int cx, int cz, int level) {
         s->end[i] += s->begin;
     }
     if (n == SCRATCH_MAX) clipped++;
+    s->base = s->top = scratch[0].y;
     for (int i = 0; i < n; i++) {
+        if (scratch[i].y < s->base) s->base = scratch[i].y;
+        if (scratch[i].y > s->top) s->top = scratch[i].y;
         scratch[i].x -= origin_x;
         scratch[i].z -= origin_z;
     }
@@ -979,6 +986,34 @@ static bool ready(int l, int x, int z) {
     Chunk *s = slot(l, x, z);
     return s->vbo && s->cx == x && s->cz == z;
 }
+bool world_mesh_ready(float x, float z) {
+    return ready(0, (int)floorf(x / CHUNK_WORLD), (int)floorf(z / CHUNK_WORLD));
+}
+
+/* Match the two actual rendered triangles, including negative coordinates.
+ * All four corners belong to one cached tile even on a streaming seam. */
+float world_mesh_height(float x, float z) {
+    const float step = CHUNK_WORLD / CHUNK_N;
+    int i = (int)floorf(x / step), j = (int)floorf(z / step);
+    float u = (x - i * step) / step, v = (z - j * step) / step;
+    int cx = i / CHUNK_N - (i % CHUNK_N < 0);
+    int cz = j / CHUNK_N - (j % CHUNK_N < 0);
+    float a, b, c;
+    if (ready(0, cx, cz)) {
+        const float (*g)[CHUNK_N + 1] = near_grid[slot(0, cx, cz) - g_slots];
+        i -= cx * CHUNK_N;
+        j -= cz * CHUNK_N;
+        a = g[j][i];
+        b = u > v ? g[j][i + 1] : g[j + 1][i];
+        c = g[j + 1][i + 1];
+    } else {
+        a = world_grid_height(i, j);
+        b = world_grid_height(i + (u > v), j + (u <= v));
+        c = world_grid_height(i + 1, j + 1);
+    }
+    return u > v ? a * (1 - u) + c * v + b * (u - v) : a * (1 - v) + c * u + b * (v - u);
+}
+
 float world_grid_height(int i, int j) {
     int cx = i / CHUNK_N - (i % CHUNK_N < 0);
     int cz = j / CHUNK_N - (j % CHUNK_N < 0);
@@ -1421,13 +1456,31 @@ static void draw_life(float time, Submit submit, float cx, float cz, float fx, f
 typedef struct {
     float x, z, fx, fz, far;
     Submit submit;
+    float y, horizontal, vertical;
 } View;
+
+/* The projection is 52 degrees vertically, 400:240 horizontally.
+ * Project the entire tile, including its props and seams, onto the
+ * camera axes. Use the nearest and farthest depths of that box. A
+ * parent can be much flatter than its children, so test leaves only. */
+static bool in_view(const View *v, const Chunk *s, float size, float ahead, float side) {
+    float h = v->horizontal, k = v->vertical;
+    float reach = (.5f * size + 7.5f) * (fabsf(v->fx) + fabsf(v->fz));
+    float y = .5f * (s->top + s->base) - v->y;
+    float dy = .5f * (s->top - s->base);
+    float depth = h * ahead + k * y, extent = h * reach + fabsf(k) * dy;
+    float far = depth + extent;
+    if (far < 0 || depth - extent > v->far || side > .82f * far + reach) return false;
+    float up = h * y - k * ahead;
+    return fabsf(up) <= .49f * far + h * dy + fabsf(k) * reach;
+}
 static void draw_tile(const View *v, int l, int x, int z) {
     float size = CHUNK_WORLD * (1 << l);
     float dx = (x + .5f) * size - v->x, dz = (z + .5f) * size - v->z;
     float f = dx * v->fx + dz * v->fz, side = fabsf(dx * v->fz - dz * v->fx);
     float margin = 1.04f * size + 6;
-    if (f < -margin || f > v->far + margin || side > f * 1.05f + margin) return;
+    if (!v->horizontal && !v->vertical &&
+        (f < -margin || f > v->far + margin || side > f * 1.05f + margin)) return;
     if (l > 0 && quartet(l - 1, 2 * x, 2 * z)) {
         for (int j = 0; j < 2; j++)
             for (int i = 0; i < 2; i++)
@@ -1435,6 +1488,7 @@ static void draw_tile(const View *v, int l, int x, int z) {
     } else {
         Chunk *s = slot(l, x, z);
         if (s->vbo && s->cx == x && s->cz == z) {
+            if ((v->horizontal || v->vertical) && !in_view(v, s, size, f, side)) return;
             /* A close orbit may put a tree crown between the truck and
              * lens. Omit just that tree, retaining collision and scenery.
              * A first-person photo has no camera boom and sees every tree. */
@@ -1460,11 +1514,11 @@ static void draw_tile(const View *v, int l, int x, int z) {
         }
     }
 }
-void world_draw(float cx, float cz, float fx, float fz, float far_plane, float time, Submit submit) {
+static void draw_scene(View view, float time) {
+    Submit submit = view.submit;
     world_photo_peer(NULL, 0);
     world_photo_sites(NULL, 0);
     world_photo_wreck(NULL, 0);
-    View view = {cx, cz, fx, fz, far_plane, submit};
     triangles = 0;
     int l = levels - 1;
     for (int i = 0; i < SLOT_N; i++)
@@ -1476,7 +1530,17 @@ void world_draw(float cx, float cz, float fx, float fz, float far_plane, float t
         submit(outcrops, count);
         triangles += count / 3;
     }
-    draw_life(time, submit, cx, cz, fx, fz);
+    draw_life(time, submit, view.x, view.z, view.fx, view.fz);
+}
+void world_draw_eye(float cx, float cy, float cz, float dx, float dy, float dz,
+                    float far_plane, float time, Submit submit) {
+    float span = hypotf(dx, dz), d = fmaxf(.0001f, hypotf(span, dy));
+    draw_scene((View){cx, cz, span ? dx / span : 0, span ? dz / span : 1, far_plane, submit,
+                      cy, span / d, dy / d}, time);
+}
+/* Survey and mesh tools without a vertical field of view. */
+void world_draw(float cx, float cz, float fx, float fz, float far_plane, float time, Submit submit) {
+    draw_scene((View){cx, cz, fx, fz, far_plane, submit, 0, 0, 0}, time);
 }
 int world_obstacle(float x, float z) {
     if (formations_solid(x, z)) return 1;

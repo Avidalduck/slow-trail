@@ -48,6 +48,7 @@ static uint32_t step(uint32_t *state) {
 static void seated_stone(float x, float z, float rx, float rz, float h, uint32_t key, int style,
                          float bed_x) {
     float d = range2(x, z);
+    if (world_cut_clear(x, z, fmaxf(rx, rz) + 1)) return;
     if (d > 270 * 270 || (d > 120 * 120 && h < 1.7f) || count >= BLOCKS) return;
     /* Preserve the expensive bedding samples on a streaming refresh.
      * Swap reused entries to the front, discard old entries at the end. */
@@ -422,6 +423,52 @@ static void grove(Precinct p) {
     }
 }
 
+/* One continuous wearing surface. Rails stop at the landings and the
+ * diagonal struts stay outside the lower trail's 12 m opening. */
+static void short_span(Crosscut c, bool close) {
+    int profile = biome_world();
+    bool frost = profile == BIOME_FROST, red = profile == BIOME_REDROCK;
+    float r = frost ? .34f : red ? .81f : .50f;
+    float g = frost ? .48f : red ? .56f : .30f;
+    float b = frost ? .58f : red ? .38f : .17f;
+    float y = c.y, x = c.x, z = c.z;
+    n = mesh_box(mesh, n, CAP, x, y - .30f, z, CUT_HALF, .30f, CUT_WIDTH, r, g, b, 1);
+    for (int sign = -1; sign <= 1; sign += 2) {
+        float side = z + sign * (CUT_WIDTH - .20f);
+        n = mesh_box(mesh, n, CAP, x, y + .42f, side, CUT_HALF, red ? .42f : .11f, .17f,
+                     r + .12f, g + .13f, b + .10f, 1);
+        if (!close) continue;
+        n = mesh_box(mesh, n, CAP, x, y - .68f, side, CUT_HALF, .26f, .25f,
+                     r * .64f, g * .64f, b * .64f, 1);
+        for (int j = -3; j <= 3; ++j) {
+            float post = x + j * 4.5f;
+            n = mesh_box(mesh, n, CAP, post, y + .20f, side, .20f, .54f, .20f, r, g, b, 1);
+            if (abs(j) == 3)
+                n = mesh_box(mesh, n, CAP, post, y + .79f, side, .23f, .11f, .23f, 1, .67f, .12f, 1);
+        }
+        for (int j = -1; j <= 1; j += 2) {
+            float foot = x + j * 11, end = x + j * 6;
+            n = mesh_quad(mesh, n, CAP, foot, y - 4.3f, side, foot, y - 3.2f, side,
+                          end, y - .57f, side, end, y - 1.25f, side, r, g, b, 1);
+        }
+    }
+    if (close) {
+        for (int i = -13; i <= 13; ++i) {
+            float a = x + i;
+            n = mesh_quad(mesh, n, CAP, a, y + .014f, z - 3.1f, a, y + .014f, z + 3.1f,
+                          a + .06f, y + .014f, z + 3.1f, a + .06f, y + .014f, z - 3.1f,
+                          r * .58f, g * .58f, b * .58f, 1);
+        }
+        /* Paired trail blazes identify both ways up from the channel. */
+        for (int i = -1; i <= 1; i += 2)
+            for (int j = -1; j <= 1; j += 2) {
+                float a = x + 4 * i, v = z + 28 * j;
+                n = mesh_box(mesh, n, CAP, a, y + .45f, v, .11f, .92f, .11f, .28f, .23f, .16f, 1);
+                n = mesh_box(mesh, n, CAP, a, y + 1.2f, v, .15f, .17f, .15f, 1, .67f, .12f, 1);
+            }
+    }
+}
+
 void formations_update(float x, float z) {
     if (!mesh) return;
     float nx = world_origin_x(), nz = world_origin_z();
@@ -431,6 +478,14 @@ void formations_update(float x, float z) {
     last_x = x;
     last_z = z;
     count = n = nearby = 0;
+    if (biome_world() >= 0) {
+        int district = (int)floorf(z / 3600);
+        for (int i = 0; i < CROSSCUT_COUNT; i++) {
+            Crosscut c = world_cut(district, i);
+            float distance = range2(c.x, c.z);
+            if (distance < 345 * 345) short_span(c, distance < 125 * 125);
+        }
+    }
     int band = (int)floorf((z + 400) / 1200);
     Precinct p = world_precinct(band);
     float d = range2(p.x, precinct_z(p));
@@ -506,15 +561,18 @@ bool formations_clear(float x, float z) {
 /* Two physical levels share this strip. At river level it is the
  * piers that block the truck. On the deck it is the raised kerbs. */
 bool under_viaduct(float x, float y, float z) {
+    if (world_cut_below(x, y, z)) return true;
     if (y > GATE_DECK - 5) return false;
     Precinct p = world_precinct((int)floorf(z / 1200));
     return p.band % 3 == 0 && fabsf(x - p.x - 80) < 35 && fabsf(z - p.z) < 23;
 }
 bool viaduct_pier(float x, float z) {
     Precinct p = world_precinct((int)floorf(z / 1200));
-    return fabsf(z - p.z) < 4.9f && fabsf(remainderf(x - p.x - 80, 18)) < 3.55f;
+    return !(p.band % 3) && fabsf(x - p.x - 80) < 38 && fabsf(z - p.z) < 4.9f &&
+           fabsf(remainderf(x - p.x - 80, 18)) < 3.55f;
 }
 bool formations_solid(float x, float z) {
+    if (world_cut_rail(x, z)) return true;
     Precinct p = world_precinct((int)floorf(z / 1200));
     float u = x - p.x, v = z - p.z;
     if (!(p.band % 3) && fabsf(u - 80) < 36.8f && fabsf(v) > 1.92f && fabsf(v) < 4.6f) return true;
@@ -536,18 +594,14 @@ float formations_lift(float x, float z, float ground, float fx, float fz, float 
     return fmaxf(0, top - ground - (plane ? plane->support : radius));
 }
 
-bool formations_wall(float x, float z, float y, float fx, float fz) {
-    if (world_block_wall(x, z, y, fx, fz)) return true;
+bool formations_block(float x, float z, float y, Bumper bumper) {
+    if (world_block_wall(x, z, y, bumper)) return true;
     for (int i = 0; i < nearby; i++) {
         const Shape *s = blocks + close_ids[i];
         if ((s->m.h < 1.6f && s->m.base <= y) || fabsf(x - s->m.x) > s->m.rx + 2.3f ||
             fabsf(z - s->m.z) > s->m.rz + 2.3f)
             continue;
-        for (int a = -1; a <= 1; a += 2)
-            for (int b = -1; b <= 1; b += 2)
-                if (massif_top(s, x + 1.72f * a * fx + .89f * b * fz,
-                               z + 1.72f * a * fz - .89f * b * fx) > y + 1.48f)
-                    return true;
+        if (massif_blocks(s, x, z, y, bumper)) return true;
     }
     return false;
 }

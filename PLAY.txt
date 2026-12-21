@@ -1,4 +1,4 @@
-SLOW TRAIL   /   CABIN RETURN 10.1
+SLOW TRAIL   /   HIGH TORQUE 11.0
 New Nintendo 3DS, New Nintendo 3DS XL and New Nintendo 2DS XL
 
 INSTALL OR UPDATE
@@ -6,13 +6,19 @@ Back up /3ds/slowtrail/ on your SD card before updating. Extract the ZIP
 and merge its 3ds folder into the card root. Check that this file exists.
     /3ds/slow-trail/slow-trail.3dsx
 Open Slow Trail in the Homebrew Launcher. For local play, install
-10.1 on every system. The host shares both world type and seed.
-Check for CABINS / 10.1 at startup. The master QR follows new builds.
+11.0 on every system. The host shares both world type and seed.
+Check for TORQUE / 11.0 at startup. The master QR follows new builds.
 Version-specific codes, including the 9.0 QR, keep their original build.
 Old save in a new rock face? The game looks for a safe spot nearby
 when you load. Back up your saves before updating the terrain.
 Your old guide updates on the next wildlife photo. Restore your backup
 before downgrading. Earlier releases cannot read the expanded guide.
+
+CROSSINGS
+Six new bridges link the pass to the valley in every 3.6 km district.
+Look for the gold spans on surveyed tracks. Under a bridge, follow
+either turquoise exit up to the amber posts. Turn toward a bridge end
+to rejoin the track.
 
 CHOOSE A WORLD
 Up / Down, L / R or a tap selects a world. Press A or tap the gold
@@ -43,7 +49,7 @@ B from a stop           Release the brake, then hold B again to reverse
 D-pad Up / Down         High / low range. Either clears crawl mode
 Select in low           Toggle crawl. Hold A for a slow approach
 D-pad Right / Left      Drag brake on (HOLD) / off (FREE)
-Hold Y                  Winch a partner or pull yourself toward a tree
+Hold Y                  Winch a partner, tree or uphill rock
 X                       Right the truck where you rolled over
 Tap AUTO by the speed   Lock rear, then both axles, then back to AUTO
 Tap Trips / Start, Left  Trips, Garage, Atlas and Awards
@@ -153,7 +159,9 @@ lock the rear axle. Tap again to lock both if a front wheel lifts.
 Return to AUTO for tighter turns. Locks cannot lift the skid plate.
 Try crawl on a boulder. Ease one front tire onto the rock, then let
 the rear tire follow. Watch the springs compress and rebound with L/R.
-If stuck, release the pedals and hold Y near a tree within 23 m.
+Low range keeps its torque even at steep angles. Crawl caps speed.
+Point uphill and hold Y to hook a rock lip or tree within 23 m.
+Keep Y held through the climb. Release and re-aim for the next pull.
 Release Y to unhook. Press X after a bad landing, or tap the reset
 panel if overturned. The truck keeps its heading. If a wall, another
 truck or an unstable slope blocks the wheels, it tries within 5 m on
@@ -184,7 +192,7 @@ Your local tracks are temporary and do not alter the next crossing.
 Wide rock slabs sit off the main trails. Crawl over them in low.
 
 LOCAL WIRELESS
-1. Enable local wireless. Install version 10.1 on every system.
+1. Enable local wireless. Install version 11.0 on every system.
 2. One driver presses Start then Y to host. Up to three others press
    Start then R to join. You can also tap Local, then Host or Join.
    Join tries the first compatible open room. Retry if needed.

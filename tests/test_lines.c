@@ -185,7 +185,9 @@ static float drive(float ridge_offset) {
     CHECK(p.stones > p.points / 5);
     if (course == CRAWL_GRANITE) {
         CHECK(climb > 80);
-        CHECK(truck.locks == (ridge_offset == 0));
+        /* Stronger crawl can now clear the centre without the rear
+         * locker. The alternate line must still traverse in AUTO. */
+        CHECK(!truck.locks || (ridge_offset == 0 && truck.locks == 1));
     }
     if (course == CRAWL_MESA) CHECK(p.depth > .20f && p.depth < .35f && climb > 25 && p.channel > 10);
     world_free();

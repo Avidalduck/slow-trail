@@ -2,6 +2,7 @@
 #include "rig.h"
 #include "rewards.h"
 #include "world.h"
+#include "formation.h"
 #include <math.h>
 
 #define PI 3.14159265f
@@ -216,7 +217,8 @@ int truck_model(Vtx *v, const Truck *t, int slot, bool ping) {
         v[i].z = t->z - oz - x * sy + z * cy;
     }
     /* Keep the whole shadow on the ground, including its centre in a jump. */
-    float ground = world_height(t->x, t->z);
+    bool below = under_viaduct(t->x, t->y, t->z);
+    float ground = below ? world_mesh_height(t->x, t->z) : world_height(t->x, t->z);
     for (int j = 0; j < 12 && t->y - ground < 3.f; j++) {
         float a = j * PI / 6, b = (j + 1) * PI / 6;
         float x = t->x - ox, z = t->z - oz;
@@ -224,13 +226,15 @@ int truck_model(Vtx *v, const Truck *t, int slot, bool ping) {
               az = z - 1.08f * cosf(a) * sy + 1.88f * sinf(a) * cy;
         float bx = x + 1.08f * cosf(b) * cy + 1.88f * sinf(b) * sy,
               bz = z - 1.08f * cosf(b) * sy + 1.88f * sinf(b) * cy;
-        n = mesh_tri(v, n, MODEL_CAP, x, ground + .045f, z, ax, world_height(ax + ox, az + oz) + .045f,
-                     az, bx, world_height(bx + ox, bz + oz) + .045f, bz, .24f, .195f, .146f, 1);
+        float ay = below ? world_mesh_height(ax + ox, az + oz) : world_height(ax + ox, az + oz);
+        float by = below ? world_mesh_height(bx + ox, bz + oz) : world_height(bx + ox, bz + oz);
+        n = mesh_tri(v, n, MODEL_CAP, x, ground + .045f, z, ax, ay + .045f, az,
+                     bx, by + .045f, bz, .24f, .195f, .146f, 1);
     }
     if (t->winching) {
         float x = t->x - ox + 1.62f * sy, z = t->z - oz + 1.62f * cy, y = t->y + .7f;
         float ax = t->anchor_x - ox, az = t->anchor_z - oz,
-              ay = world_height(t->anchor_x, t->anchor_z) + 1.3f;
+              ay = t->anchor_y;
         n = mesh_quad(v, n, MODEL_CAP, x, y, z, x, y + .057f, z, ax, ay + .057f, az, ax, ay, az, .94f,
                       .68f, .2f, 1);
     }
@@ -259,9 +263,11 @@ int tow_model(Vtx *v, int n, const Truck *a, const Truck *b) {
         float u = i * .125f;
         Hitch next = {start.x + u * dx, start.y + (end.y - start.y) * u - .38f * u * (1 - u),
                       start.z + u * dz};
-        if (i < 8)
-            next.y =
-                fmaxf(next.y, world_height(next.x + world_origin_x(), next.z + world_origin_z()) + .15f);
+        if (i < 8) {
+            float px = next.x + world_origin_x(), pz = next.z + world_origin_z();
+            float y = under_viaduct(px, next.y, pz) ? world_mesh_height(px, pz) : world_height(px, pz);
+            next.y = fmaxf(next.y, y + .15f);
+        }
         float g = i == 1 || i == 8 ? .32f : .75f;
         n = mesh_quad(v, n, MODEL_CAP, prev.x, prev.y - .038f, prev.z, prev.x, prev.y + .038f, prev.z,
                       next.x, next.y + .038f, next.z, next.x, next.y - .038f, next.z, 1, g, .12f, 1);

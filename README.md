@@ -6,7 +6,13 @@ An off-road game for New Nintendo 3DS, New Nintendo 3DS XL and New Nintendo 2DS 
 
 Back up `/3ds/slowtrail/` on the SD card before updating. Extract `Slow-Trail.zip` and merge its `3ds` folder into the card root. Open `/3ds/slow-trail/slow-trail.3dsx` through the Homebrew Launcher. [PLAY.txt](PLAY.txt) includes the full control list, rescue instructions and save locations.
 
-**Updating to Cabin Return 10.1** — Look for **Cabins / 10.1** at startup. Your existing saves and cabin discoveries carry over. This update keeps the 10.0 terrain and wireless protocol.
+**High Torque 11.0** keeps existing saves and cabin discoveries. The terrain has changed, so install 11.0 on every system before a convoy. Look for **Torque / 11.0** at startup.
+
+### Getting back out of a ravine
+
+- **Climb from a stop.** Press Down, tap Select and hold A. Crawl limits speed while keeping low-range torque available all the way up the slope. A little rollback no longer locks the brakes. Spinning wheels mean the truck needs more grip or a better line.
+- **Winch uphill.** Point the nose at a rock lip or a steep bank and hold Y. The cable can catch high ground ahead as well as trees. Keep holding Y over the crest. Release to detach, then aim again for the next pitch. You can still run into a vertical face or high-center the truck.
+- **Find a crossing.** Six new bridges per 3.6 km district link the gold pass to the valley road. Zoom in on a surveyed section of the map for the gold spans and turquoise exits. Below a bridge, follow either ramp to the paired amber posts, then turn back toward a bridge end to rejoin the track.
 
 ### Respawn at a cabin
 
@@ -76,7 +82,7 @@ Each new stretch changes the bends, height and rock breaks. You can drive it in 
 | Expeditions | Tap Trips or press Start then Left. L/R change tabs, Up/Down choose a row, A confirms and B returns to driving. |
 | Hold on a hill | D-pad Right enables the drag brake (HOLD). Release the pedals to slow and hold where traction allows. Left selects FREE. |
 | Look around | L/R turn. The C Stick orbits the cab. Circle Pad down raises the camera and up lowers it by default. **Start → ZL** switches between inverted and normal Circle Pad Y across all three worlds. L + R returns to automatic follow. ZL zooms out, ZR in. |
-| Get unstuck | Press **X** or tap **Reset** when overturned. The truck goes upright at the same spot facing the same direction. Release both pedals, then drive away. Hold Y near a tree or another truck for a winch. |
+| Get unstuck | Press **X** or tap **Reset** when overturned. The truck goes upright at the same spot facing the same direction. Release both pedals, then drive away. Hold Y to winch to a tree or uphill rock, or to pull another truck. |
 | Take a photo | Tap **Camera**. **Y** switches between wildlife and a third-person view of your truck. Aim with either stick. Pan with L/R or D-pad Left/Right and centre with L + R. Zoom in with ZR or D-pad Up, out with ZL or D-pad Down. A shoots, B returns to driving. |
 | Review and save | Press Start, then Up for the field guide, Right for the camera roll, Down for checkpoints, Select for diagnostics or X to quit. |
 
@@ -145,7 +151,7 @@ Wildlife has a size-dependent contact volume. Speed relative to the truck contro
 
 ### Local wireless for two to four
 
-Use **10.1** for cabin respawns from the map and enable local wireless. Guests use the host’s terrain type and seed. Version 10.0 can join. Older versions generate different mountains and cannot join. Each system needs a copy of the game.
+Use **11.0** and enable local wireless. Guests use the host’s terrain type and seed. Older versions generate different mountains and cannot join. Each system needs a copy of the game.
 
 1. On one system press **Start then Y** to host as P1. Each of the other systems presses **Start then R** to join. Join scans once for the first compatible open room. Retry if the scan misses it. Start with one host nearby.
 2. Check the player count in the top strip of the dashboard. Match the truck paint to the numbered map markers. P1 is orange, P2 blue, P3 green and P4 purple. A driver keeps their number if someone else leaves. The host sets the clock and can rest at a cabin with B held and a tap of A.
@@ -219,13 +225,14 @@ docker run --rm --platform linux/amd64 -v "$PWD:/work" -w /work \
 - The map keeps 2,048 sparse 320 m tiles per seed, about 291 KB of working memory. It retires the least recently visited tiles when full. A visit clears about 80 m of fog and feathers to 130 m. Site proximity uses a finer threshold on the same grid. Driving with a host on a different seed uses a temporary guest map.
 
 - A seed drives the valley, three road profiles, cliffs, surface materials, river and crossings. Distances are in metres. Positive Z is forward at spawn. Positive X appears on the left in the chase camera. The main pass pattern repeats every 3.6 km. The rim branches repeat every 1,280 m, independently of the older passes and the gorge cycle. The seed varies the climb and the scenery between junctions. Streaming continues without an authored edge. Floating-point precision eventually limits very long journeys.
-- The steepest mountain faces cost wheel torque. Use low range and aim across the slope, avoiding excessive side lean. Projecting ridges and larger alpine boulders leave fewer straight climbs. Shallow water reduces grip. In deep water the truck floats and can paddle slowly towards shore or take a tow.
+- High range loses torque on steep faces. Low range keeps pulling until the tyres lose grip or the chassis tips. Use low range and aim across the slope, avoiding excessive side lean. Projecting ridges and larger alpine boulders leave fewer straight climbs. Shallow water reduces grip. In deep water the truck floats and can paddle slowly towards shore or take a tow.
 - Four independent springs resolve weight transfer, bump stops, compression and rebound in steps of at most 1/60 s. Each tire samples the rock faces across a 42 or 47 cm rolling radius and 33 cm tread. A skid plate supports the chassis between the wheels. The truck carries momentum off ledges and can tumble, land facing backwards or overturn. Contact remains approximate, especially on tall rocks at speed.
 - The four-wheel-drive model assigns drive force to each contact using suspension load, surface grip and engine demand. AUTO uses clutch preload and limited torque bias. Locking the rear or both axles ties rotation on each locked pair, with a steering penalty on firm ground. The slip and torque outputs are gameplay estimates. A high-centred truck may need another approach even with both axles locked.
 - Clock, seed and local elevation set showers, fog, afternoon storms, lightning and snowfall exclusive to Frost Ridge. Moisture and fresh cover change traction and rolling resistance after precipitation stops. Resting or joining a convoy evaluates the new conditions immediately. The weather schedule repeats each game day.
 
 ### Rendering, wildlife and sound
 
+- Wheel and chassis clearance use the same diagonal split as the rendered ground. The final check samples the steered tyre shoulders after pitch and roll, and lets suspension travel absorb the correction before moving the body. Mud still allows intentional tread sink. Camera culling accounts for each tile’s vertical extent and the full view direction, including steep downward views.
 - Seven nested grids hold at most 252 tiles on New hardware. The finest mesh has 1.5 m spacing. The renderer shifts the origin near the driver. It switches four child tiles together, checks neighbouring groups near the edge of each grid and stitches fine edges to the adjacent coarse mesh. It keeps nearby detail when the outer grid falls behind. Terrain shading, including slope, sky exposure and canopy shade, is calculated as tiles arrive. Fog reaches 1.8 km. The older-system fallback uses six layers and 900 m fog. Stereo is off. The top view is 400 × 240 and the dashboard is 320 × 240.
 - A full day/night cycle takes 900 seconds of active driving. The host's clock stops in menus and Camera. Each driver's headlights follow body pitch and roll and illuminate mesh vertices out to 42 m before fog. All four drivers can light the same ground. Overlapping beams use the strongest contribution at each vertex to preserve surface colour. There are no cast shadows.
 - The first candidate on each 15 m tile gets a single occupancy roll, with the existing canyon bonus. A separate seeded draw weights common, uncommon and rare residents 12, 5 and 2 within the local habitat. The map and guide use the same boundaries. New wildlife on high ridges can move to an open spot in the same tile to preserve climbable rocks. Each discovery reveals a colour model, rarity, field note, count and best distance. Wildlife reacts locally even while framing a shot. The four rarity tiers startle at 3, 6, 10 and 17 m at walking pace or slower. At 13 m/s and above the radii reach 7, 12, 19 and 26 m. The legendary species occupies one of 10,000 eligible placement rolls. Reloading a chunk reuses the seed.
@@ -234,7 +241,7 @@ docker run --rm --platform linux/amd64 -v "$PWD:/work" -w /work \
 
 ### Wireless behaviour
 
-Local play uses libctru UDS. The room version is 10 to prevent different terrain generations sharing a session. The beacon supplies the full seed and a room ID with the host climate in its top two bits. In protocol v6 each guest sends a 92-byte pose to P1. The host broadcasts one 380-byte frame containing all four slots, sample ages, per-guest expedition credits and a checksum. At a steady 15 Hz this is 9,840 bytes/s of game data across a full room, before radio overhead or immediate updates. The host relays guest sequences intact so a repeated frame cannot keep a silent truck moving. This costs an extra hop between guests. UDS node IDs stay stable across holes in the roster. Each join also gets a new session ID. A replacement cannot inherit the previous occupant's winch, cargo or badges. Checksums and range checks catch damaged packets. The room does not authenticate player identities.
+Local play uses libctru UDS. The room version is 11 to prevent different terrain generations sharing a session. The beacon supplies the full seed and a room ID with the host climate in its top two bits. In protocol v6 each guest sends a 92-byte pose to P1. The host broadcasts one 380-byte frame containing all four slots, sample ages, per-guest expedition credits and a checksum. At a steady 15 Hz this is 9,840 bytes/s of game data across a full room, before radio overhead or immediate updates. The host relays guest sequences intact so a repeated frame cannot keep a silent truck moving. This costs an extra hop between guests. UDS node IDs stay stable across holes in the roster. Each join also gets a new session ID. A replacement cannot inherit the previous occupant's winch, cargo or badges. Checksums and range checks catch damaged packets. The room does not authenticate player identities.
 
 While finishes are active, an optional 40-byte update carries join IDs and selected colours at most once per 0.8 seconds per sender, with three final updates after removal. The host relays finishes. They cannot update physics, extend a connection or unlock gear.
 
@@ -247,7 +254,8 @@ Contact and towing stop when a sample is more than 250 ms old. A truck disappear
 | Suite | Coverage |
 | --- | --- |
 | `test_massif`, `test_naos`, `test_marble` | Facet and tyre contact, terrace foundations, seeded gateways, dual-level crossings, restores and convoy arrivals |
-| `test_mesas`, `test_talus`, `test_grounding` | Generated canyon access, slab profiles, tile seams and rendered tread support |
+| `test_mesas`, `test_talus`, `test_grounding` | Generated canyon access, slab profiles, tile seams, rendered tread support and hard landings while steering |
+| `test_crossings` | Graded approaches, bridge deck and underpass resets, both directions on every span and both exit ramps |
 | `test_lines`, `test_atlas` | Continuous drives from Home, alternate lines, pin-following, map scrolling and cache refresh at large coordinates |
 | `test_mud`, `test_ruts` | Wet-bank stalls, crawl recovery, momentum, tyre choice, tread paths, airborne spray, reversing and rebasing |
 | `test_survey`, `test_parts` | Exploration retention, seed changes, interrupted writes, recovery of legacy crate upgrades and retry |
@@ -265,7 +273,7 @@ Contact and towing stop when a sample is more than 250 ms old. A truck disappear
 | `route_drive_test` | All three routes in both directions with normal inputs, six uphill shortcuts and 26 river crossings |
 | `test_controls` | Steering, pitch limits, gear selection, crawl, drag brake, reverse, cabin rest and winch input |
 | `test_rocks` | Tire contact, seams, streaming, 72 valley and 12 alpine crossings |
-| `test_ride` | Rendered wheels and suspension over 432 crossings and 750 mid-rock restarts |
+| `test_ride` | Loaded hill starts, uphill cable pulls, overhead camera coverage, 432 wheel crossings and 750 mid-rock restarts |
 | `test_drops` | Gravity, 4WD, cliff landings, drag brake, water, obstacle escape, rollover and X recovery |
 | `test_recovery` | Canyon rollovers, repeat resets, driving away and simultaneous four-player recovery across multiple seeds and canyons |
 | `test_fleet` | Four-truck impacts and pileups, different radio delays, two concurrent cables, competing rescuers and rejoining |
@@ -287,7 +295,7 @@ Contact and towing stop when a sample is more than 250 ms old. A truck disappear
 
 ## Handheld acceptance run
 
-1. Back up the SD save directories. Launch 10.1 from Homebrew on New 3DS and New 2DS XL with fresh and existing saves. On a fresh card create all three worlds, drive, take a photo and use Start then L between them. Relaunch, check the three positions and open the separate albums and checkpoints. Verify an earlier drive resumes in Pine Valley. Use Start then Select to check the session peak, longest stage, slowest autosave, GPU time, command buffer usage, triangles, tiles and free linear memory. Compare solo to a full room in the same spot.
+1. Back up the SD save directories. Launch 11.0 from Homebrew on New 3DS and New 2DS XL with fresh and existing saves. On a fresh card create all three worlds, drive, take a photo and use Start then L between them. Relaunch, check the three positions and open the separate albums and checkpoints. Verify an earlier drive resumes in Pine Valley. Use Start then Select to check the session peak, longest stage, slowest autosave, GPU time, command buffer usage, triangles, tiles and free linear memory. Compare solo to a full room in the same spot.
 2. Try Join without a host. Host one room and add guests one at a time until all show 4/4. Compare markers, truck colours, shared sky and landmarks. Have P1 rest at a cabin while P4 browses photos. Compare clocks after closing the roll. Confirm the clock stops while P1 pauses. Watch each truck steer, reverse, crawl over a rock and toggle lights.
 3. Try a push, a glancing impact and two rescues simultaneously, including a guest pulling a guest. Compete for one target. Brake, pause, reset and tap Meet during separate pulls. Verify releases. Choose different trucks with Meet, then send everyone to Home at once. Check there are four distinct parking spots. In Redrock Canyon, roll a truck near the arch and tap Reset. Press X together by Red Steps. Verify all four trucks remain in the canyon, separated and upright. Save and resume there.
 4. Separate by more than 125 m. Check the map, horn and Meet. Disconnect P2 mid-tow. Check that P3 and P4 can still play. Rejoin, check for stale cables or badges, then close the host. Verify each solo save. Save a guest checkpoint, leave, load it and check settings and field guide after restarting.

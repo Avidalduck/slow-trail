@@ -53,7 +53,9 @@ static void tick(int axis, int keys) {
         c = (Controls){.brake = true};
     }
     CHECK(drive_step(&truck, c, dt) == NORMAL);
-    CHECK(driver().upright && !site_blocked(truck.x, truck.z));
+    /* Brief droop over the yard lip is fine. A wreck, deep water or a
+     * sustained jump on this route means the driver lost control. */
+    CHECK(!truck.tipped && !truck.floating && truck.airtime < .20f && !site_blocked(truck.x, truck.z));
     CHECK(isfinite(truck.x + truck.y + truck.z + truck.speed + truck.roll + truck.pitch));
     day = advance_day(day, dt);
     if (trip_host(&trip, driver(), NULL, false, dt) && !active_trip(&trip.state))
@@ -130,20 +132,26 @@ static void rescue(void) {
     CHECK(truck.brake && truck.speed == 0 && truck.distance > 400);
 }
 
-/* A line 70 cm closer to the crown puts the front skid plate on the
- * rock. Briefly unloaded wheels must not break the cable to the tree. */
-static void tree_pull(void) {
+/* Winch up the rock crown. Keep the original uphill anchor even as the
+ * nearest tree changes and the suspension unloads. */
+static void slope_pull(void) {
     for (int i = 0; i < fps; i++)
         tick(0, 0);
     CHECK(truck.brake && truck.speed == 0 && truck.grade > .4f);
-    float x = truck.x, z = truck.z, tx, tz;
-    CHECK(world_nearest_tree(x, z, winch_range(truck.kit), &tx, &tz));
-    for (int i = 0; i < fps; i++) {
+    float x = truck.x, z = truck.z, y = truck.y;
+    float tree_x, tree_z;
+    CHECK(world_nearest_tree(x, z, winch_range(truck.kit), &tree_x, &tree_z));
+    tick(0, CABLE);
+    float tx = truck.anchor_x, tz = truck.anchor_z, ty = truck.anchor_y;
+    CHECK(tx == tree_x && tz == tree_z);
+    float reach = hypotf(tx - x, tz - z);
+    CHECK(truck.winching && ty > y && hypotf(reach, ty - y) <= winch_range(truck.kit));
+    for (int i = 1; i < fps; i++) {
         tick(0, CABLE);
-        CHECK(truck.winching && truck.anchor_x == tx && truck.anchor_z == tz);
+        CHECK(truck.winching && truck.anchor_x == tx && truck.anchor_z == tz && truck.anchor_y == ty);
     }
     float moved = hypotf(truck.x - x, truck.z - z);
-    CHECK(moved > 1.5f && fabsf(hypotf(truck.x - tx, truck.z - tz) - 1.8f) < .05f);
+    CHECK(moved > 1.5f && hypotf(truck.x - tx, truck.z - tz) < reach - 1.45f);
     for (int i = 0; i < fps; i++)
         tick(0, 0);
     CHECK(!truck.winching && truck.brake && truck.speed == 0 && !world_clipped());
@@ -168,7 +176,7 @@ static void climb(int attempt) {
         if (i % (fps / 10) == 0) axis = truck.yaw > -1.2f ? 156 : aim(truck.x - 4, line);
         int keys = GAS | (i == 0 ? SELECT : 0);
         if (attempt == WINCH && i == 16 * fps) {
-            tree_pull();
+            slope_pull();
             return;
         }
         if (attempt == LOCKS && i == 16 * fps) {

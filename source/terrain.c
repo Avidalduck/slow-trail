@@ -46,6 +46,11 @@ typedef struct {
     float mine_y, camp_y, rescue_x;
 } District;
 static District districts[4];
+static struct {
+    int region, profile;
+    bool valid;
+    Crosscut cut;
+} cuts[4][CROSSCUT_COUNT];
 #define BRIDGE_UPSTREAM 132.f
 
 /* Pocket coordinates stay in the same save/map frame as the crates. The
@@ -72,6 +77,7 @@ void terrain_seed(uint32_t seed) {
     memset(valid, 0, sizeof valid);
     memset(districts, 0, sizeof districts);
     memset(mesas, 0, sizeof mesas);
+    memset(cuts, 0, sizeof cuts);
 }
 
 static inline float mix(float a, float b, float t) {
@@ -548,7 +554,108 @@ static bool mesa_reserved(float x, float z) {
     return fabsf(dx) < (fabsf(t) < 26 ? 6.f : 3.8f);
 }
 
+/* Keep every cut away from the saddle lake, cleft towers and named
+ * climbs. Vary the location of the crossing within each watershed. */
+static const float cuts_z[CROSSCUT_COUNT] = {584, 918, 1176, 1848, 2094, 2370};
+
+Crosscut world_cut(int district, int index) {
+    unsigned slot = (unsigned)district & 3;
+    if ((unsigned)index >= CROSSCUT_COUNT || climate < 0) return (Crosscut){0};
+    if (cuts[slot][index].valid && cuts[slot][index].region == district &&
+        cuts[slot][index].profile == climate)
+        return cuts[slot][index].cut;
+    uint32_t k = 0x1538dbeu + index * 811u + climate * 179u;
+    float z = 3600.f * district + cuts_z[index] + 12 * knot(district, k);
+    TrailPoint high = world_pass(z), road = world_trail(z);
+    float west = high.x + 5, east = road.x - 5;
+    float x = mix(west, east, .5f + .115f * knot(district, k + 37));
+    /* Each approach has two 8 m vertically rounded ends. Integrate
+     * grade over the remaining run, rather than lerping elevations
+     * across a short, potentially vertical join. */
+    float grade = (high.height - road.height) / (east - west - 2 * (CUT_HALF + 8));
+    float y = high.height - grade * (x - CUT_HALF - west - 8);
+    Crosscut c = {x, z, y, west, east, grade};
+    cuts[slot][index].region = district;
+    cuts[slot][index].profile = climate;
+    cuts[slot][index].cut = c;
+    cuts[slot][index].valid = true;
+    return c;
+}
+
+static bool cut_near(float z, float margin, Crosscut *out) {
+    if (climate < 0) return false;
+    int district = cell(z / 3600);
+    float station = z - district * 3600.f;
+    if (station < cuts_z[0] - margin - 12 || station > cuts_z[CROSSCUT_COUNT - 1] + margin + 12) return false;
+    for (int i = 0; i < CROSSCUT_COUNT; i++) {
+        if (fabsf(station - cuts_z[i]) > margin + 12) continue;
+        *out = world_cut(district, i);
+        return fabsf(z - out->z) <= margin;
+    }
+    return false;
+}
+
+bool world_cut_clear(float x, float z, float margin) {
+    Crosscut c;
+    if (!cut_near(z, 37 + margin, &c)) return false;
+    float dx = fabsf(x - c.x);
+    return x > c.west - 6 - margin && x < c.east + 6 + margin &&
+           (fabsf(z - c.z) < 6 + margin || dx < 24 + margin);
+}
+
+bool world_cut_rail(float x, float z) {
+    Crosscut c;
+    return cut_near(z, CUT_WIDTH + .9f, &c) && fabsf(z - c.z) > CUT_WIDTH - 1.25f &&
+           fabsf(x - c.x) < CUT_HALF + .8f;
+}
+
+bool world_cut_below(float x, float y, float z) {
+    Crosscut c;
+    return cut_near(z, CUT_WIDTH + 3, &c) && fabsf(x - c.x) < CUT_HALF + 1 && y < c.y - 2.6f;
+}
+
+static float rounded_run(float u, float length) {
+    if (u <= 0) return 0;
+    if (u >= length) return length - 8;
+    if (u < 8) return u * u / 16;
+    if (u > length - 8) return length - 8 - (length - u) * (length - u) / 16;
+    return u - 4;
+}
+
+static float crosscut(float x, float z, float h, WorldSample *a, bool deck) {
+    Crosscut c;
+    if (!cut_near(z, 66, &c) || x < c.west - 4 || x > c.east + 4) return h;
+    const Section *s = section(z);
+    float dx = fabsf(x - c.x), dz = fabsf(z - c.z);
+    float shoulder = fade((32 - dx) / 12);
+    float width = 5 + 30 * shoulder;
+    float weight = 1 - fade((dz - width) / 31);
+    if (!weight) return h;
+    float join = smaller(x - s->high.x, s->road.x - x);
+    /* A bend can carry the road past the end of a cut on either side.
+     * Feather that edge too so the outer verge never ends in a step. */
+    weight *= fade((join - 2) / 6) * fade((smaller(x - c.west, c.east - x) + 4) / 4);
+    if (!weight) return h;
+    float run = (x < c.x ? c.x - c.west : c.east - c.x) - CUT_HALF;
+    float y = c.y + (x < c.x ? c.grade : -c.grade) * rounded_run(dx - CUT_HALF, run);
+    /* Two open mouths lead from the channel to turning shelves. The
+     * 8 m drop is recovered in 22 m, for a maximum 55 percent grade.
+     * Keep the bed continuous even when sampling the separate deck. */
+    bool top = deck && dx <= CUT_HALF && dz <= CUT_WIDTH;
+    float trench = top ? 0 : fade((CUT_HALF - dx) / 8) * (1 - fade((dz - 6) / 22));
+    y -= 8 * trench;
+    if (a) {
+        float path = 1 - fade((dz - 2.1f) / 2);
+        if (dx < CUT_HALF && !top) path = 1 - fade((dx - 2.4f) / 3);
+        a->trail = mix(a->trail, path, weight);
+        a->rock = mix(a->rock, .76f * (1 - path), weight);
+        a->moisture = mix(a->moisture, .25f, weight);
+    }
+    return mix(h, y, weight);
+}
+
 bool world_reserved(float x, float z) {
+    if (world_cut_clear(x, z, 1.5f)) return true;
     const Section *r = section(z);
     if (climate >= 0 && r->rim > r->road.x && fabsf(x - r->rim) < 6) return true;
     if (climate == BIOME_FROST) {
@@ -741,6 +848,14 @@ static float sandstone(const Mesa *m, float x, float t, float dx, float weight, 
         float slab = 22 + grade + lane * (.06f + .13f * rib) + .7f * shelf + .17f * grit;
         wall = mix(wall, slab - floor, fill);
         exposed = larger(exposed, fill);
+    }
+    /* Leave opposing breaches in the outer fins. Grade from the wash
+     * floor to each lip so the deep river-side slot also has a way up. */
+    if (climate == BIOME_REDROCK && edge > 0) {
+        float notch = smaller(fabsf(t + 96), fabsf(t - 115));
+        float k = (1 - fade((notch - 5) / 14)) * (1 - fade((edge - 48) / 21));
+        float slope = dx < 0 && t > 0 ? -.42f : .72f;
+        wall = mix(wall, slope * smaller(edge, 46), k);
     }
     if (a) {
         float rock = unit(.20f + .66f * exposed + .15f * grit + .11f * shelf);
@@ -1234,6 +1349,7 @@ static float landscape(float x, float z, WorldSample *material, bool deck) {
  * In the desert only springs beneath the aqueducts hold standing water. */
 static float surface(float x, float z, WorldSample *a, bool deck) {
     float h = landscape(x, z, a, deck);
+    if (climate >= 0) h = crosscut(x, z, h, a, deck);
     if (h <= 0 && climate == BIOME_FROST) {
         if (a) *a = (WorldSample){0, 0, 0, 1};
         return 0;

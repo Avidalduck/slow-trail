@@ -24,7 +24,13 @@ float world_origin_x(void);
 float world_origin_z(void);
 /* Integral indices into the 1.5 m near mesh. */
 float world_grid_height(int i, int j);
+bool world_mesh_ready(float x, float z);
+float world_mesh_height(float x, float z);
 typedef void (*Submit)(const Vtx *, int);
+/* Camera vector need not be normalized. Keep all six faces of a
+ * terrain tile in view, including the ground behind a raised boom. */
+void world_draw_eye(float cx, float cy, float cz, float dx, float dy, float dz,
+                    float far_plane, float time, Submit submit);
 void world_draw(float cx, float cz, float fx, float fz, float far_plane, float time, Submit submit);
 #define PHOTO_RANGE 30.f
 #define PHOTO_FAR 46.f
@@ -82,7 +88,10 @@ int world_nearest_tree(float x, float z, float max_dist, float *out_x, float *ou
 int world_touch_cabin(float x, float z, float max_dist, float *out_x, float *out_z);
 /* Trees and cabins block driving. Rocks add to suspension height in metres. */
 int world_obstacle(float x, float z);
-bool world_block_wall(float x, float z, float y, float fx, float fz);
+typedef struct {
+    float fx, fz, nose_rise, side_rise;
+} Bumper;
+bool world_block_wall(float x, float z, float y, Bumper bumper);
 /* The wash is by the first cabin (district 0). Use a pass district for
  * the ridge and a pocket index for the mesa. t = 0..1 is the rock run,
  * -1..0 leads in from the road for the wash and ridge. */
