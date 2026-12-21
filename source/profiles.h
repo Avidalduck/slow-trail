@@ -14,6 +14,9 @@ typedef struct {
     SaveData save;
 } WorldSlot;
 
+/* One Circle Pad preference per handheld, shared by every world. */
+bool camera_inverted(void);
+bool camera_set_inverted(bool inverted);
 void profile_scan(WorldSlot slots[WORLD_COUNT]);
 bool profile_mkdir(const WorldFiles *files);
 /* Run only from the title, with no world or save worker running. */

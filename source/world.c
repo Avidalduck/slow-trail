@@ -22,7 +22,12 @@
 #define PER_LEVEL (SLOT_N * SLOT_N)
 
 typedef struct {
+    float remaining, vertical, lift, spin, angle, joint, swing, face;
+} Tumble;
+typedef struct {
     float x, z, phase, home_x, home_z;
+    Tumble fall;
+    float immunity;
     float vx, vz, alert, linger, stride;
     uint8_t kind;
 } Animal;
@@ -106,6 +111,8 @@ static int pyramid(Vtx *v, int n, float x, float y, float z, float w, float h, C
 }
 static int add_rock(Vtx *v, int n, float x, float y, float z, float w, float h, uint32_t key) {
     Color c = mix((Color){.40f, .36f, .32f}, (Color){.66f, .62f, .56f}, (key & 255) / 255.f);
+    if (biome_world() == BIOME_REDROCK) c = (Color){c.r * 1.3f, c.g * .8f, c.b * .54f};
+    if (biome_world() == BIOME_FROST) c = (Color){c.b, c.g + .1f, c.r + .2f};
     n = pyramid(v, n, x, y - h * ROCK_SINK, z, w, h, c);
     if (w > .55f)
         n = pyramid(v, n, x + w * .22f, y - h * .05f, z - w * .16f, w * .48f, h * .55f, shade(c, .82f));
@@ -149,7 +156,10 @@ static int outcrop(Chunk *s, int n, float x, float y, float z, uint32_t key, int
                                            .shear = shear};
     }
     Color rock = mix((Color){.28f, .31f, .37f}, (Color){.57f, .50f, .42f}, ((key >> 14) & 7) / 7.f);
-    Color cap = mix(rock, (Color){.83f, .87f, .91f}, sat((y - 300) / 140) * ((key & 3) / 3.f));
+    if (biome_world() == BIOME_REDROCK) rock = (Color){rock.r + .26f, rock.g * .8f, rock.b * .5f};
+    float snow =
+        biome_world() < 0 ? sat((y - 300) / 140) * ((key & 3) / 3.f) : biome_world() == BIOME_FROST;
+    Color cap = mix(rock, (Color){.89f, .94f, .99f}, snow);
     const float u[] = {-.4f, .4f, 1, 1, .4f, -.4f, -1, -1};
     const float v[] = {-1, -1, -.4f, .4f, 1, 1, .4f, -.4f};
     const float light[] = {.86f, 1.04f, 1.12f, .92f, .81f, .63f, .56f, .70f};
@@ -195,10 +205,10 @@ static const float stock[] = {0, .007689f, .031670f, .075326f, .147971f, .291938
 static const float large[] = {0, .006859f, .028072f, .065896f, .125762f, .223221f, .373563f};
 #include "talus.h"
 
-/* Two trunk quads and four fronds. Distant tiles stay a single crown. */
+/* Two trunk quads and four fronds around the springs. */
 static int add_palm(Vtx *v, int n, float x, float y, float z, float h, int level) {
     Color leaf = {.18f, .46f, .20f};
-    if (level > 1) return pyramid(v, n, x, y - 1, z, h * .25f, h + 1, leaf);
+    if (level > 1 && biome_world() < 0) return pyramid(v, n, x, y - 1, z, h * .25f, h + 1, leaf);
     n = mesh_quad(v, n, SCRATCH_MAX, x - .12f, y - .4f, z, x + .12f, y - .4f, z, x + .08f, y + h * .82f,
                   z, x - .08f, y + h * .82f, z, .55f, .36f, .22f, 1);
     n = mesh_quad(v, n, SCRATCH_MAX, x, y - .4f, z - .12f, x, y - .4f, z + .12f, x, y + h * .82f,
@@ -211,6 +221,24 @@ static int add_palm(Vtx *v, int n, float x, float y, float z, float h, int level
                       x + ox * .5f, top - h * .2f, z + oz * .5f, x + ox * .34f, top - h * .26f,
                       z + oz * .28f, leaf.r, leaf.g, leaf.b, 1);
     }
+    return n;
+}
+
+/* Branches fork at different heights and turn upright. The centre post
+ * doubles as the winch anchor. Distant plants keep the forked outline. */
+static int cactus(Vtx *v, int n, float x, float y, float z, float h, uint32_t key, int level) {
+    float w = .052f * h;
+    n = mesh_box(v, n, SCRATCH_MAX, x, y + .5f * h - .24f, z, w, h * .5f + .24f, w, .22f, .42f, .31f, 1);
+    for (int i = -1; i <= 1; i += 2) {
+        float dx = i * .20f * h, dz = dx * (key & 8 ? .65f : -.65f);
+        float b = y + h * (.41f + i * .09f);
+        n = mesh_quad(v, n, SCRATCH_MAX, x, b, z, x + dx, b + w, z + dz, x + dx, b + 3 * w, z + dz, x,
+                      b + 2 * w, z, .22f, .46f, .32f, 1);
+        float tip = b + .32f * h;
+        n = mesh_quad(v, n, SCRATCH_MAX, x + dx - w, b + w, z + dz, x + dx + w, b + w, z + dz,
+                      x + dx + w, tip, z + dz, x + dx - w, tip, z + dz, .31f, .52f, .34f, 1);
+    }
+    if (!level && (key & 16)) n = pyramid(v, n, x, y + h, z, w, w, (Color){1, .29f, .13f});
     return n;
 }
 
@@ -251,51 +279,87 @@ static int aspen(Vtx *v, int n, float x, float y, float z, float h, uint32_t key
     }
     return crown(v, n, x, top, z, h * .245f, h * .30f, c, level ? 4 : 6);
 }
-static int add_tree(Vtx *v, int n, float x, float y, float z, float h, uint32_t key, int level) {
-    if (y < 122 && ((key >> 18) & 7) < (y < 58 ? 5u : 3u)) return aspen(v, n, x, y, z, h, key, level);
+static int add_tree(Vtx *v, int n, float x, WorldSample a, float z, float h, uint32_t key, int level,
+                    bool palm) {
+    int climate = biome_world();
+    float y = a.height;
+    if (palm || (climate < 0 && world_redrock(x, z) > .45f))
+        return add_palm(v, n, x, y, z, h + .8f, level);
+    if (climate == BIOME_REDROCK) return cactus(v, n, x, y, z, .51f * h, key, level);
+    if (climate == BIOME_PINE ? a.moisture >= .74f && (key & 3)
+                              : climate < 0 && y < 122 && ((key >> 18) & 7) < (y < 58 ? 5u : 3u))
+        return aspen(v, n, x, y, z, h, key, level);
     Color c = mix((Color){.07f, .23f, .22f}, (Color){.26f, .48f, .26f}, (key & 255) / 255.f);
+    bool frost = climate == BIOME_FROST;
+    if (frost) {
+        c = mix((Color){.09f, .24f, .29f}, (Color){.49f, .71f, .79f}, a.moisture);
+        h *= 1 - sat((y - 120) / 230);
+    }
+    /* Denser lodgepole stands have taller, more slender crowns. */
+    float width = h;
+    if (climate == BIOME_PINE) {
+        h *= a.moisture >= .52f ? 1.52f : 1.14f;
+        if (a.moisture < .52f) width *= 1.2f;
+    }
+    Color cap = frost ? (Color){.87f, .95f, 1} : c;
     if (level == 1) {
-        n = pyramid(v, n, x, y - .38f, z, h * .21f, h * .72f, shade(c, .8f));
-        return pyramid(v, n, x, y + .33f * h, z, h * .16f, h * .67f, c);
+        n = pyramid(v, n, x, y - .38f, z, width * .21f, h * .72f, shade(c, .8f));
+        return pyramid(v, n, x, y + .33f * h, z, width * .16f, h * .67f, cap);
     }
     if (level == 0) {
         n = mesh_quad(v, n, SCRATCH_MAX, x - .14f, y - .6f, z, x + .14f, y - .6f, z, x + .1f,
                       y + h * .5f, z, x - .1f, y + h * .5f, z, .28f, .18f, .13f, 1);
         n = mesh_quad(v, n, SCRATCH_MAX, x, y - .6f, z - .14f, x, y - .6f, z + .14f, x, y + h * .5f,
                       z + .1f, x, y + h * .5f, z - .1f, .36f, .23f, .16f, 1);
-        float u = h * .14f;
+        float u = width * .14f;
         n = mesh_quad(v, n, SCRATCH_MAX, x - u, y + .08f, z, x, y + .08f, z - u, x + u, y + .08f, z, x,
-                      y + .08f, z + u, .18f, .29f, .19f, 1);
-        n = pyramid(v, n, x, y + .16f * h, z, .21f * h, h * .53f, shade(c, .78f));
-        n = pyramid(v, n, x, y + .36f * h, z, .17f * h, h * .49f, c);
-        return pyramid(v, n, x, y + .55f * h, z, .12f * h, h * .45f, shade(c, 1.12f));
+                      y + .08f, z + u, .18f, .29f, frost ? .36f : .19f, 1);
+        n = pyramid(v, n, x, y + .16f * h, z, .21f * width, h * .53f, shade(c, .78f));
+        n = pyramid(v, n, x, y + .36f * h, z, .17f * width, h * .49f, c);
+        return pyramid(v, n, x, y + .55f * h, z, .12f * width, h * .45f, shade(cap, 1.12f));
     }
-    return pyramid(v, n, x, y - 1, z, h * .23f, h + 1, c);
+    return pyramid(v, n, x, y - 1, z, width * .23f, h + 1, c);
 }
 static int add_cabin(Vtx *v, int n, float x, float z) {
     float y = world_height(x, z);
+    bool adobe = biome_world() == BIOME_REDROCK, snow = biome_world() == BIOME_FROST;
+    float peak = y + (snow ? 5.6f : 4.25f);
     n = mesh_box(v, n, SCRATCH_MAX, x, y - .24f, z, 2.9f, .6f, 2.1f, .29f, .24f, .21f, 1);
-    n = mesh_box(v, n, SCRATCH_MAX, x, y + 1.4f, z, 2.5f, 1.2f, 1.85f, .68f, .43f, .24f, 1);
+    Color wall = adobe  ? (Color){.91f, .61f, .37f}
+                 : snow ? (Color){.52f, .24f, .15f}
+                        : (Color){.68f, .43f, .24f};
+    n = mesh_box(v, n, SCRATCH_MAX, x, y + 1.4f, z, 2.5f, 1.2f, 1.85f, wall.r, wall.g, wall.b, 1);
+    if (adobe) {
+        /* Flat adobe cap with projecting timber rafters. */
+        n = mesh_box(v, n, SCRATCH_MAX, x, y + 2.8f, z, 2.57f, .29f, 1.93f, .82f, .455f, .28f, 1);
+        for (int i = -2; i <= 2; i++)
+            n = mesh_box(v, n, SCRATCH_MAX, x + i, y + 2.4f, z, .1f, .1f, 2.2f, .34f, .2f, .14f, 1);
+    }
     for (int i = -1; i <= 1; i += 2) {
-        float side = x + i * 3;
-        n = mesh_quad(v, n, SCRATCH_MAX, side, y + 2.45f, z - 2.25f, x, y + 4.25f, z - 2.25f, x,
-                      y + 4.25f, z + 2.25f, side, y + 2.45f, z + 2.25f, i > 0 ? .72f : .45f, .17f, .12f,
-                      1);
-        float fz = z + i * 1.85f;
-        n = mesh_tri(v, n, SCRATCH_MAX, x - 2.5f, y + 2.55f, fz, x + 2.5f, y + 2.55f, fz, x, y + 4.2f,
-                     fz, .43f, .26f, .16f, 1);
+        if (!adobe) {
+            float side = x + i * 3;
+            Color roof = snow ? (Color){.89f, .94f, 1} : (Color){.72f, .17f, .12f};
+            if (i < 0) roof = shade(roof, .72f);
+            n = mesh_quad(v, n, SCRATCH_MAX, side, y + 2.45f, z - 2.25f, x, peak, z - 2.25f, x, peak,
+                          z + 2.25f, side, y + 2.45f, z + 2.25f, roof.r, roof.g, roof.b, 1);
+            float fz = z + i * 1.85f;
+            n = mesh_tri(v, n, SCRATCH_MAX, x - 2.5f, y + 2.55f, fz, x + 2.5f, y + 2.55f, fz, x, peak,
+                         fz, .43f, .26f, .16f, 1);
+        }
         n = mesh_box(v, n, SCRATCH_MAX, x + i * 1.6f, y + 1.6f, z - 1.88f, .5f, .52f, .05f, 1, .81f,
                      .41f, 1);
         n = mesh_box(v, n, SCRATCH_MAX, x + i * 2.52f, y + 1.6f, z, .05f, .52f, .76f, 1, .81f, .41f, 1);
     }
-    n = mesh_box(v, n, SCRATCH_MAX, x, y + 1.25f, z - 1.88f, .48f, .92f, .08f, .26f, .17f, .12f, 1);
-    return mesh_box(v, n, SCRATCH_MAX, x - 1.6f, y + 3.5f, z + .9f, .28f, .95f, .28f, .29f, .25f, .24f,
-                    1);
+    n = mesh_box(v, n, SCRATCH_MAX, x, y + 1.25f, z - 1.88f, .48f, .92f, .08f, adobe ? .08f : .26f,
+                 adobe ? .46f : .17f, adobe ? .50f : .12f, 1);
+    return mesh_box(v, n, SCRATCH_MAX, x - 1.6f, y + (snow ? 4.2f : 3.5f), z + .9f, .28f, .95f, .28f,
+                    .29f, .25f, .24f, 1);
 }
 
 /* Wheel ruts follow the carved bench independently of the coarse grass
  * colours. Each longitudinal strip belongs to exactly one near tile. */
 static int ruts(int n, float ox, float oz) {
+    Color tread = biome_world() == BIOME_FROST ? (Color){.45f, .57f, .73f} : (Color){.64f, .423f, .25f};
     for (int route = 0; route < 2; route++)
         for (int k = 0; k < 10; k++) {
             float z = oz + 1.5f * k, end = z + 1.5f;
@@ -312,7 +376,8 @@ static int ruts(int n, float ox, float oz) {
                 float ax = a.x + side * aw * .88f, bx = b.x + side * bw * .88f;
                 float y = world_height(ax, z) + .047f, h = world_height(bx, end) + .047f;
                 n = mesh_quad(scratch, n, SCRATCH_MAX, ax - aw * .17f, y, z, ax + aw * .17f, y, z,
-                              bx + bw * .17f, h, end, bx - bw * .17f, h, end, .64f, .423f, .25f, 1);
+                              bx + bw * .17f, h, end, bx - bw * .17f, h, end, tread.r, tread.g, tread.b,
+                              1);
             }
         }
     return n;
@@ -334,6 +399,25 @@ static void remember_animal(float x, float z, int kind, float phase) {
     if (herd_count < PER_LEVEL * 2) replace = herd_count++;
     herd[replace] =
         (Animal){.x = x, .z = z, .home_x = x, .home_z = z, .phase = phase, .kind = (uint8_t)kind};
+}
+
+/* Vary tree density across the same large stands as the ground cover. */
+static bool wooded(WorldSample a, uint32_t key) {
+    int climate = biome_world();
+    if (climate == BIOME_REDROCK)
+        return a.height < 8 ? key % 8 == 0 : a.rock < .52f && a.moisture > .38f && key % 11 == 0;
+    if (a.height > 242 + (key % 32) || a.rock >= .52f) return false;
+    if (climate == BIOME_PINE) return a.moisture >= .34f && key % 10 < (a.moisture < .52f ? 3u : 6u);
+    if (climate == BIOME_FROST) return a.moisture > .48f && key % 10 < 5;
+    return key % 5 < 2 && a.height < 185 + (key % 32);
+}
+
+/* The launch beach is reserved for the truck. Grow palms along its
+ * two shoulders while leaving a clear line under the centre arch. */
+static bool palm_bank(float x, float z) {
+    Precinct p = world_precinct((int)floorf(z / 1200));
+    float side = fabsf(x - p.x - 80), end = fabsf(z - p.z);
+    return !(p.band % 3) && side > 12 && side < 24 && end > 36 && end < 48;
 }
 
 /* The cabin sits just off the hardpack. Its pullout is always on the
@@ -362,15 +446,18 @@ static int props(Chunk *s, int n, float ox, float oz, int level) {
                 float z = oz + CHUNK_WORLD * (jz + (((key >> 12) & 4095) + .5f) / 4096);
                 WorldSample a = world_sample(x, z);
                 float y = a.height;
+                if (surface_ice(a)) continue;
+                bool palm = biome_world() == BIOME_REDROCK && y < 8 && !(key & 3) && palm_bank(x, z);
                 float near_z = 24 + 300 * roundf((z - 24) / 300);
                 float near_x = world_trail(near_z).x - 11;
                 if ((fabsf(z - world_ford_z(z)) < 10 && x >= world_trail(z).x - 2 &&
                      x <= world_river_x(z) + 65) ||
-                    world_reserved(x, z) || formations_clear(x, z) || world_crawl_clear(x, z) ||
-                    a.trail > 0 || y < .7f || (fabsf(x - near_x) < 4 && fabsf(z - near_z) < 4))
+                    world_reserved(x, z) || (!palm && formations_clear(x, z)) ||
+                    world_crawl_clear(x, z) || a.trail > 0 || y < .7f ||
+                    (fabsf(x - near_x) < 4 && fabsf(z - near_z) < 4))
                     continue;
                 int placed_animal = 0;
-                if (i == 0 && level == 0 && y > 1.f && y < 195) {
+                if (i == 0 && level == 0 && y > 1.f && (biome_world() == BIOME_FROST || y < 195)) {
                     int kind = species_roll(key);
                     /* Extra canyon animals only fill rolls that were already empty. */
                     if (kind < 0 && world_canyon(x, z) > .5f && (key % 5) == 0) {
@@ -385,12 +472,10 @@ static int props(Chunk *s, int n, float ox, float oz, int level) {
                 }
                 if (placed_animal) {
                     continue;
-                } else if (key % 5 < 2 && y < 185 + (key % 32) && a.rock < .52f &&
-                           fabsf(x - nearest_trail(x, z).x) > 5) {
+                } else if ((palm || wooded(a, key)) && fabsf(x - nearest_trail(x, z).x) > 5) {
                     int start = n;
                     float h = 4.3f + (key >> 24) * .024f;
-                    n = world_redrock(x, z) > .45f ? add_palm(scratch, n, x, y, z, h + .8f, level)
-                                                   : add_tree(scratch, n, x, y, z, h, key, level);
+                    n = add_tree(scratch, n, x, a, z, h, key, level, palm);
                     if (!level && s->tree_count < TREE_MAX) {
                         int j = s->tree_count++;
                         s->tree_x[j] = x;
@@ -431,6 +516,8 @@ static int props(Chunk *s, int n, float ox, float oz, int level) {
                     if (dx * dx > 36 * (1 + path.dx_dz * path.dx_dz))
                         n = outcrop(s, n, x, y, z, key, level);
                 } else if (level == 0 && s->rock_count < ROCK_MAX && (key % 3) != 1 && y > .8f &&
+                           (biome_world() != BIOME_REDROCK || a.rock > .28f) &&
+                           (biome_world() != BIOME_PINE || a.moisture >= .34f || key % 9 == 0) &&
                            fabsf(x - nearest_trail(x, z).x) > 7.5f) {
                     unsigned sz = key % 9u;
                     float w = sz < 4   ? .26f + (key & 7) * .025f
@@ -451,11 +538,12 @@ static int props(Chunk *s, int n, float ox, float oz, int level) {
             }
     return garden_mesh(s, n, ox, oz, level);
 }
+enum Cover { BARE, GRASS, STRAW, BLOOMS, GLAZE };
 typedef struct {
     float x, y, z;
     Color c;
     float bedding;
-    int cover;
+    enum Cover cover;
 } Point;
 static float near_grid[PER_LEVEL][CHUNK_N][CHUNK_N];
 static Point grid[CHUNK_N + 1][CHUNK_N + 1];
@@ -463,7 +551,23 @@ static Point grid[CHUNK_N + 1][CHUNK_N + 1];
 static Point sample(float x, float z, int level) {
     WorldSample a = world_ground_sample(x, z);
     SurfaceKind ground = surface_ground(a);
-    Color meadow = mix((Color){.78f, .68f, .37f}, (Color){.24f, .48f, .31f}, a.moisture);
+    int climate = biome_world();
+    if (climate == BIOME_FROST) {
+        if (ground == SURF_ICE) {
+            /* Broad seams of clear blue ice under a milky, frosted skin. */
+            float vein = x * .033f - z * .057f;
+            float glaze = sat(fabsf(vein - floorf(vein + .5f)) * 3);
+            Color ice = mix((Color){.32f, .63f, .84f}, (Color){.58f, .86f, .96f}, glaze);
+            return (Point){x, a.height, z, ice, 0, GLAZE};
+        }
+        Color snow = mix((Color){.74f, .83f, .97f}, (Color){.995f, .99f, .98f}, a.moisture);
+        snow = mix(snow, (Color){.46f, .55f, .69f}, sat((a.rock - .5f) * .72f));
+        if (level < 3) snow = mix(snow, (Color){.64f, .75f, .87f}, a.trail);
+        return (Point){x, a.height, z, snow, 0, BARE};
+    }
+    Color meadow = climate == BIOME_PINE
+                       ? mix((Color){.74f, .77f, .31f}, (Color){.17f, .42f, .25f}, a.moisture)
+                       : mix((Color){.78f, .68f, .37f}, (Color){.24f, .48f, .31f}, a.moisture);
     Color stone = mix((Color){.55f, .48f, .43f}, (Color){.34f, .39f, .46f}, a.moisture);
     Color c = mix(meadow, stone, sat(a.rock * 1.4f - .23f));
     /* The same seeded patches drive the tyres. Vertex interpolation softens
@@ -482,9 +586,10 @@ static Point sample(float x, float z, int level) {
         Color track = mix((Color){.76f, .52f, .32f}, (Color){.74f, .78f, .81f}, snow);
         c = mix(c, track, a.trail * (1 - .16f * level));
     }
-    float red = world_redrock(x, z);
+    float red = climate < 0 ? world_redrock(x, z) : climate == BIOME_REDROCK;
     if (red > 0) {
-        Color sand = {.96f, .67f, .425f};
+        Color sand = climate < 0 ? (Color){.96f, .67f, .425f}
+                                 : mix((Color){1, .82f, .50f}, (Color){.93f, .64f, .38f}, a.moisture);
         Color wall = {.84f, .36f, .20f};
         float clay = sat((a.rock - .25f) * 1.65f);
         // Bake the dipping sandstone layers into streamed vertex colours.
@@ -495,6 +600,10 @@ static Point sample(float x, float z, int level) {
         int band = (int)floorf(bed) % 12;
         if (band < 0) band += 12;
         c = mix(c, mix(sand, shade(wall, layers[band]), clay), red);
+        if (climate == BIOME_REDROCK) {
+            c = mix(c, (Color){1, .865f, .63f}, sat(1 - a.height * .68f));
+            if (level < 3) c = mix(c, (Color){.72f, .39f, .23f}, a.trail);
+        }
     }
     float bog = world_bog(x, z);
     if (bog > 0) c = mix(c, (Color){.31f, .215f, .145f}, bog * .90f);
@@ -505,7 +614,7 @@ static Point sample(float x, float z, int level) {
     }
     bool dry_grass = false;
     int band = (int)floorf(z / 1200);
-    if (!(band % 3) && z - 1200.f * band < 380) {
+    if (climate != BIOME_PINE && !(band % 3) && z - 1200.f * band < 380) {
         Precinct p = world_precinct(band);
         float u = x - p.x, v = z - p.z;
         float warm = sat((u + 68) / 27) * sat((v + 56) / 30) * sat((206 - v) / 20) *
@@ -524,11 +633,13 @@ static Point sample(float x, float z, int level) {
             c = mix(c, shell, warm);
         }
     }
-    int cover =
+    enum Cover cover =
         a.trail < .22f && a.rock < .61f && bog < .28f && (ground != SURF_MUD || a.moisture < .86f)
-            ? 1 + (red > .25f)
-            : 0;
-    if (dry_grass) cover = 2;
+            ? (red > .25f ? STRAW : GRASS)
+            : BARE;
+    if (dry_grass) cover = STRAW;
+    if (climate == BIOME_REDROCK && (a.height < .7f || a.moisture < .38f)) cover = BARE;
+    if (climate == BIOME_PINE && cover && a.moisture < .34f) cover = BLOOMS;
     return (Point){x, a.height, z, c, red * sat((a.rock - .42f) * 2.1f), cover};
 }
 static int triangle(int n, Point a, Point b, Point c, float dx, float dz, float step, float facet) {
@@ -538,7 +649,7 @@ static int triangle(int n, Point a, Point b, Point c, float dx, float dz, float 
     Point p[3] = {a, b, c};
     /* Wind scours the steep ribs. Keep the snowy flats bright. */
     float stone = 0;
-    if (a.y > 244 && slope2 > .28f * step * step)
+    if (biome_world() != BIOME_REDROCK && a.y > 244 && slope2 > .28f * step * step)
         stone = sat(slope2 / (step * step) - .28f) * sat((a.y - 244) / 45);
     for (int i = 0; i < 3; i++) {
         Color tint = p[i].c;
@@ -558,21 +669,32 @@ static int verge(int n, int cx, int cz) {
         int i = (int)(k & 255) % CHUNK_N, r = (int)((k >> 8) & 255) % CHUNK_N;
         Point a = grid[r][i], b = grid[r][i + 1], c = grid[r + 1][i + 1];
         float x = (a.x + b.x + c.x) / 3, y = (a.y + b.y + c.y) / 3, z = (a.z + b.z + c.z) / 3;
+        if (a.cover == GLAZE) {
+            if (b.cover == GLAZE && c.cover == GLAZE && (k & 2))
+                n = mesh_tri(scratch, n, SCRATCH_MAX, a.x, y + .022f, a.z, c.x, y + .022f, c.z, x,
+                             y + .022f, z + .39f, .84f, .98f, 1, 1);
+            continue;
+        }
         if (y < -.08f) {
             float w = .14f + .03f * (k >> 28);
             n = mesh_tri(scratch, n, SCRATCH_MAX, x - w, .02f, z, x + w, .02f, z + .025f, x, .02f,
                          z + .09f, .67f, .87f, .90f, 1);
             continue;
         }
-        if (y > 223 || y < 0 || fabsf(c.y - a.y) > .94f || a.bedding > .15f || a.cover == 0) continue;
-        float size = (a.cover == 2 ? .25f : .16f) + .019f * (k >> 28);
-        Color tip = a.cover == 2 ? (Color){.92f, .67f, .32f}
-                                 : mix((Color){.36f, .52f, .24f}, (Color){.93f, .78f, .34f},
-                                       ((k >> 16) & 31) / 31.f);
-        for (int blade = 0; blade < 5; ++blade) {
-            float d = (blade - 2) * size * .41f;
+        if (y > 223 || y < 0 || fabsf(c.y - a.y) > .94f || a.bedding > .15f || a.cover == BARE) continue;
+        if (a.cover == STRAW && (k & 7)) continue;
+        float size = (a.cover == STRAW ? .25f : .16f) + .019f * (k >> 28);
+        Color tip = a.cover == STRAW ? (Color){.92f, .67f, .32f}
+                                     : mix((Color){.36f, .52f, .24f}, (Color){.93f, .78f, .34f},
+                                           ((k >> 16) & 31) / 31.f);
+        if (a.cover == BLOOMS) {
+            Color petals = k & 64 ? (Color){1, .74f, .13f} : (Color){.78f, .44f, .93f};
+            n = pyramid(scratch, n, x, y + size * .71f, z, .115f, .14f, petals);
+        }
+        for (int blade = 0; blade < (a.cover == BLOOMS ? 1 : 5); ++blade) {
+            float d = a.cover == BLOOMS ? 0 : (blade - 2) * size * .41f;
             float dx = (blade & 1) ? -.087f : .105f, dz = .074f;
-            float base = z + .23f * (blade % 3 - 1);
+            float base = a.cover == BLOOMS ? z - .10f : z + .23f * (blade % 3 - 1);
             int t = n;
             n = mesh_tri(scratch, n, SCRATCH_MAX, x + d - dx, y - .11f, base - dz, x + d + dx, y - .11f,
                          base + dz, x + 1.42f * d, y + size * (blade % 2 ? 1.16f : .75f), base + .11f,
@@ -778,6 +900,55 @@ void world_update(float x, float z) {
 void world_warm(float x, float z) {
     stream(x, z, TILE_COUNT);
 }
+/* The body bounces and loses angular momentum on contact. A second
+ * damped joint lags each impulse, then gathers the feet under the body.
+ * Substep the springs for the same landing at 15 and 60 Hz. */
+static void tumble_step(Animal *a, float dt) {
+    Tumble *b = &a->fall;
+    float old = world_height(a->x, a->z);
+    float nx = a->x + a->vx * dt, nz = a->z + a->vz * dt;
+    float ground = world_height(nx, nz);
+    if (ground >= 0 && ground - old < .55f + b->lift && !world_obstacle(nx, nz)) {
+        a->x = nx;
+        a->z = nz;
+        b->lift = fmaxf(0, b->lift + fminf(.6f, old - ground));
+    } else {
+        a->vx *= -.18f;
+        a->vz *= -.18f;
+    }
+    int steps = (int)ceilf(dt * 90);
+    float h = dt / steps;
+    for (int i = 0; i < steps; i++) {
+        b->remaining = fmaxf(0, b->remaining - h);
+        b->vertical -= 9.81f * h;
+        b->lift += h * b->vertical;
+        if (b->lift <= 0) {
+            b->lift = 0;
+            if (b->vertical < -.7f) {
+                b->swing += copysignf(-b->vertical, b->spin);
+                b->spin *= .67f;
+                b->vertical *= -.24f;
+            } else
+                b->vertical = 0;
+        }
+        float slow = 1 - h * (b->lift > 0 ? .86f : 4.5f);
+        a->vx *= slow;
+        a->vz *= slow;
+        b->spin *= slow;
+        b->angle += h * b->spin;
+        b->swing -= h * (43 * b->joint + 5 * b->swing + 1.6f * b->spin);
+        b->joint += h * b->swing;
+        if (b->remaining < .55f) {
+            b->angle = remainderf(b->angle, 6.2831853f);
+            b->angle *= b->remaining / (b->remaining + h);
+        }
+    }
+    if (!b->remaining) {
+        a->immunity = 1.5f;
+        a->alert = 0;
+        a->linger = 3;
+    }
+}
 void world_wildlife_step(float dt, float speed) {
     rendered = false;
     if (!(dt > 0) || !isfinite(dt) || !isfinite(speed)) return;
@@ -785,6 +956,11 @@ void world_wildlife_step(float dt, float speed) {
     float blend = 1 - expf(-dt * 6);
     for (int i = 0; i < herd_count; i++) {
         Animal *a = &herd[i];
+        if (a->fall.remaining > 0) {
+            tumble_step(a, dt);
+            continue;
+        }
+        a->immunity = fmaxf(0, a->immunity - dt);
         int grade = wariness(a->kind);
         float dx = a->x - g_px, dz = a->z - g_pz;
         float d2 = dx * dx + dz * dz;
@@ -841,17 +1017,24 @@ void world_wildlife_step(float dt, float speed) {
 static float animal_world(const Animal *a, float time, float *x, float *y, float *z) {
     int k = a->kind;
     bool bird = world_animal_flying(k);
+    if (a->fall.remaining > 0) {
+        *x = a->x;
+        *z = a->z;
+        *y = world_height(*x, *z) + a->fall.lift;
+        return a->fall.face;
+    }
     float r = bird ? 2.8f : k == MARMOT ? .45f : k == MEADOW_RABBIT ? 1.f : 2.1f;
+    if (a->immunity > 0) r *= 1.f - a->immunity / 1.5f;
     float heading = a->phase + time * (bird ? .89f : .32f);
     *x = a->x + r * sinf(heading);
     *z = a->z + r * cosf(heading);
     *y = world_height(*x, *z);
     if (bird)
-        *y += (k == SONGBIRD           ? 4.4f
-               : k == GREAT_BLUE_HERON ? 5.3f
-               : k == NIGHT_OWL        ? 6.5f
-                                       : 8.f) +
-              .43f * sinf(1.7f * time + a->phase);
+        *y += (1.f - a->immunity / 1.5f) * ((k == SONGBIRD           ? 4.4f
+                                             : k == GREAT_BLUE_HERON ? 5.3f
+                                             : k == NIGHT_OWL        ? 6.5f
+                                                                     : 8.f) +
+                                            .43f * sinf(1.7f * time + a->phase));
     else if (k == MEADOW_RABBIT)
         *y += .149f * fabsf(sinf(time * species[k].pace + a->phase));
     if (a->vx * a->vx + a->vz * a->vz > .04f) {
@@ -859,6 +1042,48 @@ static float animal_world(const Animal *a, float time, float *x, float *y, float
         return atan2f(a->vx + arc * cosf(heading), a->vz - arc * sinf(heading));
     }
     return heading + 1.5707963f;
+}
+
+/* Sweep a rounded animal volume against the truck in its own frame.
+ * Velocity bounds the sweep, so resets or Meet never hit a whole valley. */
+void world_animal_contact(float dt, float time, float x, float y, float z, float yaw, float speed,
+                          float slide) {
+    if (!(dt > 0) || !isfinite(x + y + z + time + yaw + speed + slide) ||
+        speed * speed + slide * slide < .09f)
+        return;
+    dt = fminf(dt, .1f);
+    float s = sinf(yaw), c = cosf(yaw);
+    for (int i = 0; i < herd_count; i++) {
+        Animal *a = &herd[i];
+        if (a->fall.remaining || a->immunity || fabsf(a->x - x) > 10 || fabsf(a->z - z) > 10) continue;
+        float ax, ay, az;
+        float face = animal_world(a, time, &ax, &ay, &az);
+        float center = species[a->kind].center;
+        float radius = .16f + .30f * center;
+        if (ay + center + radius < y + .14f || ay + center - radius > y + 2.05f) continue;
+        float u = (ax - x) * c - (az - z) * s, v = (ax - x) * s + (az - z) * c;
+        float du = slide - a->vx * c + a->vz * s, dv = speed - a->vx * s - a->vz * c;
+        float sq = du * du + dv * dv;
+        if (sq < .04f || (u + du * dt) * du + (v + dv * dt) * dv <= 0) continue;
+        float back = fminf(dt, fmaxf(0, -(u * du + v * dv) / sq));
+        u += back * du;
+        v += back * dv;
+        float side = fmaxf(0, fabsf(u) - .95f), nose = fmaxf(0, fabsf(v) - 2.03f);
+        if (side * side + nose * nose > radius * radius) continue;
+        float force = fminf(1, sqrtf(sq) / (18 + center * 3));
+        float sign = u > 0 ? 1 : -1;
+        float out = sign * (1.7f + force * 3), along = copysignf(force * 6, dv);
+        a->x = ax;
+        a->z = az;
+        a->vx = c * out + s * along;
+        a->vz = c * along - s * out;
+        a->fall = (Tumble){.face = face,
+                           .remaining = .94f + force * .81f,
+                           .spin = -sign * (2.3f + force * 12),
+                           .swing = sign * (2 + force * 9),
+                           .lift = fmaxf(0, ay - world_height(ax, az)),
+                           .vertical = .44f + force * 3.55f};
+    }
 }
 
 typedef struct {
@@ -909,8 +1134,10 @@ static int visible_animals(Sighting *out, float time, float cx, float cz, float 
 
 static int pose_sighting(Vtx *v, const Sighting *q, float time) {
     const Animal *a = q->a;
-    return animal_mesh(v, a->kind, a->phase + a->stride, time, q->x - origin_x, q->y, q->z - origin_z,
-                       q->face, q->score < 21.f * 21.f, false, false);
+    const Tumble *b = &a->fall;
+    return articulated_mesh(v, a->kind, a->phase + a->stride, time, q->x - origin_x, q->y,
+                            q->z - origin_z, q->face, q->score < 21.f * 21.f, false, false,
+                            b->remaining ? b->joint : 0, b->remaining ? b->angle : 0);
 }
 static void draw_life(float time, Submit submit, float cx, float cz, float fx, float fz) {
     if (!life) return;
@@ -1328,6 +1555,7 @@ PhotoFrame world_photo_frame(float cx, float cy, float cz, float fx, float fy, f
     float far = fminf(PHOTO_FAR, PHOTO_RANGE * zoom);
     float best = -1;
     for (int i = 0; i < count; i++) {
+        if (q[i].a->fall.remaining || q[i].a->immunity) continue;
         int k = q[i].a->kind;
         Joint ray = joint(q[i].x - cx, q[i].y + species[k].center - cy, q[i].z - cz);
         float d = dot3(ray, forward), dist = sqrtf(dot3(ray, ray));

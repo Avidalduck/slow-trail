@@ -116,10 +116,44 @@ static void same_tick(float z) {
         seen[i] = NULL;
         Truck t = placed[i];
         t.tipped = true;
-        assert(rally_park(&t, i, seen, 0, NULL));
+        assert(right_truck(&t, i, seen, NULL));
         assert(t.x == placed[i].x && t.z == placed[i].z);
         seen[i] = &poses[i];
     }
+}
+
+/* A radio snapshot can show players shoulder to shoulder or even in
+ * the same spot after a delayed impact. Each sees only the old poses. */
+static void right_convoy(void) {
+    Truck base = starting_truck();
+    world_warm(0, 0);
+    park(&base, 0, 0, 0);
+    base.tipped = base.towed = base.winching = true;
+    base.roll = 3.1f;
+    NetPose p = {.y = base.y, .flags = NET_FIXED};
+    const NetPose *seen[NET_PLAYERS + 1] = {NULL, &p, &p, &p, &p};
+    Truck placed[NET_PLAYERS + 1];
+    for (int seat = 1; seat <= NET_PLAYERS; ++seat) {
+        Truck t = base;
+        seen[seat] = NULL;
+        assert(right_truck(&t, seat, seen, NULL));
+        assert(!t.towed && !t.winching && !t.tipped && t.yaw == base.yaw);
+        float d = hypotf(t.x, t.z);
+        assert(d >= 4.8f && d <= 5.01f);
+        for (int j = 1; j < seat; ++j)
+            assert(hypotf(t.x - placed[j].x, t.z - placed[j].z) >= 4.8f);
+        placed[seat] = t;
+        seen[seat] = &p;
+    }
+    p.x = 2.2f;
+    Truck t = base;
+    assert(right_truck(&t, 1, seen, NULL) && t.x == 0 && t.z == 0);
+    p.x = 0;
+    p.flags = NET_STAGING;
+    assert(right_truck(&t, 1, seen, NULL) && t.x == 0 && t.z == 0);
+    Site wreck = {0, 0};
+    assert(right_truck(&t, 0, NULL, &wreck) && hypotf(t.x, t.z) >= 4.8f);
+    assert(!right_truck(&t, NET_PLAYERS + 1, seen, NULL));
 }
 
 // When each player chooses a different truck, positions relative to
@@ -166,6 +200,7 @@ int main(void) {
     for (int k = 0; k < 3; k++) {
         world_init(seeds[k], k != 1);
         world_warm(0, 0);
+        right_convoy();
         mixed();
         staggered();
         same_tick(24);

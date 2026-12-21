@@ -328,8 +328,10 @@ static void motion(void) {
     }
     assert(deep && a.x > x + 1 && a.y > -.9f);
     dist = a.distance;
-    assert(recover(&a));
-    assert(a.speed == 0 && a.distance == dist && a.depth == 0 && a.x == world_trail(a.z).x);
+    float wet_x = a.x, wet_z = a.z, wet_yaw = a.yaw;
+    assert(right_truck(&a, 0, NULL, NULL));
+    assert(a.speed == 0 && a.distance == dist && a.floating && a.depth > .5f);
+    assert(a.x == wet_x && a.z == wet_z && a.yaw == wet_yaw);
     world_free();
     puts("Brakes, reverse, gearbox, steering, winch, obstacles, deep water and recovery passed");
 }

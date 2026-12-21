@@ -177,14 +177,16 @@ static void caption(const Picture *pic, char *out, size_t len) {
         if (!(pic->species & (1u << i))) continue;
         if (n == 3) {
             snprintf(out + strlen(out), len - strlen(out), "   +%d",
-                     __builtin_popcount(pic->species) - n);
+                     __builtin_popcount(pic->species & ~PHOTO_TRUCK) - n);
             break;
         }
         size_t used = strlen(out);
         snprintf(out + used, len - used, "%s%s", n ? "   /   " : "", world_animal_note(i));
         ++n;
     }
-    if (!n) snprintf(out, len, "Landscape    /    pic%02d.bmp", id);
+    if (!n)
+        snprintf(out, len, "%s    /    pic%02d.bmp",
+                 pic->species & PHOTO_TRUCK ? "Truck photo" : "Landscape", id);
 }
 
 void album_draw(C3D_RenderTarget *top, C3D_RenderTarget *bottom) {

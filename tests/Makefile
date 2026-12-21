@@ -12,14 +12,23 @@ NET := source/net_protocol.c
 BINS := test_shared test_expedition_drive test_weather test_landmarks test_trip test_axles test_surface test_crawl test_convoy test_sound test_ride test_drops test_controls test_rocks terrain_test route_drive_test test_net test_game test_save test_guide test_photos
 BINS += test_rally test_fleet test_mesas test_talus test_lines test_survey test_atlas test_mud test_ruts test_grounding test_parts
 BINS += test_massif test_naos test_marble test_autosave test_profiles
-BINS += test_achievements test_recovery
+BINS += test_format
+BINS += test_tumble
+$(OUT)/test_tumble: $(WORLD)
+$(OUT)/test_tumble: EXCLUDE := source/world.c
+$(OUT)/test_format: source/format.c
+BINS += test_achievements test_recovery test_photoworker test_biomes
+$(OUT)/test_photoworker: EXCLUDE := source/photoworker.c
+$(OUT)/test_photoworker: $(DRIVE) $(NET) source/profiles.c source/photoworker.c source/save.c source/photos.c tests/mock/worker/3ds.h
+$(OUT)/test_photoworker: FLAGS += -Itests/mock/worker -pthread
+$(OUT)/test_biomes: $(DRIVE) source/landmarks.c source/weather.c
 $(OUT)/test_recovery: $(DRIVE) source/rally.c source/landmarks.c
 $(OUT)/test_achievements: $(DRIVE) source/model.c source/trip.c source/achievements.c source/save.c
 $(OUT)/test_profiles: $(DRIVE) source/rally.c source/landmarks.c source/profiles.c source/save.c source/survey.c source/photos.c
 $(OUT)/test_autosave: $(DRIVE) source/profiles.c source/autosave.c source/save.c source/survey.c tests/mock/worker/3ds.h
 $(OUT)/test_autosave: FLAGS += -Itests/mock/worker -pthread
 $(OUT)/test_marble: $(DRIVE) source/rally.c source/save.c source/landmarks.c
-$(OUT)/test_naos: source/naos.c
+$(OUT)/test_naos: source/naos.c $(TERRAIN)
 ifneq ($(wildcard $(DEVKITPRO)/libctru/include/3ds/services/uds.h),)
 BINS += test_uds
 else
@@ -39,7 +48,7 @@ $(OUT)/test_survey: source/survey.c
 $(OUT)/test_mesas $(OUT)/test_talus $(OUT)/test_lines: $(DRIVE) source/landmarks.c source/weather.c
 $(OUT)/test_axles $(OUT)/test_crawl: $(DRIVE)
 $(OUT)/test_surface: $(WORLD)
-$(OUT)/test_weather: source/weather.c
+$(OUT)/test_weather: source/weather.c $(TERRAIN)
 $(OUT)/test_landmarks: $(DRIVE) source/landmarks.c
 $(OUT)/test_trip: $(DRIVE) source/save.c source/trip.c source/model.c
 $(OUT)/test_shared: $(DRIVE) $(NET) source/trip.c source/convoy.c

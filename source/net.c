@@ -9,7 +9,7 @@
 
 // Shared application identifiers for discovery, not private credentials.
 static const uint32_t wlan_id = UINT32_C(0x534c5452);
-static const char passphrase[] = "Slow Trail local drive v7";
+static const char passphrase[] = "Slow Trail local drive v8";
 enum { DATA_CHANNEL = 1, SCAN_SIZE = 0x4000, MAX_PULLS = 8, UDS_OFFLINE = 3 };
 _Static_assert(TRAIL_FRAME_SIZE <= UDS_DATAFRAME_MAXSIZE && TRAIL_FRAME_SIZE % 4 == 0 &&
                    TRAIL_PACKET_SIZE % 4 == 0,
@@ -106,7 +106,13 @@ static uint32_t new_id(void) {
     return id ? id : 1u;
 }
 
-bool net_host(uint32_t seed) {
+/* The top two room ID bits travel in every checked header. They select
+ * the host landscape without stealing any bits from old 32-bit seeds. */
+int net_world(void) {
+    return (int)(radio.room.id >> 30);
+}
+bool net_host(uint32_t seed, unsigned world) {
+    if (world >= 3) return false;
     if (!open_radio()) return false;
     udsNetworkStruct network;
     udsGenerateDefaultNetworkStruct(&network, wlan_id, TRAIL_WORLD_VERSION, NET_PLAYERS);
@@ -114,7 +120,9 @@ bool net_host(uint32_t seed) {
                                 UDS_DEFAULT_RECVBUFSIZE);
     if (R_FAILED(r)) return fail("Host failed");
 
-    TrailRoom room = {seed, new_id()};
+    uint32_t nonce = new_id() & 0x3fffffffu;
+    TrailRoom room = {seed, (world << 30) | (nonce ? nonce : 1u)};
+    radio.room = room;
     radio.host = true;
     trail_group_start(&radio.group, room, 1, room.id);
     radio.bound = true;
@@ -140,6 +148,7 @@ bool net_join(uint32_t *seed_out) {
         TrailRoom room;
         if (n->max_nodes != NET_PLAYERS || !trail_read_beacon(&room, n->appdata, n->appdata_size))
             continue;
+        if ((room.id >> 30) >= 3) continue;
         if (n->total_nodes >= NET_PLAYERS) {
             error = "Room full";
             continue;

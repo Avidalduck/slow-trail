@@ -9,3 +9,4 @@ Thread threadCreate(void (*fn)(void *), void *arg, size_t stack, int priority, i
 int threadJoin(Thread thread, u64 timeout);
 void threadFree(Thread thread);
 u64 svcGetSystemTick(void);
+int GSPGPU_InvalidateDataCache(const void *address, uint32_t size);

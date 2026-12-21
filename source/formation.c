@@ -169,6 +169,31 @@ static void block(float x, float y, float z, float a, float b, float c, float f)
  * distance omit the cornices and merge the coping into the deck. */
 static void crossing(Precinct p, bool close) {
     float z = p.z, x = p.x + 44, w = GATE_HALF;
+    int world = biome_world();
+    if (world == BIOME_PINE || world == BIOME_FROST) {
+        bool frost = world == BIOME_FROST;
+        for (int i = 0; i < 5; i++) {
+            float u = x + i * 18;
+            for (int j = -1; j <= 1; j += 2) {
+                float v = z + j * 2.86f;
+                n = mesh_box(mesh, n, CAP, u, 4, v, 1.8f, 8.5f, .36f, frost ? .29f : .42f, .26f,
+                             frost ? .31f : .17f, 1);
+                if (i == 4) continue;
+                n = mesh_box(mesh, n, CAP, u + 9, 13.35f, v, 9, .36f, .19f, frost ? .9f : .58f,
+                             frost ? .38f : .34f, .16f, 1);
+                if (close)
+                    for (int a = -1; a <= 1; a += 2) {
+                        float start = u + 9 + a * 7;
+                        n = mesh_quad(mesh, n, CAP, start, 5, v, start, 6, v, u + 9, 12.6f, v, u + 9,
+                                      11.6f, v, .44f, .31f, .25f, 1);
+                    }
+            }
+            if (i != 4)
+                n = mesh_box(mesh, n, CAP, u + 9, 12.48f, z, 9, .52f, w, frost ? .63f : .68f,
+                             frost ? .76f : .44f, frost ? .86f : .25f, 1);
+        }
+        return;
+    }
     for (int i = 0; i <= 4; i++) {
         float u = x + i * 18;
         block(u, -.45f, z, 2, 3.95f, w, .74f);
@@ -322,7 +347,13 @@ void formations_update(float x, float z) {
     for (int lod = 0; lod < 3; lod++)
         for (int i = 0; i < count; ++i)
             if (detail[i] == lod) n = massif_mesh(blocks + i, mesh, n, CAP, lod);
-    grove(p);
+    if (biome_world() == BIOME_FROST) {
+        for (int a = -1; a <= 1; a += 2)
+            for (int b = -1; b <= 1; b += 2)
+                n = mesh_box(mesh, n, CAP, p.x + a * 20, p.y + 1, precinct_z(p) + 1 + b * 19, 1.2f,
+                             1.45f, 1.2f, .53f, .78f, .88f, 1);
+    } else
+        grove(p);
     for (int i = 0; i < n; i++) {
         mesh[i].x -= ox;
         mesh[i].z -= oz;

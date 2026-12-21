@@ -36,7 +36,8 @@ typedef struct {
 
 // Start from the menu. Join scans once, choosing the first open compatible
 // host. It writes the host's seed only after a successful connection.
-bool net_host(uint32_t seed);
+bool net_host(uint32_t seed, unsigned world);
+int net_world(void);
 bool net_join(uint32_t *seed_out);
 void net_close(void);
 

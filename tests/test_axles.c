@@ -114,7 +114,7 @@ static void outfitting(void) {
     park(&t, 0, 0, 0);
     assert(fabsf(t.y - plain.y - .165f) < .004f);
     run(&t, (Controls){.throttle = 1, .steer = 1}, 30);
-    assert(recover(&t));
+    assert(right_truck(&t, 0, NULL, NULL));
     assert(t.kit == kit && t.rig == RIG_PICKUP && t.locks == 1 && t.wetness == .4f && t.snow == .2f);
     for (int i = 0; i < 4; i++)
         assert(t.torque[i] == 0 && t.phase[i] == 0 && t.slip[i] == 0);

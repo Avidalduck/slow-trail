@@ -1,5 +1,6 @@
 #include "atlas.h"
 #include "survey.h"
+#include "surface.h"
 #include <math.h>
 #include <string.h>
 
@@ -8,7 +9,7 @@
  * costs at most one row and one column. No sampling under solid fog. */
 typedef struct {
     int x, z;
-    float light, h, red, mire;
+    float light, h, red, mire, ice;
     bool valid;
 } Node;
 typedef struct {
@@ -63,6 +64,7 @@ static Node node(int i, int j) {
         WorldSample s = world_ground_sample(x, z);
         n->h = s.height;
         n->red = world_redrock(x, z);
+        n->ice = surface_ground(s) == SURF_ICE;
         n->mire = fmaxf(world_bog(x, z), s.moisture > .76f && s.rock < .55f && s.trail < .5f ? .62f : 0);
     } else
         n->light = 0;
@@ -78,7 +80,7 @@ static uint32_t ink(Node a, Node b, Node c, Node d, float x, float z) {
 #define FIELD(f) blend(blend(a.f, b.f, x), blend(c.f, d.f, x), z)
     float lit = FIELD(light);
     if (lit < .01f) return 0x1b302fff;
-    float h = FIELD(h), red = FIELD(red), mud = FIELD(mire);
+    float h = FIELD(h), red = FIELD(red), mud = FIELD(mire), ice = FIELD(ice);
     /* Use neutral relief at the fog edge rather than an artificial cliff
      * from the last measured point to an elevation of zero. */
     bool edge = !(a.light && b.light && c.light && d.light);
@@ -99,6 +101,28 @@ static uint32_t ink(Node a, Node b, Node c, Node d, float x, float z) {
     float r = 183 + snow * 37 + 53 * red - 21 * mud;
     float g = 204 + snow * 24 - 53 * red - 66 * mud;
     float b1 = 159 + snow * 73 - 53 * red - 52 * mud;
+    switch (biome_world()) {
+    case BIOME_PINE:
+        r = 173 + snow * 9 - 29 * mud;
+        g = 204 - snow * 20 - 65 * mud;
+        b1 = 148 + snow * 46 - 47 * mud;
+        break;
+    case BIOME_REDROCK:
+        r = 236 - 43 * red - 30 * snow;
+        g = 184 - 76 * red - 48 * snow;
+        b1 = 119 - 39 * red - 18 * snow;
+        if (h < .7f) {
+            r = 255;
+            g = 222;
+            b1 = 166;
+        }
+        break;
+    case BIOME_FROST:
+        r = 191 + 40 * snow - 83 * ice;
+        g = 216 + 22 * snow - 27 * ice;
+        b1 = 230 + 18 * snow - 6 * ice;
+        break;
+    }
     if (h < 0) {
         r = 70;
         g = 150;

@@ -9,6 +9,9 @@ float world_height(float x, float z) {
     return 53.f + .19f * (x + 15) - .24f * (z - 30) + .014f * (x + 15) * (z - 30);
 }
 
+int biome_world(void) {
+    return -1;
+}
 static Vtx mesh[144];
 
 static double cross(double x, double z, double u, double v) {

@@ -31,6 +31,10 @@ void world_draw(float cx, float cz, float fx, float fz, float far_plane, float t
 #define PHOTO_HALF_TAN .487732589f /* tan(52 degrees / 2) at 1x */
 /* Advance once after streaming, including while aiming the camera. */
 void world_wildlife_step(float dt, float speed);
+/* Contact uses the current rendered animal and a moving truck footprint.
+ * The viewer simulates nearby remote trucks locally, with no extra traffic. */
+void world_animal_contact(float dt, float time, float x, float y, float z, float yaw, float speed,
+                          float slide);
 float world_photo_range(float cx, float cy, float cz, float fx, float fy, float fz, float time,
                         int *kind);
 int world_spot_animal(float cx, float cy, float cz, float fx, float fy, float fz, float time, int *kind);
@@ -59,6 +63,7 @@ typedef struct {
     int count, animals, primary; /* primary == -1 if empty */
     float range[ANIMAL_KINDS];
     int number[ANIMAL_KINDS];
+    bool truck_view;
 } PhotoFrame;
 /* Supply the packed peer trucks' submitted vertices after world_draw.
  * The pointer is borrowed until the next frame. */

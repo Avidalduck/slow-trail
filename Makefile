@@ -18,7 +18,7 @@ APP_ICON := $(TOPDIR)/art/icon.png
 include $(DEVKITARM)/3ds_rules
 
 APP_TITLE		:=	Slow Trail
-APP_DESCRIPTION	:=	Marble Pass 7.4 - four-player convoy
+APP_DESCRIPTION	:=	Three Worlds 8.0 - four-player convoy
 APP_AUTHOR		:=	Slow Trail
 
 TARGET		:=	slow-trail
@@ -35,7 +35,7 @@ CFLAGS	:=	-g -Wall -Wextra -Os -mword-relocations \
 			-ffunction-sections \
 			$(ARCH)
 
-CFLAGS	+=	$(INCLUDE) -D__3DS__
+CFLAGS	+=	$(INCLUDE) -D__3DS__ -D_POSIX_C_SOURCE=200809L -include $(TOPDIR)/source/format.h
 
 CXXFLAGS	:= $(CFLAGS) -fno-rtti -fno-exceptions -std=gnu++11
 

@@ -436,6 +436,26 @@ bool site_blocked(float x, float z) {
         float u = x - p.x, w = z - p.z, a = fabsf(u), b = fabsf(w);
         if (i == SITE_BRIDGE && fabsf(w - 5.5f) < 1.25f && fabsf(x - sign_x(p.z)) < 2.3f) return true;
         if (a > 32 || b > 18) continue;
+        /* Bound the approach to the new buildings. Leave the trail through
+         * the portal, the depot loading apron and the icefall bypass open. */
+        if (biome_world() > BIOME_PINE) {
+            bool cold = biome_world() == BIOME_FROST;
+            if (i == SITE_MINE) {
+                if ((a < 11.7f && w > -5.4f && w < 9.3f) || (!cold && a < 3 && w > -11 && w < 0))
+                    return true;
+                continue;
+            }
+            if (i == SITE_CAVE) {
+                float offset = fabsf(x - world_trail(z).x);
+                if (b < 10.6f && offset > (cold ? 4.65f : 4.2f) && offset < (cold ? 9.4f : 16.5f))
+                    return true;
+                continue;
+            }
+            if (i == SITE_FALLS) {
+                if (u > -7 && u < 18 && b < 8.5f) return true;
+                continue;
+            }
+        }
         switch (i) {
         case SITE_MINE:
             if ((w > -5.5f && w < 12 && a < 12) || (a < 1.92f && w >= -10 && w <= -5.5f) ||
@@ -500,8 +520,8 @@ static void supply_crate(Scene *s, float x, float z) {
              pt(x + .23f, y + .66f, b));
         for (int side = -1; side <= 1; side += 2) {
             float d = x + side * .36f;
-            face(s, IRON, 1, pt(d - .054f, y, b), pt(d + .054f, y, b),
-                 pt(d + .054f, y + .66f, b), pt(d - .054f, y + .66f, b));
+            face(s, IRON, 1, pt(d - .054f, y, b), pt(d + .054f, y, b), pt(d + .054f, y + .66f, b),
+                 pt(d - .054f, y + .66f, b));
         }
     }
 }
@@ -509,9 +529,9 @@ static void supply_crate(Scene *s, float x, float z) {
 /* A free span cannot be expressed by the height field. Sweep a ragged
  * polygon through both shoulders, leaving the undercut open to traffic. */
 static void sandstone_arch(Scene *s) {
-    static const float cut[][3] = {
-        {-12, 2, 8}, {-7.6f, .4f, 10.2f}, {-5.4f, 3.9f, 10.4f}, {-3.7f, 5.7f, 9.4f},
-        {-.6f, 6.8f, 9.2f}, {2.6f, 6.5f, 8.8f}, {4.8f, 4.7f, 9.5f}, {7.3f, .6f, 10}, {12, 1, 8}};
+    static const float cut[][3] = {{-12, 2, 8},         {-7.6f, .4f, 10.2f}, {-5.4f, 3.9f, 10.4f},
+                                   {-3.7f, 5.7f, 9.4f}, {-.6f, 6.8f, 9.2f},  {2.6f, 6.5f, 8.8f},
+                                   {4.8f, 4.7f, 9.5f},  {7.3f, .6f, 10},     {12, 1, 8}};
     static const Color bands[] = {0x87352b, 0xc0613d, 0xf7b375, 0xfaca8b,
                                   0xee9a56, 0xb05336, 0x7d342f, 0x622e2c};
     Point rings[2][8];
@@ -581,8 +601,24 @@ static void canyon_set(Scene *s, int pocket) {
     s->x = cx - world_origin_x();
     s->y = world_height(cx, cz);
     s->z = cz - world_origin_z();
-    sandstone_arch(s);
-    rim_tower(s, 28.f, -6.f);
+    int biome = biome_world();
+    if (biome < 0 || biome == BIOME_REDROCK) {
+        sandstone_arch(s);
+        rim_tower(s, 28, -6);
+    } else {
+        bool ice = biome == BIOME_FROST;
+        for (int j = -1; j <= 1; j += 2) {
+            float y = world_height(cx + j * 7, cz - 18) - s->y;
+            if (ice)
+                rock(s, 0x9bdaeb, 7 * j, y, -18, 2.6f, 10 + j * 2, 2.2f);
+            else {
+                box(s, BARK, 7 * j, y + 2, -18, 1, 6, 1.15f);
+                box(s, CUT, 7 * j, y + 7, -18, 1.2f, .43f, 1.38f);
+            }
+        }
+        if (!ice) box(s, OAK, 0, 7.6f, -18, 8.4f, .36f, .52f);
+        rock(s, ice ? 0xaddbea : 0x666263, 28, world_height(cx + 28, cz - 6) - s->y, -6, 2, 6, 2);
+    }
     /* A pair of small, pale-capped cairns frames the optional traverse
      * just upstream of the arch. Leave both lines clear of the stacks. */
     for (int side = -1; side <= 1; side += 2) {
@@ -597,9 +633,114 @@ static void canyon_set(Scene *s, int pocket) {
         world_crate_spot(pocket, i, &x, &z, 0);
         supply_crate(s, x - cx, z - cz);
     }
-    if ((pocket & 1) == 0) canyon_falls(s);
+    if (biome != BIOME_FROST && (pocket & 1) == 0) canyon_falls(s);
 }
 
+/* Expeditions keep the same approachable footprints and centre lanes.
+ * Desert landmarks use stepped battered walls and turquoise inlay. Alpine
+ * landmarks use high visibility paint, steel frames and blue ice. */
+static void remote_site(Scene *s, int kind, bool cold) {
+    const Color wall = cold ? 0x345575 : 0xc87149, pale = cold ? 0xe5f9ff : 0xffcc88;
+    const Color accent = cold ? 0xff6624 : 0x297d79;
+    switch (kind) {
+    case SITE_MINE:
+        for (int i = -1; i <= 1; i++) {
+            float x = 7 * i;
+            int floors = cold ? 1 + (i == 0) : 2 + (i < 0);
+            for (int j = 0; j < floors; j++) {
+                float y = j * 3.84f, z = 2 + j * 1.42f, d = 6 - j * 1.3f;
+                box(s, wall, x, y + 1.64f, z, 3.42f, 2.05f, d);
+                box(s, pale, x, y + 3.68f, z, 3.56f, .24f, d + .22f);
+                box(s, accent, x, y + 2, z - d, 2.42f, .68f, .11f);
+                if (s->close)
+                    for (int k = -2; k <= 2; k++)
+                        box(s, cold ? pale : BARK, x + 1.22f * k, y + 3.15f, z - d, .12f, .12f, .46f);
+            }
+        }
+        box(s, IRON, 0, 1.3f, -4.35f, 1.44f, 1.55f, .5f);
+        if (cold)
+            for (int i = -1; i <= 1; i += 2)
+                box(s, accent, i * 7, 4.8f, 0, .85f, 1.1f, .94f);
+        else
+            for (int i = 0; i < 4; i++)
+                box(s, pale, 0, .17f * i, -9 + i, 2.2f, .19f, 1.1f);
+        break;
+    case SITE_TOWER:
+        box(s, wall, 0, .36f, 0, 4, 1.05f, 4);
+        if (cold) {
+            box(s, pale, 0, 11, 0, .67f, 11, .67f);
+            box(s, accent, 0, 22, 0, 1.1f, 1.1f, 1.76f);
+            for (int i = 0; i < 3; i++) {
+                float a = s->time * .86f + i * 2.0943951f;
+                Point tip = pt(10 * cosf(a), 22 + 10 * sinf(a), 2);
+                triangle(s, pale, 1, pt(0, 22, 2),
+                         pt(1.56f * cosf(a + 1.1f), 22 + 1.56f * sinf(a + 1.1f), 2), tip);
+                beam(s, pale, .18f, pt(0, 22, 2), tip);
+            }
+        } else {
+            for (int j = 0; j < 7; j++) {
+                float w = 3.5f - .34f * j;
+                box(s, j % 3 ? wall : pale, 0, 2.8f + 3 * j, 0, w, 1.5f, w);
+                box(s, accent, 0, 3.2f + 3 * j, 0, w + .05f, .17f, w + .05f);
+            }
+            rock(s, GOLD, 0, 22.4f, 0, 1.62f, 3, 1.62f);
+        }
+        break;
+    case SITE_FALLS:
+        for (int i = -1; i <= 2; i++)
+            for (int j = -1; j <= 1; j++) {
+                float x = i * 5 + 3, z = j * 4, h = 7 + 5 * cosf(i * 2 + j) + 5 * (i + 1);
+                rock(s, cold ? (j ? 0x83c3de : 0xbdebf5) : wall, x, -1, z, 3.9f, h, 3.26f);
+                if (!cold) box(s, pale, x, .76f * h - 1, z, 2.73f, .7f, 2.86f);
+            }
+        break;
+    case SITE_CAVE:
+        for (int j = -2; j <= 2; j++) {
+            float z = 4 * j;
+            TrailPoint t = world_trail(s->site.z + z);
+            float x = t.x - s->site.x, y = t.height - s->y;
+            for (int i = -1; i <= 1; i += 2) {
+                if (cold)
+                    box(s, wall, x + i * 7, y + 2, z, 1.2f, 5, 1.32f);
+                else
+                    rock(s, wall, x + i * 10, y - 1, z, 5.3f, 10, 3.18f);
+            }
+            box(s, pale, x, y + 7, z, cold ? 9 : 12, cold ? .5f : 1.3f, 2.12f);
+            box(s, accent, x, y + 6, z, 7.95f, .24f, .22f);
+        }
+        break;
+    case SITE_BRIDGE: {
+        float w = BRIDGE_LENGTH * .5f;
+        box(s, pale, 0, -.43f, 0, w, .43f, BRIDGE_WIDTH * .5f);
+        for (int j = -1; j <= 1; j += 2) {
+            float z = j * (BRIDGE_WIDTH * .5f - .21f);
+            box(s, wall, 0, .28f, z, w, .28f, .18f);
+            for (int i = -6; i <= 6; i++) {
+                box(s, wall, i * 5, .45f, z, .46f, .64f, .32f);
+                if (cold && i < 6) {
+                    beam(s, accent, .11f, pt(i * 5, .46f, z), pt(i * 5 + 2.5f, 2, z));
+                    beam(s, accent, .11f, pt(i * 5 + 2.5f, 2, z), pt(i * 5 + 5, .46f, z));
+                }
+            }
+        }
+        break;
+    }
+    case SITE_CAMP:
+        if (cold) {
+            rock(s, pale, -3, 0, 0, 2.65f, 3.2f, 3.8f);
+            rock(s, accent, 1.47f, 0, -1, 1.56f, 2.47f, 2.4f);
+        } else {
+            for (int i = -1; i <= 1; i += 2)
+                for (int j = -1; j <= 1; j += 2)
+                    box(s, BARK, -1 + i * 3.4f, 1.52f, j * 2, .1f, 1.63f, .1f);
+            for (int i = -3; i <= 3; i++)
+                box(s, i % 2 ? pale : accent, i - 1, 2.95f + .14f * fabsf((float)i), 0, .52f, .065f,
+                    2.45f);
+        }
+        box(s, wall, 1.6f, .38f, 4.14f, .62f, .48f, .53f);
+        break;
+    }
+}
 int sites_model(Vtx *v, float cx, float cz, float time) {
     Scene s = {.v = v, .time = time};
     static const float range[] = {240, 540, 300, 300, 320, 105};
@@ -615,7 +756,10 @@ int sites_model(Vtx *v, float cx, float cz, float time) {
             s.x = s.site.x - world_origin_x();
             s.y = world_height(s.site.x, s.site.z);
             s.z = s.site.z - world_origin_z();
-            build[i](&s);
+            if (biome_world() > 0)
+                remote_site(&s, i, biome_world() == BIOME_FROST);
+            else
+                build[i](&s);
         }
     /* The distant walls are terrain. Only the arch, lookout, crates
      * and spring share this draw call with the six district sites. */

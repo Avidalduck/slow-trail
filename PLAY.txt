@@ -1,4 +1,4 @@
-SLOW TRAIL   /   MARBLE PASS 7.4
+SLOW TRAIL   /   THREE WORLDS 8.0
 New Nintendo 3DS, New Nintendo 3DS XL and New Nintendo 2DS XL
 
 INSTALL OR UPDATE
@@ -6,7 +6,7 @@ Back up /3ds/slowtrail/ on your SD card before updating. Extract the ZIP
 and merge its 3ds folder into the card root. Check that this file exists.
     /3ds/slow-trail/slow-trail.3dsx
 Open Slow Trail in the Homebrew Launcher. For local play, install
-7.4 on each system. Versions 7.0 through 7.3 can still join.
+8.0 on every system. The host shares both world type and seed.
 If you installed from the master QR, scan it again to download updates.
 Restarting the game only opens the copy already on the SD card.
 
@@ -18,13 +18,21 @@ fresh SD card. Previous Alpine saves appear in Pine Valley.
   02  Redrock Canyon    Start in low range facing the arch
   03  Frost Ridge       Start on the snowy high road
 Each world gets its own terrain seed, garage, field guide, photos,
-map and three checkpoints. Tap Home to travel back to the valley.
+map and three checkpoints. Home stays inside your chosen world.
 Start then L saves and returns to world selection. Leave local play
 first. Keep backups of the whole /3ds/slowtrail/ folder.
 
+Pine Valley has pine and aspen stands, meadows, river mud and granite.
+Look for the mill and the fire lookout. In Redrock, look for mesas,
+dunes, sand flats, cactus scrub and a palm oasis under the viaduct.
+The marble courts belong to Redrock. Only Frost Ridge gets snow and
+ice. From a fresh Frost start, go about 60 m along the high pass and
+turn left onto the frozen lake. Ease off before steering on blue ice.
+Look for the polar station and the wind turbine.
+
 AT THE WHEEL
 Circle Pad left/right   Steer
-Circle Pad up/down      Raise or lower the view around your truck
+Circle Pad up/down      Lower or raise the camera around the truck
 A                       Accelerate forward, or brake while backing up
 B while moving          Brake. Keep holding to stay stopped
 B from a stop           Release the brake, then hold B again to reverse
@@ -32,7 +40,7 @@ D-pad Up / Down         High / low range. Either clears crawl mode
 Select in low           Toggle crawl. Hold A for a slow approach
 D-pad Right / Left      Drag brake on (HOLD) / off (FREE)
 Hold Y                  Winch a partner or pull yourself toward a tree
-X                       Reset on a nearby trail
+X                       Right the truck where you rolled over
 Tap AUTO by the speed   Lock rear, then both axles, then back to AUTO
 Tap Trips / Start, Left  Trips, Garage, Atlas and Awards
 Tap Map +               Explore or pin a rock trail in Free drive
@@ -40,10 +48,12 @@ Tap Lights              Toggle headlights
 Tap Horn / Honk         Sound the horn. Every driver hears it
 
 L / R                   Look left / right
-C Stick                 Rotate left/right or look up/down
+C Stick                 Orbit around the truck in both directions
 L + R                   Center the view and restore automatic tilt
 ZL / ZR                 Zoom out / in
 Start                   Pause. Press A, B or Start to resume
+Start then ZL           Toggle Circle Pad Y. Inverted by default
+                        One setting for all saves and both camera modes
 Start then Select       Toggle the performance display
 Start then X            Save and quit. Guests keep their solo autosave
 
@@ -52,14 +62,14 @@ Tap Trips or press Start then Left. L/R switches tabs. Pick a row with
 Up/Down or a tap. A confirms, B closes. In a convoy the host chooses
 the job. Follow the gold diamond. Choosing Free drive ends the active job.
 
-Supply run       Stop at the marked cabin to load, then at the mine.
-                 Use low before the road turns away from the portal.
+Supply run       Load at the cabin. Deliver at the marked site.
+                 The same driver must deliver the cargo.
                  If a guest leaves with the crate, reload at the cabin.
 Roadside rescue  Park 4 to 23 m away, release the pedals and hold Y.
                  The wreck takes priority. Release Y before retargeting.
-Survey           Cross the bridge, visit the falls, cave and wild camp.
+Survey           Follow the diamond through four landmarks.
 Portrait         Save a photo of a rare or legendary animal.
-Summit convoy    Park by the lookout. Everyone must park together.
+Summit convoy    Park together at the summit marker.
 
 All drivers earn a badge for each trip in their selected world.
 In Garage use Left/Right to rotate the preview. Park to equip.
@@ -71,7 +81,7 @@ In Garage use Left/Right to rotate the preview. Park to equip.
 
 In Atlas check conditions one minute ahead at each destination.
 In free drive press A to mark one on the map. Visit all six.
-A storm in the valley can bring snow above the pass. Rain soaks the
+Only Frost Ridge gets snow. In Pine, rain soaks the
 ground. Even after the sky clears, watch your grip on wet rock and mud.
 
 ACHIEVEMENTS
@@ -84,29 +94,27 @@ Each world keeps its own rewards across checkpoints. Older saves get
 credit for recorded progress. Back up the folder before updating.
 Older versions cannot read the new logbook.
 
+Page 3 is exclusive to your world. Earn paint, rims and stripes.
+  Pine      Find the ford meadow, float 25 m, reach 420 m altitude.
+  Redrock   Find water, drive 100 m on sand flats, reach the lookout.
+  Frost     Find river ice, drive 25 m on high ice, drive 200 m in snow.
+Finish those distances in one session. Follow each goal in Awards.
+
 ROCK TRAILS
 Tap the map. Pan with the Circle Pad. L/R zoom, X centers, B closes.
 Tap a trail or press Up/Down, then A for guidance. Down shifts to low.
 Follow the gold diamond. The distance is straight to the trailhead.
 Drive near a question mark to uncover it. Your map survives reloading.
 
-Boulder Wash   Turn right past the Home cabin. Aim one front tyre at
-               a slab. L/R moves the camera around the suspension.
-Red Steps      Cross at the ford. Follow the wash past the arch.
-               Straddle the V. Two cairns before the arch mark a
-               second route up three terraces on your left.
-Split Ridge    Take the gold fork to the granite field. Try another
-               line or tap AUTO to lock the rear on steep steps.
+Try the first trail past Home. Put one front tyre on a slab and
+orbit with L/R to watch compression. The second trail follows the
+gold pass uphill. For the third, take the crossing into the gorge.
+Straddle the V or turn at two cairns for the route across three shelves.
 
-Marble Pass    Follow the diamond beyond Home, turn right across the
-               wash and cross the stone bridge. Turn left at the far
-               end. The main slabs and steeper outside steps both
-               climb to the gate. Down for low, Select to crawl.
-
-From the south beach you can float under the two central arches.
-Keep away from the piers. Save and reload at either level.
-Versions before 7.0 cannot read saves made under the viaduct.
-Explore off the high road to find Sun Gate, Twin Gates and Stoa.
+The fourth crosses the high bridge. Turn left towards the split rock.
+Try the tilted slabs or the outer steps up to the yard. You can also
+reach the lower level from the bank. Float between piers in Pine and
+Redrock or slide on ice below the bridge in Frost. Save at either level.
 
 PICK A LINE
 Follow the pale road past the cabin. Look left for the first ford and
@@ -129,37 +137,36 @@ Try crawl on a boulder. Ease one front tire onto the rock, then let
 the rear tire follow. Watch the springs compress and rebound with L/R.
 If stuck, release the pedals and hold Y near a tree within 23 m.
 Release Y to unhook. Press X after a bad landing, or tap the reset
-panel if overturned. In Redrock this keeps you in the canyon. Tap Home
-for the valley. Release and press the pedals again after a reset.
+panel if overturned. The truck keeps its heading. If a wall, another
+truck or an unstable slope blocks the wheels, it tries within 5 m on
+the same level. If nothing fits you stay put. Tap a camp to travel.
+Release the pedals, then drive away. A tow can move you too.
 
 CANYONS, MARSH, AND CRATES
-The first sandstone canyon is about 500 m up the trail, on the far
-side of the river. Cross at the ford, then follow that bank with the
-water on your right. Red walls, a rock arch, and palm trees mark it.
+Pin the third rock trail to find a gorge with three upgrade crates.
+Look for timber posts in Pine, a rock arch in Redrock and blue ice
+spires in Frost.
 Bighorn, goats, herons, foxes, and rabbits are easier to find inside.
 
 Three wooden crates sit on the canyon floor. Stop beside one and
 press A. Each canyon holds the same three fittings, and they stay on
-this handheld:
+this handheld.
   Light bar     Extra lamps on the roof. They glow with Lights on.
   Desert paint  A sand-colored body.
   Snorkel       Deep water drags a little less.
-Later canyons repeat every few kilometres. A waterfall drops from the
-rim on every other canyon. The tall fire lookout on the ridge, and the
-falls on the survey loop, are still the trip landmarks.
+More gorges appear every few kilometres. Check the Atlas for the
+six landmarks in this world.
 
-Watch the banks for dark mud. Momentum helps. A spinning tyre digs
+In Pine, watch the banks for dark mud. A spinning tyre digs
 deeper. In solo, Sink shows the deepest wheel in centimetres. Brake
 briefly, press Down for low, then Select and hold A to crawl out.
 Reverse or hold Y near a tree for help. Mud and sand wash off in water.
 Your local tracks are temporary and do not alter the next crossing.
 
-High slopes still climb as steep hills. Wide rock slabs sit off those
-tracks and can be crawled like other stones. A smaller watchtower
-stands on the canyon rim.
+Wide rock slabs sit off the main trails. Crawl over them in low.
 
-DRIVE TOGETHER   /   2 TO 4
-1. Enable local wireless. Install version 7.4 on every system.
+LOCAL WIRELESS
+1. Enable local wireless. Install version 8.0 on every system.
 2. One driver presses Start then Y to host. Up to three others press
    Start then R to join. You can also tap Local, then Host or Join.
    Join tries the first compatible open room. Retry if needed.
@@ -190,14 +197,22 @@ to rest for a quarter of a day. A full day and night take 15 minutes
 of driving. The host controls the clock and can rest for everyone.
 Time stops while the host pauses or takes photos. Guests can still
 drive. A paused truck stays in place. Each truck can light the road
-even when your own lights are off. Use 7.3 or later to share finishes
-and see the other drivers’ beams.
+even when your own lights are off.
 
 PHOTOGRAPH WILDLIFE
 Tap Camera. Aim with the Circle Pad or C Stick, up to 80 degrees.
 Pan with L/R or D-pad Left/Right. Hold L + R to centre the view.
 Zoom in to 4x with ZR or D-pad Up. Zoom out with ZL or D-pad Down.
 Press A or tap Take photo. B or Start returns to Drive.
+
+Press Y or tap My truck for a third-person photo. Orbit with either
+stick. Press Y again for wildlife. The shutter saves in the background.
+Keep driving or framing the next shot. Wait for the current shot to
+finish before shooting again or opening Camera roll.
+
+Wildlife can tumble and get back up after contact. There is no reward
+for hitting animals. Recovering animals do not count for photos.
+Each handheld simulates the movement of nearby wildlife locally.
 
 Check the count on the lower screen. At 1x, animals from 1.6 m to 30 m
 can register. Zoom extends the reach to 46 m but narrows the frame.
@@ -219,7 +234,7 @@ Left/Right browse across pages. Hold ZR to zoom in or ZL to zoom out.
 Move the Circle Pad to pan. A toggles between 2x and fit. B returns.
 New photos show the species recorded in the shot. Earlier pictures
 show the filename. Each driver sees their own SD card photos.
-Time stays in sync. If the host opens the roll, time pauses for both.
+Time stays in sync. If the host opens the roll, time pauses for all.
 
 SAVE A TRIP
 Solo drivers and hosts autosave about every 20 seconds of driving.
@@ -233,10 +248,9 @@ Start then D-pad Down opens three separate checkpoint slots.
 All drivers can save checkpoints. Leave local play before loading.
 A checkpoint from a host with different terrain opens as a guest map.
 Use manual checkpoints there. Your home world's autosave stays intact.
-Loading parks the truck with its saved gear, drag brake, lights, camps
-and time. New checkpoints include trip stage and any cargo you carry.
-Old checkpoints load in free drive. Save your current trip to a slot
-first if you want to keep it.
+Older checkpoints use the terrain of their slot. Save your current
+trip before reloading. Checkpoints store position, time, gear,
+lights, camps and the drag brake setting.
 
 IF DRIVING PAUSES
 Press Start then Select. Photograph the lower screen before quitting.

@@ -3,6 +3,7 @@
 #include "lamps.h"
 #include "model.h"
 #include "trip.h"
+#include "surface.h"
 #include <assert.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -67,10 +68,10 @@ static void earning(void) {
     assert(!wear_reward(&b, FOLKLORE));
     g.entry[BIGFOOT].photos = 1;
     assert(achievements_update(&c, &b, &t, 1, &g, 1) == BIT(FOLKLORE));
-    assert(b.earned == ALL_AWARDS);
+    assert(b.earned == BIT(LOCAL_TRACK) - 1);
     c = (Challenges){0};
     assert(!achievements_update(&c, &b, &(Truck){0}, 0, &(Guide){0}, 0));
-    for (int i = 0; i < AWARD_COUNT; i++) {
+    for (int i = 0; i < LOCAL_TRACK; i++) {
         assert(c.progress[i] == achievements[i].target && achievements[i].target > 0);
         assert(achievements[i].name && achievements[i].prize && achievements[i].tier);
     }
@@ -80,7 +81,7 @@ static void earning(void) {
     Logbook prior = {.badges = 31, .sites = 63};
     c = (Challenges){0};
     assert(achievements_update(&c, &prior, &t, 2, &g, 0) ==
-           (ALL_AWARDS & ~(BIT(CLEAN_RUN) | BIT(DOUBLE_TAKE))));
+           ((BIT(LOCAL_TRACK) - 1) & ~(BIT(CLEAN_RUN) | BIT(DOUBLE_TAKE))));
 }
 
 static void migration(void) {
@@ -148,8 +149,73 @@ static void finishes(void) {
         }
     }
     world_free();
-    assert(options == 112);
+    assert(options == 200);
     printf("All %d paint, rim and stripe combinations, three rigs, peak %d vertices\n", options, peak);
+}
+static void regional(void) {
+    for (int w = BIOME_PINE; w <= BIOME_FROST; ++w) {
+        biome_set(w);
+        world_init(71, true);
+        Challenges c = {.region = w}, foreign = {.region = (w + 1) % 3};
+        Logbook b = {0};
+        Truck t = {0};
+        float x = world_trail(216).x + 28, z = 216;
+        if (w == BIOME_REDROCK) {
+            Precinct p = world_precinct(0);
+            x = p.x + 80;
+            z = p.z - 16;
+        } else if (w == BIOME_FROST) {
+            x = world_river_x(160);
+            z = 160;
+        }
+        park(&t, x, z, 0);
+        clean_drive(&c, &t, 55, false);
+        clean_drive(&c, &t, 0, false);
+        clean_drive(&c, &t, 1, true);
+        clean_drive(&foreign, &t, 1, false);
+        assert(!c.progress[LOCAL_TRACK] && !foreign.progress[LOCAL_TRACK]);
+        clean_drive(&c, &t, 1, false);
+        assert(c.progress[LOCAL_TRACK] == 1);
+        assert(achievements_update(&c, &b, &t, 1, &(Guide){0}, 0) == BIT(LOCAL_TRACK));
+        if (w == BIOME_FROST)
+            park(&t, world_pass(1440).x + 67, 1440, 0);
+        else if (w == BIOME_PINE) {
+            Precinct p = world_precinct(0);
+            park(&t, p.x + 80, p.z - 16, 0);
+        } else
+            park(&t, world_river_x(160), 160, 0);
+        for (int i = 0; i < 20; i++) {
+            clean_drive(&c, &t, 5, false);
+            clean_drive(&foreign, &t, 5, false);
+        }
+        assert(c.exploration >= 25 && !foreign.exploration);
+        assert(achievements_update(&c, &b, &t, 1, &(Guide){0}, 0) == BIT(LOCAL_RIMS));
+        if (w == BIOME_PINE) {
+            /* Find an actual high ridge, even on a seed with a low pass. */
+            for (int i = -2100; i < 2200 && t.y < 420; i += 24)
+                for (int j = -1200; j < 1300 && t.y < 420; j += 24)
+                    if (world_height(j, i) > 421) park(&t, j, i, 0);
+        }
+        if (w == BIOME_REDROCK) {
+            world_pocket(0, NULL, &z);
+            park(&t, world_mesa_x(0, 150), z + 150, 0);
+        }
+        clean_drive(&c, &t, 1, false);
+        snow_drive(&c, 5, 0);
+        assert(!c.snow_run);
+        for (int i = 0; i < 40; i++) {
+            snow_drive(&c, 5, .5f);
+            snow_drive(&foreign, 5, .5f);
+        }
+        assert(!foreign.snow_run);
+        assert(achievements_update(&c, &b, &t, 1, &(Guide){0}, 0) == BIT(LOCAL_STRIPE));
+        for (int i = LOCAL_TRACK; i < AWARD_COUNT; i++) {
+            assert(strcmp(award_info(&c, i)->name, award_info(&foreign, i)->name));
+            assert(wear_reward(&b, i));
+        }
+        assert(valid_rewards(b.earned, b.livery) && b.earned == b.livery);
+        world_free();
+    }
 }
 static void lights(void) {
     NetPose p[5] = {{0},
@@ -181,6 +247,8 @@ int main(void) {
     migration();
     finishes();
     lights();
-    puts("12 achievements, old saves, backup rotation, equipment limits and headlight axes passed");
+    regional();
+    puts("12 common and 9 regional achievements, old saves, backup rotation, equipment limits and "
+         "headlight axes passed");
     return 0;
 }

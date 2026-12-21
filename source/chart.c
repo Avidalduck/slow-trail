@@ -111,7 +111,7 @@ static void features(const Bearing *driver) {
             if (!inside(x, y, 10) || survey_light(p.x, p.z) < .02f) continue;
             bool seen = survey_seen(p.x, p.z);
             point(x, y, !seen, PAPER);
-            if (seen) place_name(x, y, places[k], driver);
+            if (seen) place_name(x, y, place_title(k), driver);
         }
     }
     /* Off-route sanctuaries only appear where the driver has scouted. */
@@ -125,7 +125,11 @@ static void features(const Bearing *driver) {
         point(x, y, !known, PAPER);
         if (known) {
             static const char *const name[] = {"Twin Gates", "Stoa", "Sun Gate"};
-            place_name(x, y, name[p.key % 3], driver);
+            place_name(x, y,
+                       biome_world() == BIOME_PINE    ? "Timber mill"
+                       : biome_world() == BIOME_FROST ? "Polar station"
+                                                      : name[p.key % 3],
+                       driver);
         }
     }
     for (int line = 0; line < TRAIL_COUNT; line++) {
@@ -246,19 +250,20 @@ void chart_draw(AtlasView view, bool big, const Bearing *b) {
     label(mx - half_w + 6, my + half_h - 24, metres * scale, .39f, PAPER, text, true);
     if (big) {
         C2D_DrawRectSolid(5, 5, .57f, 130, 22, INK);
-        label(9, 8, 122, .46f, GOLD, "N    /    Rock trails", false);
+        label(9, 8, 122, .46f, GOLD, biome_name(b->car->x, b->car->z), false);
         C2D_DrawRectSolid(207, 214, .57f, 188, 21, INK);
         label(210, 217, 182, .4f, PAPER, "Gold   Pass     Rust   Crawl", true);
     } else {
         C2D_DrawRectSolid(142, 32, .58f, 45, 18, INK);
         label(143, 34, 43, .4f, GOLD, "Map +", true);
+        C2D_DrawRectSolid(9, 32, .58f, 93, 18, INK);
+        label(12, 34, 87, .4f, PAPER, biome_name(b->car->x, b->car->z), true);
     }
 }
 void chart_menu(const Truck *t, int selection, Trailhead pin, bool job) {
-    static const char *const advice[] = {"Turn right past Home. Try low range.",
-                                         "Follow the gold pass. Lock the rear on slabs.",
-                                         "Cross the ford. Follow the wash past the arch.",
-                                         "Right across the wash. Cross the stone bridge."};
+    static const char *const advice[] = {
+        "Turn right past Home. Try low range.", "Follow the gold pass. Lock the rear on slabs.",
+        "Take the crossing. Follow the narrow gorge.", "Cross the basin. Aim for the high bridge."};
     C2D_DrawRectSolid(0, 0, .13f, 320, 26, INK);
     label(9, 4, 174, .56f, PAPER, "Rock trails", false);
     label(182, 6, 129, .4f, GOLD, "L / R    Zoom", true);
@@ -283,7 +288,7 @@ void chart_menu(const Truck *t, int selection, Trailhead pin, bool job) {
     Trailhead selected = trailhead_near(selection, t->z);
     Site start = trailhead_at(selected, 0);
     bool here = hypotf(t->x - start.x, t->z - start.z) < 24;
-    const char *tip = selection == MARBLE_PASS     ? "Through the gates. Explore the side courts."
+    const char *tip = selection == MARBLE_PASS     ? "Follow the track and explore the far bank."
                       : selection == CRAWL_GRANITE ? "Pick a line. Try REAR on the tall steps."
                       : selection == CRAWL_MESA    ? "Straddle the V. Keep a tyre on each bank."
                                                    : "Down for low, Select to crawl. Hold A.";

@@ -1,4 +1,5 @@
 #include "naos.h"
+#include "terrain.h"
 #include <math.h>
 
 /* One traversal lays out both the stones and the collision shapes. On a
@@ -245,7 +246,97 @@ static void gate(Court *s, float x, float z, float h, float w, float broken) {
         }
 }
 
+/* The same terrace can host a sawmill yard or an arctic survey station.
+ * Use the same seeded bounds for walls and volumes at all three LODs. */
+static void yard(Court *s, bool polar) {
+    for (int side = -1; side <= 1; side += 2)
+        for (int i = -1; i <= 1; i++) {
+            float x = side * (9.6f + chip(s) * 2), z = i * 14 + chip(s) * 2 - 1;
+            float w = polar ? 3.6f : 4.3f, d = 3.6f + chip(s) * 1.1f, h = 3.1f + chip(s) * 2;
+            if (!s->v) {
+                if (fabsf(s->x - x) < w + 1.18f && fabsf(s->z - z) < d + 1.4f) s->hit = true;
+                continue;
+            }
+            if (polar) {
+                /* Insulated pods on black skids. The central one carries
+                 * the mast and a red aviation marker. */
+                course(s, 0x243653, x, z, 0, w, d, .64f, 0);
+                course(s, i ? 0xe09933 : 0xc74028, x, z, .64f, w, d, h, 0);
+                course(s, 0xeafaff, x, z, h + .64f, w + .34f, d + .35f, .48f, 0);
+                if (!i) {
+                    course(s, 0x3d566d, x, z, h + 1, .16f, .16f, 9, 0);
+                    course(s, 0xff6140, x, z, h + 10, .25f, .25f, .54f, 0);
+                    if (s->lod < 2)
+                        for (int j = 0; j < 3; j++)
+                            course(s, 0x98b5c0, x, z, h + 6 + j, 1.53f - j * .27f, .1f, .14f, 0);
+                }
+                if (s->lod < 2) {
+                    course(s, 0x274761, x - side * w, z, 2.28f, .07f, d - .45f, .85f, 0);
+                    course(s, 0x35526a, x, z - d, .53f, .94f, .12f, 2.38f, 0);
+                    course(s, 0xffedab, x, z - d - .11f, 2.12f, .46f, .07f, .52f, 0);
+                    if (!s->lod) {
+                        /* Wind porch, reflective corner stripes and station windows. */
+                        course(s, 0x253f54, x, z - d - .35f, 2.98f, 1.28f, .66f, .16f, 0);
+                        course(s, 0xccdfeb, x, z - d - .32f, .28f, 1.25f, .65f, .31f, 0);
+                        for (int j = -1; j <= 1; j += 2) {
+                            course(s, 0xf6f7de, x + j * (w - .18f), z - d, .64f, .17f, .12f, h, 0);
+                            course(s, 0x26485d, x + 2.26f * j, z - d, 1.92f, .74f, .08f, .85f, 0);
+                            course(s, 0xaadbea, x + 2.26f * j, z - d - .08f, 2.18f, .6f, .06f, .43f, 0);
+                            course(s, 0xededd4, x - side * w, z + j * 1.56f, .64f, .13f, .11f, h, 0);
+                        }
+                    }
+                }
+            } else {
+                if (i == side) {
+                    /* Stacked timber awaiting the mill. */
+                    course(s, 0x543426, x, z, 0, w, d, 1.9f, 0);
+                    if (!s->lod)
+                        for (int r = 0; r < 2; r++)
+                            for (int j = -3; j <= 3; j++)
+                                course(s, 0xc88a53, x + j * 1.1f, z - d, .18f + r * .91f, .44f, .13f,
+                                       .74f, 0);
+                    if (s->lod < 2)
+                        for (int j = -3; j <= 3; j++) {
+                            course(s, 0x955b36, x + j * 1.1f, z, 1.9f, .49f, d, .83f, 0);
+                            if (!s->lod)
+                                course(s, 0xedba7c, x + j * 1.1f, z - d, 1.98f, .37f, .13f, .66f, 0);
+                        }
+                    continue;
+                }
+                course(s, 0x985233, x, z, 0, w, d, h, 0);
+                for (int j = -1; j <= 1; j += 2) {
+                    course(s, 0x284740, x + j * (w * .5f + .21f), z, h + .79f, w * .5f + .25f, d + .56f,
+                           .33f, -j * 1.05f);
+                    tri(s, 0xb67444, p(x - w, h, z + j * d, .8f), p(x + w, h, z + j * d, .8f),
+                        p(x, h + 2, z + j * d, .5f));
+                }
+                if (!i) course(s, 0x57332b, x + 1, z + 1, h, .54f, .54f, 6.4f, 0);
+                if (s->lod < 2) {
+                    course(s, 0x382624, x, z - d, 0, 2.1f, .12f, 2.74f, 0);
+                    if (!s->lod) {
+                        /* Braced sliding doors, lintel and a vent under the ridge. */
+                        for (int j = -1; j <= 1; j += 2) {
+                            course(s, 0x75432e, x + j, z - d - .14f, .08f, .96f, .05f, 2.52f, 0);
+                            course(s, 0xdd995f, x + j, z - d - .21f, 1.22f, .9f, .05f, .18f, j * 1.1f);
+                            course(s, 0xc98d50, x + j * 2.17f, z - d, 0, .13f, .24f, 2.95f, 0);
+                        }
+                        course(s, 0xe2b67a, x, z - d, 2.68f, 2.55f, .28f, .25f, 0);
+                        course(s, 0x412a24, x, z - d, h + .22f, .66f, .11f, .55f, 0);
+                    }
+                    course(s, 0x382624, x - side * w, z, h * .55f, .14f, d - .45f, .84f, 0);
+                    for (int j = -2; j <= 2; j++)
+                        course(s, 0xc98d50, x - side * w, z + j * 1.4f, 0, .2f, .12f, h, 0);
+                }
+            }
+        }
+}
 static void ruins(Court *s, uint32_t key) {
+    int district = biome_world();
+    if (district == BIOME_PINE || district == BIOME_FROST) {
+        yard(s, district == BIOME_FROST);
+        return;
+    }
+
     int kind = key % 3;
     int hand = chip(s) > .5f ? 1 : -1;
     float cut = hand * (.46f + .37f * chip(s));

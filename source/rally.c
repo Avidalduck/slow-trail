@@ -4,6 +4,84 @@
 #include <math.h>
 #include <stddef.h>
 
+/* Use the convoy's bumper and side clearances. Two trucks parked abreast
+ * can be much closer than the buffer used for a blind Meet arrival. */
+static bool overlaps(const Truck *t, const NetPose *p, const Truck *start) {
+    float dx = p->x - t->x, dz = p->z - t->z;
+    if (dx * dx + dz * dz > 4.8f * 4.8f || fabsf(p->y - t->y) > 3.2f) return false;
+    /* Completely coincident wrecks have no separating direction. Leave
+     * room for the other driver's simultaneous turn onto their wheels. */
+    if (fabsf(start->x - p->x) < .5f && fabsf(start->z - p->z) < .5f) return true;
+    float a = fabsf(cosf(p->yaw - t->yaw)), b = fabsf(sinf(p->yaw - t->yaw));
+    float length = 1.72f * (1 + a) + .97f * b + .055f;
+    float width = .97f * (1 + a) + 1.72f * b + .055f;
+    for (int i = 0; i < 2; ++i) {
+        float yaw = i ? p->yaw : t->yaw, fx = sinf(yaw), fz = cosf(yaw);
+        if (fabsf(dx * fx + dz * fz) > length || fabsf(dx * fz - dz * fx) > width) return false;
+    }
+    return true;
+}
+
+static float recovery_floor(float x, float z, bool below) {
+    return fmaxf(0, below ? world_ground_sample(x, z).height : world_height(x, z));
+}
+
+static bool try_right(Truck *t, float x, float z, bool below, float bed, int self,
+                      const NetPose *peers[], const Site *wreck) {
+    if (wreck && hypotf(x - wreck->x, z - wreck->z) < 4.8f) return false;
+    if (world_canyon_blocked(x, z) || site_blocked(x, z)) return false;
+    float fx = sinf(t->yaw), fz = cosf(t->yaw);
+    /* The viaduct kerbs don't block the river, and its piers don't
+     * block the deck. Check both ends of the chassis for trees, too. */
+    for (int i = -1; i <= 1; ++i) {
+        float u = x + i * fx, v = z + i * fz;
+        if (below ? viaduct_pier(u, v) : world_obstacle(u, v)) return false;
+    }
+    Truck next = *t;
+    park_on_layer(&next, x, z, t->yaw, below);
+    if (below != under_viaduct(x, next.y, z) || fabsf(next.y - bed) > 3 ||
+        formations_wall(x, z, next.y, fx, fz))
+        return false;
+    if (peers)
+        for (int i = 1; i <= NET_PLAYERS; ++i) {
+            const NetPose *p = peers[i];
+            if (i == self || !p || (p->flags & NET_STAGING)) continue;
+            if (overlaps(&next, p, t)) return false;
+        }
+    /* A nudge onto a tall boulder has to pass the height test from
+     * both spots, including a second reset at the new position. */
+    bool moved = x != t->x || z != t->z;
+    if (!settle_recovery(&next, moved) || fabsf(next.y - bed) > 3 ||
+        (moved && fabsf(next.y - recovery_floor(x, z, below)) > 3) ||
+        formations_wall(x, z, next.y, fx, fz))
+        return false;
+    *t = next;
+    return true;
+}
+
+bool right_truck(Truck *t, int self, const NetPose *peers[NET_PLAYERS + 1], const Site *wreck) {
+    if (!t || self < 0 || self > NET_PLAYERS || !isfinite(t->x) || !isfinite(t->z) || !isfinite(t->y) ||
+        !isfinite(t->yaw))
+        return false;
+    world_warm(t->x, t->z);
+    bool below = under_viaduct(t->x, t->y, t->z);
+    float bed = recovery_floor(t->x, t->z, below);
+    if (try_right(t, t->x, t->z, below, bed, self, peers, wreck)) return true;
+
+    /* Same yaw, same layer. Search a few metres in the loaded tiles,
+     * favouring different directions for simultaneous convoy recoveries.
+     * Never send a failed attempt to a distant trail or down a cliff. */
+    static const float radius[] = {.25f, .5f, 1, 1.5f, 2, 2.5f, 3, 3.5f, 4, 5};
+    static const float dir[] = {1, .70710678f, 0, -.70710678f, -1, -.70710678f, 0, .70710678f};
+    for (unsigned k = 0; k < sizeof radius / sizeof *radius; ++k)
+        for (int j = 0; j < 8; ++j) {
+            int d = 2 * self + j;
+            float x = t->x + radius[k] * dir[d % 8], z = t->z + radius[k] * dir[(d + 6) % 8];
+            if (try_right(t, x, z, below, bed, self, peers, wreck)) return true;
+        }
+    return false;
+}
+
 static bool open_spot(float x, float z, const NetPose *peers[], const Site *wreck) {
     if (wreck && hypotf(x - wreck->x, z - wreck->z) < 4.8f) return false;
     for (int i = 1; i <= NET_PLAYERS; i++)
@@ -93,7 +171,7 @@ bool rally_park(Truck *t, int self, const NetPose *peers[NET_PLAYERS + 1], int t
     // All destinations share one world-space grid, even when players
     // pick different Meet targets or a cabin in the same radio interval.
     // Give each slot every fourth 6 m row. Use the nearest row first so
-    // repeated resets stay put. Any lateral offset within a row is safe.
+    // repeat trips stay put. Any lateral offset within a row is safe.
     static const int8_t shift[] = {0, -3, 3, -9, 9};
     const float span = 6.f * NET_PLAYERS;
     float nearest = roundf((z - shift[self]) / span) * span + shift[self];

@@ -47,6 +47,13 @@ static inline float pad_lift(int x, int y) {
     return pad_axis(y > 0 ? y - margin : y + margin, 0);
 }
 
+/* Both sticks drive one cab-centred boom. Inverting the Circle Pad never
+ * reverses steering or affects the C Stick, menus, range or zoom. */
+static inline float camera_lift(int x, int y, int nib, bool inverted) {
+    float pad = pad_lift(x, inverted ? -y : y), stick = pad_axis(nib, 0);
+    return fabsf(stick) > fabsf(pad) ? stick : pad;
+}
+
 /* Swing the eye about the truck, leaving the aim point attached to the
  * cab. Limit the low end relative to the horizon so returning from a
  * ground contact doesn't take a second of invisible stick travel. */

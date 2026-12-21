@@ -26,11 +26,14 @@ int board_input(Board *b, uint32_t down, float dt) {
     }
     if (page == AWARDS) {
         b->turn += dt * .47f;
-        if ((down & (KEY_DLEFT | KEY_DRIGHT)) || tap(6, 182, 308, 21))
-            b->row = (b->row + 6) % AWARD_COUNT;
+        if ((down & (KEY_DLEFT | KEY_DRIGHT)) || tap(6, 182, 308, 21)) {
+            int next = (b->row / 6 + (down & KEY_DLEFT ? 2 : 1)) % 3;
+            b->row = next * 6 + b->row % (next == 2 ? 3 : 6);
+        }
     }
     for (int i = 0; i < 6; i++)
-        if (tap(5, 30 + 22 * i, 310, 22)) b->row = (b->row / 6) * 6 + i;
+        if (tap(5, 30 + 22 * i, 310, 22) && (b->row / 6) * 6 + i < count(page))
+            b->row = (b->row / 6) * 6 + i;
     if ((down & KEY_A) || tap(6, 204, 220, 30)) return START_JOB + page;
     return STAY;
 }
@@ -40,8 +43,8 @@ static bool fitted(const Logbook *book, int i) {
 static void awards_draw(const Logbook *book, const Challenges *c, int k, const char *msg) {
     char line[48];
     int first = k / 6 * 6;
-    for (int i = first; i < first + 6; i++) {
-        const Achievement *a = &achievements[i];
+    for (int i = first; i < first + 6 && i < AWARD_COUNT; i++) {
+        const Achievement *a = award_info(c, i);
         int y = 30 + 22 * (i - first);
         bool selected = i == k;
         u32 text = selected ? PAPER : INK, accent = selected ? GOLD : RUST;
@@ -62,8 +65,14 @@ static void awards_draw(const Logbook *book, const Challenges *c, int k, const c
                 C2D_DrawRectSolid(218, y + 16, .33f, 84.f * c->progress[i] / a->target, 2, accent);
         }
     }
-    label(9, 164, 302, .46f, msg ? RUST : INK, msg ? msg : achievements[k].goal, false);
-    snprintf(line, sizeof line, "Left / Right    Page %d of 2", k / 6 + 1);
+    label(9, 164, 302, .46f, msg ? RUST : INK, msg ? msg : award_info(c, k)->goal, false);
+    if (first == LOCAL_TRACK) {
+        static const char *const names[] = {"PINE VALLEY", "REDROCK CANYON", "FROST RIDGE"};
+        C2D_DrawRectSolid(6, 106, .3f, 308, 44, HAZE);
+        label(10, 109, 300, .47f, INK, names[c->region], true);
+        label(10, 129, 300, .4f, RUST, "Exclusive to this world", true);
+    }
+    snprintf(line, sizeof line, "Left / Right    Page %d of 3", k / 6 + 1);
     label(9, 183, 302, .42f, RUST, line, true);
     unsigned bit = 1u << k;
     const char *action = !(book->earned & bit) ? "Locked"
@@ -76,11 +85,11 @@ static void awards_draw(const Logbook *book, const Challenges *c, int k, const c
 void board_draw(const Board *b, const Trip *t, const Logbook *book, const Truck *car, bool guest,
                 float day, const char *msg, const Challenges *c) {
     static const char *const pages[] = {"L   Trips", "Garage", "Atlas", "Awards  R"};
-    static const char *const info[] = {"Load at the gold pin. Deliver to the mine.",
+    static const char *const info[] = {"Load at the gold pin. Follow it to the drop-off.",
                                        "Park 4 to 23 m away. Hold Y to right the truck.",
-                                       "Find the bridge, falls, cave and wild camp.",
+                                       "Visit four landmarks. Follow the diamond.",
                                        "Frame a rare or legendary animal. Press A.",
-                                       "Take the high spur. Park together at the tower.",
+                                       "Take the high spur. Park together at the top.",
                                        "Drive without an active expedition."};
     static const char *const specs[] = {
         "1,800 kg   /   Balanced all-rounder",        "1,480 kg   /   Light with tighter turns",
@@ -113,7 +122,7 @@ void board_draw(const Board *b, const Trip *t, const Logbook *book, const Truck 
                 snprintf(line, sizeof line, "%s", fitted(book, i) ? "FITTED" : "READY");
         } else {
             Site s = site_at(i, district(car->z));
-            title = places[i];
+            title = place_title(i);
             snprintf(line, sizeof line, "%s%.0f m", book->sites & (1 << i) ? "Seen   " : "",
                      hypotf(car->x - s.x, car->z - s.z));
         }

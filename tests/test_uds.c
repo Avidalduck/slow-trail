@@ -110,8 +110,8 @@ void udsGenerateDefaultNetworkStruct(udsNetworkStruct *n, u32 id, u8 version, u8
 
 static void check_bind(const void *key, size_t bytes, udsBindContext *ctx, u8 channel, u32 capacity) {
     assert(device->initialized && !device->bound && ctx);
-    assert(key && bytes == sizeof "Slow Trail local drive v7" &&
-           !strcmp(key, "Slow Trail local drive v7"));
+    assert(key && bytes == sizeof "Slow Trail local drive v8" &&
+           !strcmp(key, "Slow Trail local drive v8"));
     assert(channel == 1 && capacity == UDS_DEFAULT_RECVBUFSIZE);
 }
 
@@ -326,11 +326,15 @@ static void finish(void) {
     }
 }
 
+static unsigned climate;
 static void host_room(void) {
     use(HOST);
-    assert(net_host(SEED) && net_is_host() && net_slot() == HOST);
+    climate = (climate + 1) % 3;
+    assert(!net_host(SEED, 3));
+    assert(net_host(SEED, climate) && net_world() == (int)climate && net_is_host() &&
+           net_slot() == HOST);
     uint32_t seed = 7;
-    assert(!net_host(999) && !net_join(&seed) && seed == 7);
+    assert(!net_host(999, 0) && !net_join(&seed) && seed == 7);
     memset(credits, 0, sizeof credits);
     for (int i = HOST; i <= LAST; ++i) {
         local[i] = truck;
@@ -345,7 +349,8 @@ static void host_room(void) {
 static void join_room(int slot) {
     use(slot);
     uint32_t seed = 0;
-    assert(net_join(&seed) && seed == SEED && net_active() && !net_is_host());
+    assert(net_join(&seed) && net_world() == (int)climate && seed == SEED && net_active() &&
+           !net_is_host());
     hidden(HOST);
 }
 
@@ -369,7 +374,7 @@ static void startup_failures(void) {
     assert(!net_join(NULL));
     for (enum Fault f = INIT; f <= ADVERTISE; ++f) {
         device->fault = f;
-        assert(!net_host(SEED) && strcmp(net_status(), "Solo"));
+        assert(!net_host(SEED, 0) && strcmp(net_status(), "Solo"));
         closed();
     }
     device->fault = NONE;

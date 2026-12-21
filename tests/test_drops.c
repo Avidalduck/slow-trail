@@ -226,14 +226,15 @@ static void drop(float x, float z, float yaw, int hz, bool cliff) {
         assert(max_air > 5);
     else
         assert(max_roll > 1.8f);
-    float distance = t.distance;
-    assert(recover(&t));
+    float distance = t.distance, wreck_x = t.x, wreck_z = t.z, heading = t.yaw;
+    assert(right_truck(&t, 0, NULL, NULL));
     assert(t.drag && t.lights && !t.tipped && !t.airborne && t.distance == distance && t.speed == 0 &&
            t.slide == 0);
-    assert(nearest_trail(t.x, t.z).x == t.x);
+    assert(t.yaw == heading && hypotf(t.x - wreck_x, t.z - wreck_z) <= 5.01f);
+    if (cliff) assert(fabsf(nearest_trail(t.x, t.z).x - t.x) > 100);
     for (int f = 0; f < hz; f++)
         drive_step(&t, (Controls){.throttle = 1}, 1.f / hz);
-    assert(t.distance > distance + .5f && !t.tipped);
+    assert(t.distance > distance + .5f && !t.tipped && !t.recovery_brake);
 }
 int main(void) {
     world_init(71, true);

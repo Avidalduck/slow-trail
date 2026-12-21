@@ -38,6 +38,9 @@ TrailPoint nearest_trail(float x, float z) {
     (void)x;
     return world_trail(z);
 }
+int biome_world(void) {
+    return -1;
+}
 float world_height(float x, float z) {
     (void)x;
     (void)z;

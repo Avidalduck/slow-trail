@@ -27,7 +27,14 @@ static float garden_mid(Garden g, float u) {
 
 const char *world_crawl_name(int line) {
     static const char *const name[] = {"Boulder Wash", "Split Ridge", "Red Steps", "Marble Pass"};
-    return (unsigned)line < TRAIL_COUNT ? name[line] : "";
+    static const char *const pine[] = {"Fern Hollow", "Split Ridge", "Granite Steps", "Mill Crossing"};
+    static const char *const frost[] = {"Frost Bowl", "Ice Spine", "Blue Chute", "Station Pass"};
+    static const char *const red[] = {"Dry Wash", "Mesa Knife", "Red Steps", "Marble Pass"};
+    if ((unsigned)line >= TRAIL_COUNT) return "";
+    return biome_world() == BIOME_PINE      ? pine[line]
+           : biome_world() == BIOME_REDROCK ? red[line]
+           : biome_world() == BIOME_FROST   ? frost[line]
+                                            : name[line];
 }
 
 void world_crawl_line(int line, int district, float t, float *x, float *z) {
@@ -177,9 +184,11 @@ static int garden_block(Chunk *s, int n, int level, bool red, enum RockSize size
     Block stone = {
         x, z, base + h, gx, gz, w, d, shear, cut, shelf, crown, (h + sink - crown) / (1 - shelf), reach};
     if (!level) index_block(s, stone);
+    if (biome_world() >= 0) red = biome_world() == BIOME_REDROCK;
     Color tint = red ? mix((Color){.55f, .25f, .18f}, (Color){.92f, .58f, .33f}, (key >> 24) / 255.f)
                      : mix((Color){.35f, .38f, .43f}, (Color){.73f, .69f, .60f}, (key >> 24) / 255.f);
     Color top = mix(tint, red ? (Color){1, .71f, .44f} : (Color){.81f, .84f, .86f}, .24f);
+    if (biome_world() == BIOME_FROST) top = (Color){.86f, .92f, .99f};
     Corner summit = {x, base + h, z};
     for (int i = 0; i < 6; ++i) {
         Corner a = rim[i];
@@ -203,6 +212,7 @@ static int garden_block(Chunk *s, int n, int level, bool red, enum RockSize size
 static int scree(const Chunk *s, int n, Garden g) {
     const Talus *a = &talus[s - g_slots];
     bool hill = g.kind == CRAWL_GRANITE, red = g.kind == CRAWL_MESA;
+    if (biome_world() >= 0) red = biome_world() == BIOME_REDROCK;
     for (int i = 0; i < s->blocks; ++i) {
         const Block *b = &a->stone[i];
         if (b->reach < 1.12f) continue;

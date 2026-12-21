@@ -149,6 +149,13 @@ static void crawl(void) {
 }
 
 int main(void) {
+    for (int y = -156; y <= 156; y++) {
+        assert(camera_lift(0, y, 0, false) == camera_lift(0, 0, y, false));
+        assert(camera_lift(0, y, 0, true) == -camera_lift(0, y, 0, false));
+        assert(camera_lift(0, 0, y, true) == camera_lift(0, 0, y, false));
+    }
+    assert(camera_lift(150, 28, 0, true) == 0);
+    assert(camera_lift(0, -145, 22, true) > .8f);
     steering();
     camera();
     pedals();

@@ -75,8 +75,10 @@ static void bank(int fps) {
     run(&cable, (Controls){.winch = true}, fps, fps);
     assert(cable.winching && hypotf(cable.x - stuck.x, cable.z - stuck.z) > 1);
     float dug = mean(stuck.sink), gained = escape.z - stuck.z;
-    assert(recover(&stuck));
-    assert(mean(stuck.sink) == 0 && mean(stuck.mud) == 0 && stuck.grime > .9f);
+    float x = stuck.x, z = stuck.z;
+    assert(right_truck(&stuck, 0, NULL, NULL));
+    assert(stuck.x == x && stuck.z == z && mean(stuck.mud) > 0 && stuck.grime > .9f);
+    assert(mean(stuck.sink) < dug);
     printf("%d Hz bank, %.1f cm bogged, %.1f m crawl recovery, %.1f m rolling, %.1f m on mud tyres\n",
            fps, 100 * dug, gained, rolling.z - idle.z, tread.z - idle.z);
 }
@@ -108,7 +110,7 @@ static void transition(void) {
 
 int main(void) {
     world_init(71, true);
-    /* Each bank run ends with X, which streams the recovery road. */
+    /* X leaves the truck on this same patch of mud. */
     for (int fps = 15; fps <= 60; fps *= 2) {
         world_warm(62, 260);
         bank(fps);

@@ -108,8 +108,16 @@ static inline int massif_mesh(const Shape *s, Vtx *v, int n, int cap, int lod) {
     int first = lod == 0 ? 0 : lod == 1 ? 48 : 72;
     int end = lod == 0 ? 48 : lod == 1 ? 72 : 87;
     if (cap - n < 3 * (end - first)) return n;
-    static const float tint[3][3] = {{.545f, .58f, .64f}, {.76f, .425f, .243f}, {.73f, .666f, .54f}};
-    const float *rgb = tint[s->m.style];
+    static const float tint[][3] = {{.545f, .58f, .64f},
+                                    {.76f, .425f, .243f},
+                                    {.73f, .666f, .54f},
+                                    {.46f, .59f, .74f},
+                                    {.88f, .94f, 1}};
+    int climate = biome_world();
+    const float *stone = tint[climate == BIOME_REDROCK ? 1
+                              : climate == BIOME_FROST ? 3
+                              : climate == BIOME_PINE  ? 0
+                                                       : s->m.style];
     float grain = .86f + .014f * ((s->m.key >> 23) & 15);
     for (int i = first; i < end; i++) {
         const uint8_t *ids = massif_faces[i];
@@ -125,6 +133,7 @@ static inline int massif_mesh(const Shape *s, Vtx *v, int n, int cap, int lod) {
             float occlusion = id < 8 ? .39f : split ? .61f : id < 18 ? .94f : 1.07f;
             float f = light * occlusion;
             float sky = (1 - occlusion) * .068f;
+            const float *rgb = climate == BIOME_FROST && id >= 18 ? tint[4] : stone;
             v[n++] = (Vtx){p.x, p.y, p.z, rgb[0] * f, rgb[1] * f + .38f * sky, rgb[2] * f + sky, 1};
         }
     }

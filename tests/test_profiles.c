@@ -85,7 +85,9 @@ static void independent(void) {
         assert(survey_open(f->survey, 71) && survey_visit(i * 500, 0) && survey_save());
         for (int j = 0; j < CHECKPOINT_COUNT; j++) {
             book.region = i * 10 + j;
-            assert(checkpoint_save(f->checkpoint[j], &drive[i], &book));
+            SaveData travel = drive[i];
+            save_mark_world(&travel, j);
+            assert(checkpoint_save(f->checkpoint[j], &travel, &book));
         }
     }
     profile_scan(slots);
@@ -106,7 +108,8 @@ static void independent(void) {
         assert(book_load(f->book, &book) && book.sites == (1u << i) && book.seed == drive[i].seed);
         for (int j = 0; j < CHECKPOINT_COUNT; j++) {
             assert(checkpoint_load(f->checkpoint[j], &got, &book) && got.seed == drive[i].seed &&
-                   book.region == i * 10 + j);
+                   book.region == i * 10 + j && save_world(&got, i) == j &&
+                   save_drag(&got) == save_drag(&drive[i]));
             assert(!unlink(f->checkpoint[j]));
         }
         char path[64];
@@ -127,6 +130,11 @@ static void starts(void) {
             SaveData s;
             assert(profile_create(i, trial * 0xbee17au, true, &s));
             assert(s.seed && s.seed != 71 && s.cabin_count == 1 && save_drag(&s));
+            assert(biome_world() == i && save_world(&s, i) == i);
+            SaveData travel = s;
+            save_mark_world(&travel, (i + 1) % 3);
+            assert(save_world(&travel, i) == (i + 1) % 3 && save_drag(&s) == save_drag(&travel));
+            assert(save_under_bridge(&s) == save_under_bridge(&travel));
             world_init(s.seed, true);
             world_update(s.x, s.z);
             Truck t = {.drag = true, .low = s.low_gear};
@@ -141,7 +149,9 @@ static void starts(void) {
             if (trial < 4) {
                 t.tipped = true;
                 t.roll = 3.14f;
-                assert(recover(&t) && !t.tipped && world_seed() == s.seed);
+                float x = t.x, z = t.z, heading = t.yaw;
+                assert(right_truck(&t, 0, NULL, NULL) && !t.tipped && world_seed() == s.seed);
+                assert(t.x == x && t.z == z && t.yaw == heading);
                 assert(hypotf(t.x - s.x, t.z - s.z) < 30);
                 if (i == 1) assert(world_redrock(t.x, t.z) > .8f);
                 if (i == 2) assert(t.y > 300);
@@ -161,7 +171,10 @@ int main(void) {
     char temp[] = "/tmp/slowtrail-profiles-XXXXXX";
     assert(mkdtemp(temp) && !chdir(temp) && !mkdir("sdmc:", 0700));
     old_drive();
+    assert(camera_inverted());
+    assert(camera_set_inverted(false) && !camera_inverted());
     independent();
+    assert(!camera_inverted() && camera_set_inverted(true) && camera_inverted());
     starts();
     for (int i = WORLD_COUNT - 1; i >= 0; i--)
         assert(!rmdir(world_files[i].dir));

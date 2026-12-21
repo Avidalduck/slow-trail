@@ -14,7 +14,7 @@ typedef struct {
      * Local +X is left and local +Z is the nose, matching the mesh. */
     float spring[4], spring_v[4];
     bool low, winching, brake, tipped, lights, airborne;
-    bool drag, floating, towed;
+    bool drag, floating, towed, recovery_brake;
     uint8_t rig, kit, locks, surface; /* 0 limited slip, 1 rear locked, 2 both locked */
     float wetness, snow;
     /* slip 0..1, delivered torque in N m, additional wheel angle in radians */
@@ -33,4 +33,6 @@ typedef struct {
 typedef enum { NORMAL, BLOCKED, NO_ANCHOR } DriveResult;
 void park_on_layer(Truck *t, float x, float z, float yaw, bool below);
 void park(Truck *t, float x, float z, float yaw);
+/* Test an upright placement on a parked copy. Keep its settled springs on success. */
+bool settle_recovery(Truck *t, bool offset);
 DriveResult drive_step(Truck *t, Controls pad, float dt);

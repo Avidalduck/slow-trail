@@ -11,7 +11,7 @@ typedef struct {
     float height;
     float trail;    /* 1 on the dirt track, fading to 0 on the verge */
     float rock;     /* bedrock exposure, before any slope-based shading */
-    float moisture; /* dry straw (0) to deep green (1) */
+    float moisture; /* plant cover, sand packing or snow cover. Saturated ice is 1. */
 } WorldSample;
 
 typedef struct {
@@ -20,6 +20,12 @@ typedef struct {
     float dx_dz; /* tangent in XZ is (dx_dz, 1) */
 } TrailPoint;
 
+/* Set the profile before world_init. The profile and seed are independent,
+ * so a convoy can use its host's climate without changing the local save. */
+enum { BIOME_PINE, BIOME_REDROCK, BIOME_FROST };
+void biome_set(int index);
+int biome_world(void);
+const char *biome_name(float x, float z);
 void terrain_seed(uint32_t seed);
 TrailPoint world_trail(float z);
 /* The gold route forks from the main track and rejoins it downstream. */
@@ -68,7 +74,8 @@ int world_pocket_near(float z);
  * First ford -368, mouth -150, arch -18, climb +38, overlook +155. */
 float world_mesa_x(int pocket, float offset);
 TrailPoint world_mesa_line(int pocket, float offset);
-/* Full sandstone outcrop, including the fins above the wash. */
+/* Footprint of the crate route, including the fins above the wash.
+ * Recovery and navigation need this local mask in all three climates. */
 float world_redrock(float x, float z);
 /* 1 in the canyon bowl, 0 on the roads and outside the bowl. */
 float world_canyon(float x, float z);

@@ -1,5 +1,6 @@
 #include "profiles.h"
 #include <errno.h>
+#include <stdio.h>
 #include <math.h>
 #include <sys/stat.h>
 
@@ -26,6 +27,19 @@ bool profile_mkdir(const WorldFiles *files) {
            (files == world_files || directory(files->dir));
 }
 
+/* An empty marker keeps this independent of saved drives and checkpoints.
+ * Default to the inverted Circle Pad. Write only on explicit changes. */
+#define NORMAL_PAD SAVE_ROOT "/normal-pad"
+bool camera_inverted(void) {
+    struct stat st;
+    return stat(NORMAL_PAD, &st) != 0;
+}
+bool camera_set_inverted(bool inverted) {
+    if (inverted) return remove(NORMAL_PAD) == 0 || errno == ENOENT;
+    if (!profile_mkdir(world_files)) return false;
+    FILE *f = fopen(NORMAL_PAD, "wb");
+    return f && !fclose(f);
+}
 void profile_scan(WorldSlot slots[WORLD_COUNT]) {
     for (int i = 0; i < WORLD_COUNT; i++) {
         slots[i] = (WorldSlot){0};
@@ -53,9 +67,9 @@ bool profile_create(int index, uint32_t entropy, bool new_hw, SaveData *out) {
     profile_scan(slots);
     const WorldFiles *files = &world_files[index];
     if (slots[index].status != SAVE_EMPTY || !profile_mkdir(files)) return false;
+    biome_set(index);
     world_init(fresh_seed(entropy, slots), new_hw);
-    /* Start on the actual seeded route. All three maps still have a Home
-     * cabin, a navigable pass, canyons and their own ruin layouts. */
+    /* Spawn on a navigable route in the selected region. */
     float z = 0;
     TrailPoint start = world_trail(z);
     if (index == 1) {

@@ -24,6 +24,15 @@ static uint32_t digest(const void *s, size_t size) {
 static uint32_t checksum(const SaveData *s) {
     return digest(s, offsetof(SaveData, checksum));
 }
+/* A guest can keep a checkpoint without moving their own auto-save. */
+void save_mark_world(SaveData *s, int world) {
+    if ((unsigned)world >= 3) return;
+    s->drag_off = (s->drag_off & 3) | ((world + 1) << 2);
+    s->checksum = checksum(s);
+}
+int save_world(const SaveData *s, int fallback) {
+    return s->drag_off >> 2 ? (s->drag_off >> 2) - 1 : fallback;
+}
 bool save_under_bridge(const SaveData *s) {
     return (s->drag_off & 2) != 0;
 }
@@ -56,7 +65,7 @@ SaveData snapshot(const Truck *t, double clock) {
 }
 static bool valid(const SaveData *s) {
     if (s->magic != MAGIC || s->version != VERSION || s->checksum != checksum(s) || s->low_gear > 1 ||
-        s->lights > 1 || s->drag_off > 3 || s->cabin_count > MAX_CABINS)
+        s->lights > 1 || s->drag_off > 15 || s->cabin_count > MAX_CABINS)
         return false;
     if (!(fabsf(s->x) <= 1e7f && fabsf(s->z) <= 1e7f && fabsf(s->yaw) <= 6.29f && s->time_of_day >= 0 &&
           s->time_of_day < 1 && s->distance >= 0 && s->distance < 1e10f))

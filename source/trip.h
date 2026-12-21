@@ -21,6 +21,7 @@ typedef struct {
 
 extern const char *const jobs[JOB_COUNT];
 extern const char *const places[SITE_COUNT];
+const char *place_title(int kind);
 extern const char *const parts[6];
 int badge_count(const Logbook *book);
 int cost(int item);

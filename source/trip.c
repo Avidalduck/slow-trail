@@ -6,6 +6,15 @@ const char *const jobs[] = {"Free drive",         "Supply run",        "Roadside
 const char *const places[SITE_COUNT] = {[SITE_MINE] = "Old mine", [SITE_TOWER] = "Fire lookout",
                                         [SITE_FALLS] = "Falls",   [SITE_CAVE] = "Cave",
                                         [SITE_BRIDGE] = "Bridge", [SITE_CAMP] = "Wild camp"};
+const char *place_title(int kind) {
+    static const char *const desert[] = {"Cliff pueblo", "Sun beacon", "Wind spires",
+                                         "Red portal",   "Stone span", "Caravan camp"};
+    static const char *const frost[] = {"Ice depot", "Wind turbine", "Icefall",
+                                        "Snow shed", "Steel span",   "Polar camp"};
+    return biome_world() == BIOME_REDROCK ? desert[kind]
+           : biome_world() == BIOME_FROST ? frost[kind]
+                                          : places[kind];
+}
 const char *const parts[] = {"Trail wagon", "Scout",           "Hauler",
                              "37 in tyres", "Suspension lift", "Recovery rack"};
 static const int route[] = {SITE_BRIDGE, SITE_FALLS, SITE_CAVE, SITE_CAMP};
@@ -192,7 +201,11 @@ void trip_hint(const Journey *j, Driver d, int who, char *out, size_t size) {
         return;
     case JOB_SUPPLY:
         if (j->stage && j->actor != who) {
-            snprintf(out, size, "Escort P%d to mine    %.0f m", j->actor, dist);
+            snprintf(out, size, "Escort P%d to drop-off    %.0f m", j->actor, dist);
+            return;
+        }
+        if (j->stage && biome_world() > 0) {
+            snprintf(out, size, "%s   /   Stop to unload    %.0f m", place_title(SITE_MINE), dist);
             return;
         }
         target = !j->stage   ? "Cabin   /   Stop to load"
@@ -205,10 +218,15 @@ void trip_hint(const Journey *j, Driver d, int who, char *out, size_t size) {
                                              : "Stranded truck";
         break;
     case JOB_ASCENT:
+        if (biome_world() > 0) {
+            snprintf(out, size, "%s    All park    %.0f m", place_title(SITE_TOWER), dist);
+            return;
+        }
         target = "Lookout   /   All drivers park";
         break;
     case JOB_SURVEY:
-        snprintf(out, size, "%s   %d / 4     %.0f m", places[route[j->stage % 4]], j->stage + 1, dist);
+        snprintf(out, size, "%s   %d / 4     %.0f m", place_title(route[j->stage % 4]), j->stage + 1,
+                 dist);
         return;
     }
     snprintf(out, size, "%s    %.0f m", target, dist);

@@ -1,5 +1,6 @@
 #include "terrain.h"
 #include "landmarks.h"
+#include "surface.h"
 #include <math.h>
 #include <string.h>
 
@@ -11,12 +12,21 @@ typedef struct {
     float spur_cross, spur_across, rise, blend, face_scale, shoulder_scale;
     float high_across, high_cross, separation;
     float center, grade, across, river, half_width, left_bank;
-    float ford, apron, fan;
+    float ford, apron, fan, crest, summit;
 } Section;
 
 #define SPUR_HEIGHT 116.f
 
 static uint32_t world_key = 71;
+/* The unselected atlas retains the original mixed-climate sampler.
+ * A playable world always has an explicit profile, even with a legacy seed. */
+static int climate = -1;
+void biome_set(int index) {
+    climate = (unsigned)index <= BIOME_FROST ? index : -1;
+}
+int biome_world(void) {
+    return climate;
+}
 enum { ROW_BITS = 6, ROWS = 1 << ROW_BITS };
 static Section rows[ROWS];
 static float row_z[ROWS];
@@ -253,6 +263,8 @@ static const Section *section(float z) {
     float slope = tangent - sign * (440.f / 1200) * rate(t1);
     float t2 = unit((leg - 116) / 1240);
     float summit = 351 + 15 * knot(cell((z - 96) / 3600), 0x28591a3fu);
+    cached->crest = cycle - 1412;
+    cached->summit = summit;
     float lower = unit((leg - 136) / 400);
     float base = mix(h, 83, ease(lower));
     float base_grade = (1 - ease(lower)) * cached->grade + sign * (83 - h) * rate(lower) / 400;
@@ -486,6 +498,10 @@ static bool mesa_reserved(float x, float z) {
 }
 
 bool world_reserved(float x, float z) {
+    if (climate == BIOME_FROST) {
+        const Section *s = section(z);
+        if (fabsf(s->crest + 68) < 10 && x > s->high.x && x < s->high.x + 74) return true;
+    }
     if (mesa_reserved(x, z)) return true;
     const District *d = district(cell(z / 3600));
     const Site *p = d->sites;
@@ -502,8 +518,7 @@ bool world_reserved(float x, float z) {
     return run > -5 && run < BRIDGE_UPSTREAM && fabsf(x - bank_track(p, world_river_x(z), z)) < 7;
 }
 
-/* The valley has a common water datum. Render the same plane through
- * depressions in the high country to reveal small outlying lakes. */
+/* Liquid water alone has a depth. Ice is terrain, including on the high pass. */
 float world_water(float x, float z) {
     (void)x;
     (void)z;
@@ -518,6 +533,14 @@ static float highlands(float x, float z, float spur, float rib, float shelf, flo
     float a = noise(x * .00108f + z * .00061f, z * .00121f - x * .00071f, 0x133717a7u);
     float b = noise(x * .00091f - z * .00115f, z * .00076f + x * .00106f, 0xb5a4953fu);
     float ridge = fade(1 - 0.70f * fabsf(a) - 0.52f * fabsf(b));
+    if (climate == BIOME_REDROCK) {
+        /* Broad, jointed caprock shelves with a narrow, continuous riser. */
+        float level = 6 * ridge + .32f * rib + .14f * shelf;
+        int i = cell(level);
+        return 82 + 66 * (i + fade((level - i - .32f) * 3)) + 8 * spur + 3 * shelf;
+    }
+    if (climate == BIOME_PINE) return 52 + ridge * (303 + 31 * buttress) + 17 * spur + 5 * rib;
+    if (climate == BIOME_FROST) ridge = ridge * ridge;
     return 70 + 435 * ridge + 22 * spur + 9 * rib + 4 * shelf + 46 * ridge * ridge * ridge * buttress;
 }
 
@@ -745,7 +768,7 @@ static float ruins(Precinct p, float x, float z, float h, float grit, float shel
     return mix(h, cut, blend);
 }
 
-static inline float surface(float x, float z, WorldSample *material, bool deck) {
+static float landscape(float x, float z, WorldSample *material, bool deck) {
     const District *sites = district(cell(z / 3600));
     const Section *s = section(z);
     float run = z - sites->sites[SITE_BRIDGE].z;
@@ -757,9 +780,9 @@ static inline float surface(float x, float z, WorldSample *material, bool deck) 
     if (bank <= 0) {
         if (material) {
             material->trail = material->rock = 0;
-            material->moisture = 1;
+            material->moisture = climate == BIOME_REDROCK ? .66f : 1;
         }
-        float h = mix(-3.2f, -0.30f, s->ford) * fade(-bank * 0.105f);
+        float h = climate == BIOME_REDROCK ? 0 : mix(-3.2f, -.30f, s->ford) * fade(-bank * .105f);
         return loop ? river_loop(sites, s, x, z, h, material, deck) : h;
     }
 
@@ -798,8 +821,34 @@ static inline float surface(float x, float z, WorldSample *material, bool deck) 
      * shoulders and saddles without a second noise pass on the handheld. */
     float jut = fade(1 - 1.18f * fabsf(spur - .20f * rib + .05f * shelf));
     float ramp = fade((d - 9) * (1.0f / 102));
-    float h = s->road.height + (23 * spur + 15 * rib) * ramp;
-    h += 3.8f * shelf * fade((d - 7) * (1.0f / 30));
+    float verge = fade((d - 7) * (1.0f / 30));
+    float relief = (23 * spur + 15 * rib) * ramp + 3.8f * shelf * verge;
+    /* Reuse the hillside octaves for the broad habitats. No per-vertex
+     * biome search, additional octaves, or tile-local random boundaries. */
+    float cover = .51f - .48f * spur + .13f * rib + .046f * shelf;
+    if (climate == BIOME_PINE) {
+        /* A long clearing on the lower road opens out beyond the fork.
+         * Drier lowlands have a much gentler floor than the forested ribs. */
+        float u = (dx - 28) / 65, v = (s->crest + 1292) / 86;
+        float field = 1 - fade((u * u + v * v - .32f) * 1.65f);
+        cover = mix(cover + .24f * (1 - fade(bank / 48)), .23f + .06f * rib, field);
+        relief *= .19f + .58f * fade((cover - .28f) * 3);
+    } else if (climate == BIOME_REDROCK) {
+        /* A long windward face and a shorter slip face. The wandering
+         * crests die into open pans, then step up onto resistant caprock. */
+        float wind = x * .014f + z * .029f + .24f * rib + .09f * shelf;
+        float phase = wind - cell(wind);
+        float dune = smaller(1.5f * phase, 3 * (1 - phase));
+        float ridge = fade((spur - .12f + .15f * rib) * 4);
+        relief = (4.8f * dune * fade((cover - .47f) * 4) + .62f * shelf) * verge +
+                 (31 * ridge + 8 * rib) * ramp;
+        cover = .8f - .74f * fade((cover - .42f) * 3);
+    } else if (climate == BIOME_FROST) {
+        /* Parallel snowdrifts collect against the lee of each rib. */
+        float drift = x * .07f - z * .034f + .38f * shelf;
+        relief = relief * .62f + verge * cover * fade(1 - 2 * fabsf(drift - cell(drift + .5f)));
+    }
+    float h = s->road.height + relief;
     float west = s->center - x;
     float alpine = fade((fabsf(west) - 79) * (1.f / 525));
     if (x > s->river) alpine = smaller(alpine, fade((bank - 30) * (1.f / 520)));
@@ -814,6 +863,8 @@ static inline float surface(float x, float z, WorldSample *material, bool deck) 
         float rise = fade((lateral + 8) * s->shoulder_scale);
         float mountain =
             s->high.height + SPUR_HEIGHT * s->rise * rise + 12 * spur + 5 * rib + 3 * shelf + 29 * jut;
+        if (climate == BIOME_REDROCK) mountain += 35 * fade(4 * (jut - .62f)) - 29 * jut;
+        if (climate == BIOME_FROST) mountain += 33 * jut * jut;
         h = mix(h, mountain, s->blend * face * outside);
     }
     h += bed;
@@ -830,6 +881,12 @@ static inline float surface(float x, float z, WorldSample *material, bool deck) 
     if (bank < 160) {
         float f = x < s->river ? s->left_bank : 1.0f / 90;
         if (bank * f < 1) h = mix(0.135f * bank, h, ease(bank * f));
+        if (climate == BIOME_REDROCK) {
+            /* Widen the wash through low, gently sloping stretches only. */
+            float flat = (1 - fade((bank - 15) / 36)) * (1 - fade((h - 4) / 12)) * (1 - s->apron) *
+                         fade((d - 7) / 32);
+            h = mix(h, .017f * bank, flat);
+        }
     }
     float hx = x - s->high.x;
     float lateral = fabsf(hx) * s->high_across;
@@ -870,12 +927,31 @@ static inline float surface(float x, float z, WorldSample *material, bool deck) 
         float face = mix(s->high.height, s->spur.height, mix(t, ease(t), .53f));
         h = mix(h, face + .32f * grit + end * (6 * rib + 3 * shelf), f);
     }
+    /* A hanging lake sits just below each saddle. Keep the ice level
+     * across the entire basin, then blend a snowy lip into the far ridge.
+     * All road grades are left intact. The pass side is a shallow ramp. */
+    if (climate == BIOME_FROST && hx > 6 && fabsf(s->crest) < 260) {
+        float u = (x - s->center + 358) / 78, v = s->crest / 155;
+        float edge = u * u + v * v - 1 + .13f * rib + .05f * shelf;
+        if (edge <= 0 && hx >= 18) {
+            if (material) *material = (WorldSample){0, 0, 0, 1};
+            return s->summit - 2;
+        }
+        float k = fade((hx - 6) / 12) * (1 - fade(edge / 1.3f));
+        h = mix(h, s->summit - 2 + 2.5f * fade(edge * 2), k);
+    }
     if (material) {
         across = smaller(across, lateral);
         material->trail = larger(hint, 1 - fade((across - 1.84f) * (1.0f / 1.30f)));
         material->rock = unit(0.13f + 0.73f * alpine + 0.24f * shelf + 0.11f * grit + 0.08f * rib);
         material->moisture = unit(0.51f - 0.38f * spur + 0.30f * rib + 0.18f * shelf + 0.13f * grit +
                                   0.4f * (1 - fade(bank * 0.021f)));
+        if (climate >= 0) material->moisture = unit(cover);
+        if (climate == BIOME_REDROCK) {
+            float cap = fade((spur + .15f * rib - .06f) * 3) * verge;
+            material->rock = unit((material->rock + .56f * cap) * fade((h - .4f) / 5));
+        }
+        if (climate == BIOME_FROST) material->moisture *= .98f;
     }
     if (m) {
         float inlet = 0;
@@ -912,8 +988,27 @@ static inline float surface(float x, float z, WorldSample *material, bool deck) 
     return loop ? river_loop(sites, s, x, z, h, material, deck) : h;
 }
 
+/* Apply at the final surface, including the separate bed under a bridge.
+ * The ice is solid terrain shared by the rendered mesh and all four tyres.
+ * In the desert only springs beneath the aqueducts hold standing water. */
+static float surface(float x, float z, WorldSample *a, bool deck) {
+    float h = landscape(x, z, a, deck);
+    if (h <= 0 && climate == BIOME_FROST) {
+        if (a) *a = (WorldSample){0, 0, 0, 1};
+        return 0;
+    }
+    if (h < 0 && climate == BIOME_REDROCK) {
+        int district = cell(z / 3600);
+        if (z - district * 3600.f > 180) return 0;
+        Precinct p = world_precinct(3 * district);
+        float d = larger(fabsf(x - p.x - 80), fabsf(z - p.z));
+        return h * (1 - fade((d - 36) / 15));
+    }
+    return h;
+}
+
 float world_height(float x, float z) {
-    return surface(x, z, 0, true);
+    return surface(x, z, NULL, true);
 }
 
 WorldSample world_sample(float x, float z) {
@@ -926,6 +1021,27 @@ WorldSample world_ground_sample(float x, float z) {
     WorldSample value;
     value.height = surface(x, z, &value, false);
     return value;
+}
+
+const char *biome_name(float x, float z) {
+    WorldSample a = world_sample(x, z);
+    if (climate == BIOME_REDROCK) {
+        if (a.height < 0) return "Oasis";
+        if (a.height < .7f) return "Sand flats";
+        if (world_redrock(x, z) > .5f) return "Slot canyon";
+        if (a.height > 180 || a.rock >= .55f) return "Painted mesas";
+        return a.moisture < .38f ? "Dune sea" : "Cactus scrub";
+    }
+    if (climate == BIOME_FROST) {
+        if (surface_ground(a) == SURF_ICE) return a.height > 0 ? "Ice lake" : "Blue ice";
+        if (a.height > 275) return "Rime ridge";
+        return a.moisture > .48f ? "Fir forest" : "Snowfield";
+    }
+    if (a.height < 0) return "River";
+    if (a.height > 275) return "Granite ridge";
+    if (a.moisture < .34f) return "Wildflowers";
+    if (a.moisture < .52f) return "Ponderosa";
+    return a.moisture < .74f ? "Lodgepole" : "Aspen vale";
 }
 
 static const float crate_x[3] = {-4.f, 4.f, 0.f};
@@ -950,6 +1066,7 @@ float world_canyon(float x, float z) {
 }
 
 float world_bog(float x, float z) {
+    if (climate == BIOME_REDROCK || climate == BIOME_FROST) return 0;
     const Section *row = section(z);
     float road = row->road.x, high = row->high.x, spur = row->spur.x;
     float bank = fabsf(x - row->river) - row->half_width;

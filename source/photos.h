@@ -4,6 +4,9 @@
 #include <stdio.h>
 #include <dirent.h>
 
+/* The high metadata bit identifies a third-person shot. */
+#define PHOTO_TRUCK (1u << 31)
+
 enum {
     PHOTO_LIMIT = 9999,
     PHOTO_W = 400,

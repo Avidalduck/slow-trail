@@ -9,6 +9,7 @@ typedef struct {
     Vtx *v;
     int n;
     bool close;
+    float bend;
 } Pose;
 typedef struct {
     float x, y, z;
@@ -128,9 +129,21 @@ static void gait(Pose *m, float t, float y, float width, float length, float r, 
             Joint hip = joint(x, y, z), foot = joint(x, r * .53f + rise, z + dz);
             if (m->close) {
                 Joint knee = joint(x, y * .53f + rise * .5f, z + dz * .45f - f * y * .11f);
+                if (m->bend) {
+                    /* Swing the upper leg, then flex the hock in opposition.
+                     * Paws stay attached and both bone lengths are fixed. */
+                    float swing = m->bend * (s * .48f + f * .33f);
+                    float a = cosf(swing), b = sinf(swing);
+                    float dy = knee.y - hip.y, dz1 = knee.z - hip.z;
+                    float sy = foot.y - knee.y, sz = foot.z - knee.z;
+                    knee.y = hip.y + a * dy - b * dz1;
+                    knee.z = hip.z + b * dy + a * dz1;
+                    foot.y = knee.y + a * sy + b * sz;
+                    foot.z = knee.z - b * sy + a * sz;
+                }
                 bone(m, hip, r * 1.48f, knee, r * .79f, upper);
                 bone(m, knee, r * .85f, foot, r * .55f, lower);
-                dot_fur(m, x, foot.y, foot.z + r * .25f, r * .89f, r * .62f, r * 1.26f, paw);
+                dot_fur(m, foot.x, foot.y, foot.z + r * .25f, r * .89f, r * .62f, r * 1.26f, paw);
             } else
                 bone(m, hip, r * 1.2f, foot, r * .6f, lower);
         }
@@ -243,7 +256,8 @@ static void small_mammal(Pose *m, int kind, float t) {
         float x = .102f * s;
         oval(m, x, h - .052f, -.133f, .082f, .128f, .136f, fur);
         oval(m, x, .047f, -.056f, .052f, .042f, .15f, 0xdac195);
-        Joint paw = joint(.061f * s, hare ? .056f : h + .023f, .194f);
+        Joint paw =
+            joint(.061f * s + .055f * m->bend, hare ? .056f : h + .023f, .194f + s * .069f * m->bend);
         bone(m, joint(x * .866f, h + .012f, .097f), .051f, paw, .033f, fur);
         dot_fur(m, paw.x, paw.y, paw.z + .029f, .037f, .035f, .064f, 0xe8cfac);
         if (hare) {
@@ -438,7 +452,7 @@ static void sasquatch(Pose *m, float t) {
     dot_fur(m, 0, h + .931f, .604f, .088f, .062f, .061f, 0x3f2b26);
     dot_fur(m, 0, h + .812f, .57f, .105f, .023f, .033f, 0x3f2926);
     for (int s = -1; s <= 1; s += 2) {
-        float dz = s * .305f * swing, rise = fmaxf(0, s * step) * .158f;
+        float dz = s * (.305f * swing + .24f * m->bend), rise = fmaxf(0, s * step) * .158f;
         Joint hip = joint(.196f * s, h - .112f, 0),
               knee = joint(.245f * s, .613f + .56f * rise, dz * .46f + .127f);
         Joint foot = joint(.245f * s, .136f + rise, dz);
@@ -539,10 +553,10 @@ static float startle_range(int kind, float speed) {
     return quiet[k] + noise[k] * fmaxf(0, fminf(1, (fabsf(speed) - 1.f) / 12.f));
 }
 
-static int animal_mesh(Vtx *v, int kind, float phase, float time, float x, float y, float z, float face,
-                       bool close, bool guide, bool hidden) {
+static int articulated_mesh(Vtx *v, int kind, float phase, float time, float x, float y, float z,
+                            float face, bool close, bool guide, bool hidden, float bend, float roll) {
     if (hidden && wariness(kind) == WILD_LEGENDARY) return 0;
-    Pose m = {v, 0, close};
+    Pose m = {v, 0, close, bend};
     float t = time * species[kind].pace + phase;
     switch (kind) {
     case BULL_ELK:
@@ -578,6 +592,19 @@ static int animal_mesh(Vtx *v, int kind, float phase, float time, float x, float
         predator(&m, kind, t);
         break;
     }
+    if (roll) {
+        /* Roll the entire spine about the long axis, then settle the
+         * lowest extremity on the contact plane instead of burying it. */
+        float c = cosf(roll), s = sinf(roll), low = 100;
+        float center = species[kind].center / species[kind].size;
+        for (int i = 0; i < m.n; i++) {
+            float u = v[i].x, h = v[i].y - center;
+            v[i].x = u * c - h * s;
+            v[i].y = h * c + u * s;
+            if (v[i].y < low) low = v[i].y;
+        }
+        y -= low * species[kind].size;
+    }
     float scale = guide ? species[kind].zoom : species[kind].size;
     float c = cosf(face) * scale, s = sinf(face) * scale;
     for (int i = 0; i < m.n; i++) {
@@ -592,4 +619,9 @@ static int animal_mesh(Vtx *v, int kind, float phase, float time, float x, float
         }
     }
     return m.n;
+}
+
+static int animal_mesh(Vtx *v, int kind, float phase, float time, float x, float y, float z, float face,
+                       bool close, bool guide, bool hidden) {
+    return articulated_mesh(v, kind, phase, time, x, y, z, face, close, guide, hidden, 0, 0);
 }

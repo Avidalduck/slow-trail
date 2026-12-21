@@ -26,7 +26,9 @@ typedef struct {
 } Footprint;
 
 static float marsh(WorldSample s, float x, float z) {
-    return s.trail < .5f && s.rock < .55f && s.height >= 0 ? world_bog(x, z) : 0;
+    return s.trail < .5f && s.rock < .55f && s.height >= 0 && biome_world() != BIOME_FROST
+               ? world_bog(x, z)
+               : 0;
 }
 
 /* Fixed wheel footprint for the underlying tangent plane. Keep the grade
@@ -52,7 +54,8 @@ static Footprint sample(Truck *t, float fx, float fz, bool below) {
     WorldSample under = below ? world_ground_sample(t->x, t->z) : world_sample(t->x, t->z);
     float bed = under.height;
     t->surface = surface_at(under, -bed, t->wetness, t->snow).kind;
-    if (t->surface != SURF_SNOW && marsh(under, t->x, t->z) > .2f) t->surface = SURF_MUD;
+    if (t->surface != SURF_SNOW && t->surface != SURF_ICE && marsh(under, t->x, t->z) > .2f)
+        t->surface = SURF_MUD;
     s.centre = fmaxf(bed, -DRAFT);
     s.rock = world_rock_lift(t->x, t->z);
     t->depth = fmaxf(0, -fmaxf(bed, t->y - .25f));
@@ -159,6 +162,11 @@ static void settle(Truck *t, int i, float soil, float dt) {
     if (t->kit & KIT_TYRES) cut *= .72f;
     float rate = 1.7f + 2 * travel;
     t->sink[i] += (fminf(.26f, cut) - t->sink[i]) * fminf(.4f, rate * dt);
+}
+
+static float weight_height(unsigned kit, float clearance) {
+    float rise = clearance + ((kit & KIT_RACK) ? .09f : 0) + ((kit & KIT_CARGO) ? .055f : 0);
+    return 1 + rise / TRUCK_PIVOT;
 }
 
 static void suspension(Truck *t, float dt, float accel, float yaw_rate) {
@@ -275,8 +283,7 @@ static void suspension(Truck *t, float dt, float accel, float yaw_rate) {
     float impact = falling ? fmaxf(0, -normal_v) : 0;
     t->airborne = sum < .05f;
     t->airtime = t->airborne ? t->airtime + dt : 0;
-    float rise = clearance + ((t->kit & KIT_RACK) ? .09f : 0) + ((t->kit & KIT_CARGO) ? .055f : 0);
-    float height = 1 + rise / TRUCK_PIVOT;
+    float height = weight_height(t->kit, clearance);
     if (t->airborne) {
         t->pitch_v -= .36f * dt;
         t->pitch_v *= 1 - .18f * dt;
@@ -380,6 +387,35 @@ void park_on_layer(Truck *t, float x, float z, float yaw, bool below) {
                  .parts = t->parts};
     suspension(t, 0, 0, 0);
 }
+
+bool settle_recovery(Truck *t, bool offset) {
+    /* Park aligns the body to the soil. On a slab or ledge the loaded
+     * tyres can put it on a very different plane. Exercise the actual
+     * roll limits (including roof load) with horizontal motion held.
+     * Level, evenly loaded ground only needs the first step. */
+    /* A tiny move from the first safe bank angle can cross the tip
+     * threshold again. Give an offset a little room to drive away. */
+    float clearance = lift_height(t->kit) + (tyre_radius(t->kit) - .42f);
+    if (offset && fabsf(t->bank) * weight_height(t->kit, clearance) > 1.13f) return false;
+    bool rough = t->rock > .02f || world_rock_lift(t->x, t->z) > .25f;
+    for (int i = 0; i < 4; ++i)
+        if (!t->floating && fabsf(t->load[i] - 1) > .65f) rough = true;
+    for (int i = 1;; ++i) {
+        suspension(t, 1.f / 60, 0, 0);
+        if (t->tipped) return false;
+        if (rough && i < 48) continue;
+        if (!t->airborne && (t->floating || t->grip >= .15f) && fabsf(t->heave) <= .6f &&
+            fabsf(t->roll_v) <= .65f && fabsf(t->pitch_v) <= .65f)
+            break;
+        if (!rough || i >= 72) return false;
+    }
+    t->speed = t->slide = t->heave = t->pitch_v = t->roll_v = 0;
+    for (int i = 0; i < 4; ++i)
+        t->spring_v[i] = 0;
+    t->brake = t->recovery_brake = true;
+    return true;
+}
+
 static bool locked(const Truck *t, int i) {
     return t->locks >= (i < 2 ? 2 : 1);
 }
@@ -462,6 +498,7 @@ static float traction(Truck *t, Controls pad, float dt) {
         /* Automatic braking brings a coasting truck to rest. Static
          * traction holds it there until either pedal takes over. */
         float strength = limit(t->grip * 1.8f, .55f, 1);
+        if (t->surface == SURF_ICE) strength *= .27f;
         t->brake = true;
         t->speed = approach(t->speed - t->grade * gravity * dt, 0, 10 * strength * dt);
         t->slide = approach(t->slide - t->bank * gravity * dt, 0, 10 * strength * dt);
@@ -517,7 +554,13 @@ static float traction(Truck *t, Controls pad, float dt) {
 static DriveResult step(Truck *t, Controls pad, float dt) {
     float x = t->x, z = t->z, old = t->speed, turn = 0;
     t->steer = approach(t->steer, limit(pad.steer, -1, 1), dt * 5);
-    t->brake = pad.brake;
+    /* Give the driver a stable moment to choose a line even with drag
+     * off. A pedal, cable or push immediately returns control to physics. */
+    if (pad.throttle || pad.brake || pad.winch || t->towed || t->speed || t->slide || t->tipped ||
+        t->airborne)
+        t->recovery_brake = false;
+    t->brake = pad.brake || t->recovery_brake;
+    if (t->recovery_brake) return NORMAL;
     for (int i = 0; i < 4; i++)
         t->slip[i] = t->torque[i] = 0;
     bool pull = pad.winch && !t->tipped && !t->airborne;
@@ -535,6 +578,14 @@ static DriveResult step(Truck *t, Controls pad, float dt) {
         }
     } else {
         turn = traction(t, pad, dt);
+        /* On ice the chassis can turn faster than the tyres redirect
+         * its motion. Resolve the old velocity in the new heading frame.
+         * Tyre friction scrubs off the lateral component in traction. */
+        if (t->surface == SURF_ICE && turn) {
+            float c = cosf(turn * dt), s = sinf(turn * dt), v = t->speed;
+            t->speed = c * v + s * t->slide;
+            t->slide = c * t->slide - s * v;
+        }
         t->speed = limit(t->speed, -34, 34);
         t->slide = limit(t->slide, -30, 30);
         t->yaw = remainderf(t->yaw + turn * dt, TAU);

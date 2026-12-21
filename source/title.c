@@ -120,7 +120,7 @@ static void poster(int index, float t) {
         peak(56, 86, 110, 78, dark, light, index == 2);
         peak(119, 105, 86, 59, dark, light, index == 2);
         peak(249, 80, 114, 84, dark, light, index == 2);
-        peak(347, 58, 126, 106, dark, light, true);
+        peak(347, 58, 126, 106, dark, light, index == 2);
     }
     rect(0, 147, 400, 94, light);
     triangle(0, 109, 202, 152, 0, 183, mid);
@@ -170,7 +170,7 @@ static void poster(int index, float t) {
                     rect(24 + i * 23 + (i >= 4 ? 12 : 0) + col * 4 - r, 23 + r * 5, 4, 5, near);
         }
     rect(19, 70, 16, 2, near);
-    label(42, 61, 183, .45f, near, "M A R B L E    P A S S     /    7.4", false);
+    label(42, 61, 183, .45f, near, "T H R E E    W O R L D S    /    8.0", false);
 }
 
 static void stamp(int i, int y) {

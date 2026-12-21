@@ -46,7 +46,14 @@ Weather weather_at(float day, float altitude, uint32_t seed) {
     float precip = (.47f + .28f * lift) * shower + (.55f + .08f * lift) * front + .37f * w.storm +
                    (.24f + .57f * lift) * bank;
     float freezing = morning < 160 ? 194 : afternoon < 235 ? 233 : 178;
-    float ice = ramp(altitude, freezing, freezing + 68);
+    int climate = biome_world();
+    float ice = climate < 0 ? ramp(altitude, freezing, freezing + 68) : climate == BIOME_FROST;
+    if (climate == BIOME_REDROCK) {
+        /* Brief downpours at the oasis, dust haze on the open flats. */
+        precip *= .28f + .55f * w.storm;
+        w.fog *= .42f;
+        w.cloud *= .72f;
+    }
     w.rain = precip * (1 - ice);
     w.snowfall = precip * ice;
 
@@ -55,6 +62,7 @@ Weather weather_at(float day, float altitude, uint32_t seed) {
     float cover = (.62f + .22f * lift) * window(morning, 3, 36, 58, 145) +
                   window(afternoon, 4, 53, 108, 226) +
                   (.37f + .49f * lift) * window(night, 3, 42, 66, 162);
+    if (climate == BIOME_REDROCK) cover *= .26f;
     w.snow = cover * ice;
     w.wetness = cover * (1 - .76f * ice);
 
