@@ -64,17 +64,30 @@ static void directory(void) {
 static unsigned char channel(int x, int y, int c) {
     return (unsigned char)(x * 31 + y * 13 + c * 77 + (x >> 5) * c);
 }
-static void write_image(bool old) {
+static void write_image(int old) {
     FILE *file = fopen(image, "wb");
     assert(file);
-    if (old) {
+    if (old == 1) {
         /* The exact pre-roll header, 288,054 bytes including pixels. */
         static const unsigned char header[54] = {'B', 'M', 0x36, 0x65, 0x04, 0, 0, 0, 0,    0,
                                                  54,  0,   0,    0,    40,   0, 0, 0, 0x90, 1,
                                                  0,   0,   240,  0,    0,    0, 1, 0, 24};
         assert(fwrite(header, 1, sizeof header, file) == sizeof header);
-    } else
-        assert(photo_header(file, subjects));
+    } else if (old == 2) {
+        /* A real STP1 truck flag, three species, pixel data at byte 62. */
+        unsigned char h[62] = {'B', 'M', 0x3e, 0x65, 0x04, 0, 0, 0,   0, 0, 62, 0, 0, 0, 40,
+                               0,   0,   0,    0x90, 1,    0, 0, 240, 0, 0, 0,  1, 0, 24};
+        memcpy(h + 54, "STP1", 4);
+        h[58] = 33;
+        h[59] = 128;
+        h[61] = 128;
+        assert(fwrite(h, 1, sizeof h, file) == sizeof h);
+    } else {
+        PhotoTags tags = {.bits = {subjects}};
+        for (unsigned k = 31; k <= 127; k += 32)
+            photo_add(&tags, k);
+        assert(photo_header(file, &tags));
+    }
     unsigned char row[PHOTO_W * 3];
     for (int y = PHOTO_H - 1; y >= 0; y--) {
         for (int x = 0; x < PHOTO_W; x++)
@@ -84,11 +97,18 @@ static void write_image(bool old) {
     }
     assert(!fclose(file));
 }
-static void roundtrip(bool old) {
+static void roundtrip(int old) {
     write_image(old);
     memset(texture, 0xbd, sizeof texture);
     assert(photo_begin(&readback, image));
-    assert(readback.tagged == !old && readback.species == (old ? 0 : subjects));
+    assert(readback.tagged == (old != 1));
+    assert(readback.tags.truck == (old == 2));
+    assert(photo_count(&readback.tags) == (old == 1 ? 0 : old == 2 ? 3 : 7));
+    for (int i = 0; i < 128; i++) {
+        bool expected = old != 1 && (i == 0 || i == 5 || i == 15);
+        if (!old && i % 32 == 31) expected = true;
+        assert(photo_has(&readback.tags, i) == expected);
+    }
     int steps = 0;
     while (readback.file) {
         int before = readback.row;
@@ -142,7 +162,8 @@ int main(void) {
     char path[] = "/tmp/slow-roll-XXXXXX";
     assert(mkdtemp(path) && !chdir(path));
     directory();
-    roundtrip(true);
+    roundtrip(1);
+    roundtrip(2);
     roundtrip(false);
     broken();
     assert(!chdir("/") && !rmdir(path));

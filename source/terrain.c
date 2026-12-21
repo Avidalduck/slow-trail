@@ -1,6 +1,6 @@
 #include "terrain.h"
 #include "landmarks.h"
-#include "surface.h"
+#include "habitat.h"
 #include <math.h>
 #include <string.h>
 
@@ -1229,27 +1229,45 @@ WorldSample world_ground_sample(float x, float z) {
     return value;
 }
 
-const char *biome_name(float x, float z) {
-    WorldSample a = world_sample(x, z);
-    const Section *s = section(z);
-    if (s->notch > .8f && fabsf(x - s->rim) < 6) return world_rim_name();
+/* Use the already sampled ground. Avoid another terrain query per tile.
+ * A negative height is open water. The Frost river is solid at zero. */
+unsigned habitat_at(float x, float z, WorldSample a) {
+    if (a.height < 0) return 0;
+    int climate = biome_world();
     if (climate == BIOME_REDROCK) {
-        if (a.height < 0) return "Oasis";
-        if (a.height < .7f) return "Sand flats";
-        if (world_redrock(x, z) > .5f) return "Slot canyon";
-        if (a.height > 180 || a.rock >= .55f) return "Painted mesas";
-        return a.moisture < .38f ? "Dune sea" : "Cactus scrub";
+        if (a.height < 8.f) {
+            if (world_spring_bank(x, z)) return OASIS;
+            int band = (int)floorf(z / 1200.f);
+            if (!(band % 3) && z - band * 1200.f < 180.f) {
+                Precinct p = world_precinct(band);
+                if (fabsf(x - p.x - 80) <= 36 && fabsf(z - p.z) <= 54) return OASIS;
+            }
+        }
+        if (a.height < .7f) return FLAT;
+        if (world_redrock(x, z) > .5f) return SLOT;
+        if (a.height > 180 || a.rock >= .55f) return MESA;
+        return a.moisture < .38f ? DUNE : SCRUB;
     }
     if (climate == BIOME_FROST) {
-        if (surface_ground(a) == SURF_ICE) return a.height > 0 ? "Ice lake" : "Blue ice";
-        if (a.height > 275) return "Rime ridge";
-        return a.moisture > .48f ? "Fir forest" : "Snowfield";
+        /* High Country also freezes the stepped stream below the lake.
+         * Only the level basin is the habitat for lake specialists. */
+        if (surface_ice(a)) return a.height == section(z)->summit - 2 ? LAKE : BLUE;
+        if (a.height > 275) return RIME;
+        return a.moisture > .48f ? FIR : SNOW;
     }
-    if (a.height < 0) return "River";
-    if (a.height > 275) return "Granite ridge";
-    if (a.moisture < .34f) return "Wildflowers";
-    if (a.moisture < .52f) return "Ponderosa";
-    return a.moisture < .74f ? "Lodgepole" : "Aspen vale";
+    if (a.height > 275) return GRANITE;
+    if (a.height < 12 && fabsf(x - world_river_x(z)) <= 28) return BANK;
+    if (a.moisture < .34f) return MEADOW;
+    if (a.moisture < .52f) return PONDEROSA;
+    return a.moisture < .74f ? LODGE : ASPEN;
+}
+
+const char *biome_name(float x, float z) {
+    const Section *s = section(z);
+    if (s->notch > .8f && fabsf(x - s->rim) < 6) return world_rim_name();
+    unsigned h = habitat_at(x, z, world_sample(x, z));
+    if (!h) return climate == BIOME_REDROCK ? "Oasis" : "River";
+    return habitat_name(h);
 }
 
 static const float crate_x[3] = {-4.f, 4.f, 0.f};

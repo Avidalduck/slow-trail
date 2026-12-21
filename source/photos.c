@@ -72,7 +72,12 @@ int photo_move(int index, int delta, int count) {
     return next < 0 ? 0 : next >= count ? count - 1 : next;
 }
 
-enum { BMP_HEADER = 54, TAGGED_HEADER = 62, PIXELS = PHOTO_W * PHOTO_H * 3 };
+enum {
+    BMP_HEADER = 54,
+    OLD_HEADER = 62,
+    TAGGED_HEADER = OLD_HEADER + PHOTO_WORDS * 4,
+    PIXELS = PHOTO_W * PHOTO_H * 3
+};
 static uint32_t word(const unsigned char *p) {
     return p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16 | (uint32_t)p[3] << 24;
 }
@@ -80,7 +85,7 @@ static void put_word(unsigned char *p, uint32_t n) {
     for (int i = 0; i < 4; ++i)
         p[i] = n >> (8 * i);
 }
-bool photo_header(FILE *file, uint32_t species) {
+bool photo_header(FILE *file, const PhotoTags *tags) {
     unsigned char h[TAGGED_HEADER] = {'B', 'M'};
     put_word(h + 2, TAGGED_HEADER + PIXELS);
     put_word(h + 10, TAGGED_HEADER);
@@ -90,8 +95,10 @@ bool photo_header(FILE *file, uint32_t species) {
     h[26] = 1;
     h[28] = 24;
     put_word(h + 34, PIXELS);
-    memcpy(h + BMP_HEADER, "STP1", 4);
-    put_word(h + 58, species);
+    memcpy(h + BMP_HEADER, "STP2", 4);
+    put_word(h + 58, tags->truck ? 1u : 0u);
+    for (int i = 0; i < PHOTO_WORDS; i++)
+        put_word(h + 62 + 4 * i, tags->bits[i]);
     return fwrite(h, 1, sizeof h, file) == sizeof h;
 }
 void photo_end(PhotoRead *read) {
@@ -101,7 +108,7 @@ void photo_end(PhotoRead *read) {
 bool photo_begin(PhotoRead *read, const char *path) {
     unsigned char h[BMP_HEADER];
     read->tagged = false;
-    read->species = 0;
+    read->tags = (PhotoTags){0};
     read->row = 0;
     read->file = fopen(path, "rb");
     if (!read->file) return false;
@@ -110,14 +117,21 @@ bool photo_begin(PhotoRead *read, const char *path) {
         word(h + 30) != 0)
         goto bad;
     uint32_t offset = word(h + 10);
-    if (offset != BMP_HEADER && offset != TAGGED_HEADER) goto bad;
+    if (offset != BMP_HEADER && offset != OLD_HEADER && offset != TAGGED_HEADER) goto bad;
     if (word(h + 2) != offset + PIXELS) goto bad;
-    if (offset == TAGGED_HEADER) {
-        unsigned char tag[8];
-        if (fread(tag, 1, sizeof tag, read->file) != sizeof tag) goto bad;
-        if (!memcmp(tag, "STP1", 4)) {
+    if (offset != BMP_HEADER) {
+        unsigned char tag[TAGGED_HEADER - BMP_HEADER];
+        size_t size = offset - BMP_HEADER;
+        if (fread(tag, 1, size, read->file) != size) goto bad;
+        if (offset == OLD_HEADER && !memcmp(tag, "STP1", 4)) {
             read->tagged = true;
-            read->species = word(tag + 4);
+            read->tags.truck = (word(tag + 4) & PHOTO_TRUCK) != 0;
+            read->tags.bits[0] = word(tag + 4) & 0xffffu;
+        } else if (offset == TAGGED_HEADER && !memcmp(tag, "STP2", 4)) {
+            read->tagged = true;
+            read->tags.truck = (word(tag + 4) & 1u) != 0;
+            for (int i = 0; i < PHOTO_WORDS; i++)
+                read->tags.bits[i] = word(tag + 8 + 4 * i);
         }
     }
     return true;

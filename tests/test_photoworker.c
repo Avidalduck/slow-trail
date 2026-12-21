@@ -127,7 +127,8 @@ static void picture(int width) {
 }
 static void check_picture(const char *path, uint32_t mask) {
     PhotoRead read;
-    assert(photo_begin(&read, path) && read.tagged && read.species == mask);
+    assert(photo_begin(&read, path) && read.tagged && read.tags.bits[0] == (mask & ~PHOTO_TRUCK) &&
+           read.tags.truck == !!(mask & PHOTO_TRUCK));
     for (int y = 0; y < PHOTO_H; ++y)
         for (int x = 0; x < PHOTO_W; ++x)
             for (int c = 0; c < 3; ++c)
@@ -275,6 +276,23 @@ int main(void) {
     r = finish(true);
     assert(r.number == 2 && !r.guide_failed && !r.frame.count);
     check_picture(SAVE_ROOT "/world2/pic02.bmp", PHOTO_TRUCK);
+    frame = (PhotoFrame){.truck_view = true, .primary = LONGTAIL_DUCK, .count = 4, .animals = 4};
+    for (int k = 31; k <= 127; k += 32) {
+        frame.number[k] = 1;
+        frame.range[k] = 8.25f;
+    }
+    assert(photo_start(other, &r.guide, &frame, fb, PHOTO_W, PHOTO_H));
+    r = finish(true);
+    assert(r.number == 3 && !r.guide_failed);
+    PhotoRead mixed;
+    assert(photo_begin(&mixed, SAVE_ROOT "/world2/pic03.bmp") && mixed.tags.truck);
+    assert(photo_count(&mixed.tags) == 4 && guide_load(other->guide, &loaded));
+    for (int k = 31; k <= 127; k += 32) {
+        assert(photo_has(&mixed.tags, k));
+        assert(loaded.entry[k].photos == 1 && loaded.entry[k].closest_cm == 825);
+    }
+    photo_end(&mixed);
+    assert(!unlink(SAVE_ROOT "/world2/pic03.bmp") && !unlink(SAVE_ROOT "/world2/guide.bin.bak"));
     assert(!unlink(SAVE_ROOT "/world2/pic02.bmp") && !unlink(OTHER));
     assert(!unlink(other->guide) && !rmdir(other->dir));
     assert(!unlink(FIRST) && !unlink(NEXT) && !unlink(home->guide) &&

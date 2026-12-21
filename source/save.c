@@ -74,7 +74,14 @@ static bool valid(const SaveData *s) {
         if (!(fabsf(s->cabin_x[i]) <= 1e7f && fabsf(s->cabin_z[i]) <= 1e7f)) return false;
     return true;
 }
-#define GUIDE_MAGIC 0x31475453u
+#define GUIDE_MAGIC 0x32475453u
+#define LEGACY_GUIDE_MAGIC 0x31475453u
+typedef struct {
+    uint32_t magic;
+    Entry entry[32];
+    uint32_t checksum;
+} LegacyGuide;
+_Static_assert(sizeof(LegacyGuide) == 136 && sizeof(Guide) == 520, "Guide layout");
 _Static_assert(ANIMAL_KINDS <= GUIDE_SLOTS, "Extend the guide save format");
 typedef struct {
     SaveData drive;
@@ -100,6 +107,7 @@ typedef union {
     Checkpoint checkpoint;
     SaveData drive;
     Guide guide;
+    LegacyGuide old_guide;
     Logbook book;
 } Record;
 #define BOOK_MAGIC 0x31425453u
@@ -122,6 +130,9 @@ static bool valid_record(const Record *r, size_t size) {
                b->badges < 32 && b->sites < 64 && valid_trip(b->region, b->job, b->stage);
     }
     if (size == sizeof(SaveData)) return valid(&r->drive);
+    if (size == sizeof(LegacyGuide))
+        return r->old_guide.magic == LEGACY_GUIDE_MAGIC &&
+               r->old_guide.checksum == digest(&r->old_guide, offsetof(LegacyGuide, checksum));
     return size == sizeof(Guide) && r->guide.magic == GUIDE_MAGIC &&
            r->guide.checksum == digest(&r->guide, offsetof(Guide, checksum));
 }
@@ -158,6 +169,7 @@ static bool commit_record(const char *path, const Record *data, size_t size) {
     }
     if (read_one(path, &probe, size) ||
         (size == sizeof(Logbook) && read_one(path, &probe, sizeof(LegacyBook))) ||
+        (size == sizeof(Guide) && read_one(path, &probe, sizeof(LegacyGuide))) ||
         (size == sizeof(Checkpoint) && read_one(path, &probe, sizeof(SaveData)))) {
         remove(bak);
         if (rename(path, bak)) return false;
@@ -273,10 +285,27 @@ bool parts_save(const char *path, uint8_t *bits) {
 }
 
 bool guide_load(const char *path, Guide *out) {
-    Record r;
-    if (!read_backup(path, &r, sizeof *out)) return false;
-    *out = r.guide;
-    return true;
+    if (!path || strlen(path) > 180) return false;
+    char backup[192];
+    snprintf(backup, sizeof backup, "%s.bak", path);
+    /* A valid main file, even an older one, wins over the backup. Never
+     * rewrite it on load. The first successful capture rotates it to .bak. */
+    for (int i = 0; i < 2; ++i) {
+        const char *file = i ? backup : path;
+        Record r;
+        if (read_one(file, &r, sizeof(Guide))) {
+            *out = r.guide;
+            return true;
+        }
+        if (read_one(file, &r, sizeof(LegacyGuide))) {
+            *out = (Guide){.magic = GUIDE_MAGIC};
+            /* 8.0 used only slots 0..15. Reserved bytes cannot become new sightings. */
+            memcpy(out->entry, r.old_guide.entry, 16 * sizeof(Entry));
+            out->checksum = digest(out, offsetof(Guide, checksum));
+            return true;
+        }
+    }
+    return false;
 }
 bool guide_record_frame(const char *path, Guide *guide, const PhotoFrame *frame) {
     if (!frame || !frame->count) return false;

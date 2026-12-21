@@ -1,5 +1,6 @@
 #pragma once
 #include "world.h"
+#include "habitat.h"
 #include <math.h>
 
 /* Anatomical landmarks in local metres, muzzle towards +Z. Construct the
@@ -148,11 +149,93 @@ static void gait(Pose *m, float t, float y, float width, float length, float r, 
                 bone(m, hip, r * 1.2f, foot, r * .6f, lower);
         }
 }
+enum Body {
+    FORM_DEER,
+    FORM_RABBIT,
+    FORM_SONG,
+    FORM_FOX,
+    FORM_GOAT,
+    FORM_ELK,
+    FORM_OWL,
+    FORM_BEAR,
+    FORM_MARMOT,
+    FORM_LYNX,
+    FORM_RAPTOR,
+    FORM_SECRET,
+    FORM_RAM,
+    FORM_MOOSE,
+    FORM_RACCOON,
+    FORM_HERON,
+    FORM_WOLF,
+    FORM_CAT,
+    FORM_OTTER,
+    FORM_CORVID,
+    FORM_BEAVER,
+    FORM_SKUNK,
+    FORM_QUILL,
+    FORM_SQUIRREL,
+    FORM_CHIP,
+    FORM_PIKA,
+    FORM_BADGER,
+    FORM_WEASEL,
+    FORM_BISON,
+    FORM_TURKEY,
+    FORM_GROUSE,
+    FORM_JAY,
+    FORM_DUCK,
+    FORM_BAT,
+    FORM_FROG,
+    FORM_TURTLE,
+    FORM_SCORPION,
+    FORM_SPIDER,
+    FORM_LIZARD,
+    FORM_HORNED,
+    FORM_GILA,
+    FORM_IGUANA,
+    FORM_GECKO,
+    FORM_VIPER,
+    FORM_SNAKE,
+    FORM_RUNNER,
+    FORM_QUAIL,
+    FORM_JACK,
+    FORM_JUMPER,
+    FORM_MOUSE,
+    FORM_RINGTAIL,
+    FORM_BOAR,
+    FORM_PRONG,
+    FORM_MULE,
+    FORM_BURRO,
+    FORM_SNOWHARE,
+    FORM_REINDEER,
+    FORM_OX,
+    FORM_VOLE,
+    FORM_TERN,
+    FORM_GULL,
+    FORM_GOOSE
+};
+typedef struct {
+    const char *name, *title;
+    enum { WILD_COMMON, WILD_UNCOMMON, WILD_RARE, WILD_LEGENDARY } rarity;
+    unsigned habitats;
+    enum Body form;
+    float size, zoom, pace, center;
+    unsigned coat, trim;
+    const char *note;
+} Species;
+static const Species species[] = {
+#define ANIMAL(id, key, name, rank, ranges, shape, ...)                                                 \
+    [id] = {key, name, WILD_##rank, ranges, FORM_##shape, __VA_ARGS__},
+#include "species.def"
+#undef ANIMAL
+};
+_Static_assert(sizeof species / sizeof species[0] == ANIMAL_KINDS, "Incomplete field guide");
+
 static void ungulate(Pose *m, int kind, float t) {
-    bool elk = kind == BULL_ELK, goat = kind == ALPINE_GOAT;
-    unsigned hide = goat ? 0xece0c6 : elk ? 0xac7643 : 0xc3743a;
-    unsigned chest = goat ? 0xece0c6 : elk ? 0x5b392a : 0xae5f31;
-    unsigned sock = goat ? 0x6b5648 : 0x794732;
+    bool elk = kind == BULL_ELK || kind == REINDEER, goat = kind == ALPINE_GOAT;
+    bool burro = kind == BURRO;
+    unsigned hide = species[kind].coat;
+    unsigned chest = goat || kind == VALLEY_DEER ? (goat ? hide : 0xae5f31) : species[kind].trim;
+    unsigned sock = goat ? 0x6b5648 : kind == REINDEER ? 0xece2cf : 0x794732;
     float bob = .025f * cosf(t * 2), h = .95f + bob - (goat ? .20f : 0);
     float head = h + (goat ? .32f : .51f) + .05f * sinf(.49f * t);
     gait(m, t, h - .08f, .14f, .355f, goat ? .083f : .067f, hide, sock, 0x302530);
@@ -161,20 +244,38 @@ static void ungulate(Pose *m, int kind, float t) {
     bone(m, joint(0, h, -.55f), .073f, joint(0, h + (goat ? .18f : -.124f), -.713f), .024f, 0xffefd2);
     bone(m, joint(0, h + .047f, .296f), .222f, joint(0, head, .641f), .121f, chest);
     oval(m, 0, h - .017f, .361f, .197f, .254f, .233f, chest);
-    if (elk) bone(m, joint(0, h + .19f, .464f), .211f, joint(0, h - .31f, .59f), 0, 0x593829);
+    if (elk) bone(m, joint(0, h + .19f, .464f), .211f, joint(0, h - .31f, .59f), 0, chest);
+    if (burro) {
+        bone(m, joint(0, h + .23f, .2f), .087f, joint(0, head + .105f, .5f), .074f, 0x34272a);
+        bone(m, joint(0, h, -.58f), .044f, joint(.12f * sinf(t), .17f, -.83f), .079f, 0x362f2c);
+    }
     coat(m, 0, head, .683f, .139f, .167f, .228f, chest, 0xe9c399);
     bone(m, joint(0, head - .02f, .755f), .125f, joint(0, head - .099f, .965f), .077f,
          goat ? 0xc8b89a : 0xa16641);
     dot_fur(m, 0, head - .085f, .972f, .074f, .058f, .059f, 0x2b2424);
     if (goat) bone(m, joint(0, head - .105f, .825f), .074f, joint(0, head - .33f, .79f), 0, 0x675849);
     for (int s = -1; s <= 1; s += 2) {
-        ear(m, joint(s * .105f, head + .087f, .615f), joint(s * .293f, head + .225f, .51f), .081f, hide,
-            0x7f4338);
+        bool broad = burro || kind == MULE_DEER;
+        ear(m, joint(s * .105f, head + .087f, .615f),
+            joint(s * (burro   ? .176f
+                       : broad ? .388f
+                               : .293f),
+                  head + (burro   ? .494f
+                          : broad ? .39f
+                                  : .225f),
+                  .51f),
+            broad ? .121f : .081f, hide, 0x7f4338);
         eye(m, s * .115f, head + .03f, .793f, .033f, 0x231914);
         if (goat) {
             Joint bend = joint(s * .15f, head + .32f, .516f);
             bone(m, joint(s * .067f, head + .119f, .656f), .047f, bend, .032f, 0x453a35);
             bone(m, bend, .038f, joint(s * .173f, head + .3f, .37f), 0, 0x2c2525);
+        } else if (kind == PRONGHORN) {
+            Joint horn = joint(.129f * s, head + .39f, .626f);
+            bone(m, joint(.061f * s, head + .12f, .63f), .057f, horn, .046f, 0x31252a);
+            bone(m, horn, .052f, joint(.178f * s, head + .55f, .48f), 0, 0x31252a);
+            bone(m, horn, .046f, joint(.151f * s, head + .42f, .767f), 0, 0x31252a);
+            dot_fur(m, .112f * s, head - .064f, .739f, .055f, .044f, .144f, 0xffefdb);
         } else if (elk) {
             Joint a = joint(s * .08f, head + .123f, .625f), b = joint(s * .282f, head + .32f, .55f);
             Joint c = joint(s * .404f, head + .48f, .349f);
@@ -184,42 +285,52 @@ static void ungulate(Pose *m, int kind, float t) {
             bone(m, b, .031f, joint(s * .309f, head + .573f, .63f), 0, 0xeed6af);
             bone(m, c, .028f, joint(s * .447f, head + .725f, .39f), 0, 0xeed6af);
             bone(m, a, .034f, joint(s * .137f, head + .302f, .798f), 0, 0xd8b993);
-        } else if (m->close) {
+            if (kind == REINDEER) {
+                Joint brow = joint(.175f * s, head + .282f, .94f);
+                bone(m, a, .043f, brow, .026f, 0xc29a70);
+                bone(m, brow, .031f, joint(.2f * s, head + .375f, 1.02f), 0, 0xe5d1b6);
+                bone(m, c, .03f, joint(.321f * s, head + .845f, .14f), 0, 0xe5d1b6);
+            }
+        } else if (m->close && kind == VALLEY_DEER) {
             for (int i = -1; i < 2; i++)
                 dot_fur(m, s * .216f, h + .087f + .025f * i, .168f * i, .021f, .03f, .042f, 0xffe6b2);
         }
     }
 }
 static void predator(Pose *m, int kind, float t) {
-    bool bear = kind == TRAIL_BEAR, fox = kind == RED_FOX;
-    unsigned fur = bear ? 0x603d30 : fox ? 0xe46726 : 0xbf8958;
-    unsigned bib = bear ? 0x8d5b39 : 0xf6dfba;
-    unsigned feet = bear ? 0x342523 : fox ? 0x392526 : 0x845133;
+    enum Body form = species[kind].form;
+    bool bear = form == FORM_BEAR, fox = form == FORM_FOX || form == FORM_WOLF;
+    bool white = kind == POLAR_BEAR, cat = form == FORM_CAT;
+    unsigned fur = species[kind].coat, bib = species[kind].trim;
+    unsigned feet = white || kind == ARCTIC_FOX ? 0xd9d6ca : bear ? 0x342523 : fox ? 0x392526 : 0x845133;
     float h = .45f + .024f * sinf(t * 2), head = h + .143f + .024f * cosf(.69f * t);
-    float w = bear ? .234f : .137f;
+    float w = bear ? .234f : form == FORM_WOLF ? .169f : .137f;
+    if (white) head += .047f;
     gait(m, t, h - .049f, w * .62f, .269f, bear ? .109f : fox ? .051f : .078f, fur, feet, feet);
     coat(m, 0, h, 0, w, bear ? .227f : .163f, .524f, fur, bib);
     if (bear) {
-        oval(m, 0, h + .081f, .201f, .225f, .209f, .29f, 0x58372b);
-        oval(m, 0, h, -.343f, .185f, .205f, .215f, 0x56362a);
+        oval(m, 0, h + .081f, .201f, .225f, .209f, .29f, fur);
+        oval(m, 0, h, -.343f, .185f, .205f, .215f, fur);
     }
     bone(m, joint(0, h, .206f), w * 1.14f, joint(0, head, .428f), w, fur);
     bone(m, joint(0, head, .396f), w * .92f, joint(0, h - .132f, .406f), 0, bib);
     float face = bear ? .165f : .131f;
     coat(m, 0, head, .466f, face, face, .19f, fur, bib);
-    float nose = fox ? .758f : bear ? .72f : .644f;
+    float nose = fox ? .758f : white ? .804f : bear ? .72f : .644f;
     bone(m, joint(0, head - .013f, .535f), face * .8f, joint(0, head - .056f, nose), face * .37f, bib);
     dot_fur(m, 0, head - .037f, nose, .043f, .032f, .035f, 0x211a20);
     for (int s = -1; s <= 1; s += 2) {
         float side = s * face;
         eye(m, side * .698f, head + .028f, .586f, .029f, 0x251b16);
         if (bear) {
-            oval(m, side * .755f, head + .126f, .417f, .058f, .062f, .045f, 0x4c3029);
-            dot_fur(m, side * .755f, head + .137f, .447f, .041f, .039f, .027f, 0x38232a);
+            oval(m, side * .755f, head + .126f, .417f, .058f, .062f, .045f, fur);
+            dot_fur(m, side * .755f, head + .137f, .447f, .041f, .039f, .027f,
+                    white ? 0xbdbbad : 0x38232a);
         } else {
-            Joint tip = joint(side * 1.05f, head + .248f, .381f);
-            ear(m, joint(side * .685f, head + .071f, .437f), tip, .081f, 0x3c2927, 0xe0a07e);
-            if (!fox) {
+            float ears = kind == KIT_FOX ? .358f : kind == ARCTIC_FOX || cat ? .18f : .248f;
+            Joint tip = joint(side * (kind == KIT_FOX ? 1.41f : 1.05f), head + ears, .381f);
+            ear(m, joint(side * .685f, head + .071f, .437f), tip, .081f, fur, 0xe0a07e);
+            if (!fox && !cat) {
                 bone(m, tip, .019f, joint(side * 1.18f, head + .326f, .373f), 0, 0x261e1d);
                 bone(m, joint(side * .795f, head, .48f), .081f, joint(side * 1.38f, head - .148f, .424f),
                      0, 0xf7dbb1);
@@ -230,65 +341,106 @@ static void predator(Pose *m, int kind, float t) {
             }
         }
     }
-    if (!bear) {
+    if (cat) {
+        Joint root = joint(0, h, -.34f), mid = joint(.12f * sinf(t), .17f, -.81f);
+        bone(m, root, .047f, mid, .042f, fur);
+        bone(m, mid, .043f, joint(.24f * sinf(t - .4f), .24f, -1.17f), .038f, 0x38261f);
+    } else if (!bear) {
         float wag = sinf(t * .62f) * .165f;
         Joint root = joint(0, h + .047f, -.351f),
               middle = joint(wag * .58f, h - .042f, fox ? -.669f : -.464f);
         Joint tip = joint(wag, h - .105f, fox ? -.874f : -.57f);
-        bone(m, root, .059f, middle, fox ? .134f : .065f, fur);
-        bone(m, middle, fox ? .135f : .071f, tip, fox ? .086f : 0, fox ? fur : 0x382826);
-        if (fox) bone(m, tip, .087f, joint(wag * 1.43f, h - .099f, -1.09f), 0, 0xffeccb);
+        bone(m, root, .059f, middle, fox ? (form == FORM_WOLF ? .086f : .134f) : .065f, fur);
+        bone(m, middle, fox ? (form == FORM_WOLF ? .087f : .135f) : .071f, tip, fox ? .086f : 0,
+             fox ? fur : 0x382826);
+        if (fox)
+            bone(m, tip, .087f, joint(wag * 1.43f, h - .099f, -1.09f), 0,
+                 kind == RED_FOX || kind == ARCTIC_FOX ? 0xffeccb : 0x2d2422);
     }
 }
 static void small_mammal(Pose *m, int kind, float t) {
-    bool hare = kind == MEADOW_RABBIT;
-    unsigned fur = hare ? 0xb39981 : 0xa56437;
+    enum Body form = species[kind].form;
+    bool hare = form == FORM_RABBIT || form == FORM_JACK || form == FORM_SNOWHARE;
+    bool snow = form == FORM_SNOWHARE, pika = form == FORM_PIKA;
+    unsigned fur = species[kind].coat, bib = species[kind].trim;
     float h = .209f + .039f * fabsf(sinf(t)), head = h + (hare ? .125f : .231f);
     float muzzle = hare ? .227f : .12f;
-    coat(m, 0, h, -.047f, .151f, .178f, .31f, fur, 0xe2cda7);
+    coat(m, 0, h, -.047f, .151f, .178f, .31f, fur, bib);
     if (!hare) {
         oval(m, 0, h + .094f, .061f, .137f, .19f, .151f, fur);
-        bone(m, joint(0, .118f, -.193f), .084f, joint(.08f, .055f, -.49f), .037f, 0x643622);
+        if (!pika) bone(m, joint(0, .118f, -.193f), .084f, joint(.08f, .055f, -.49f), .037f, 0x643622);
     } else
         oval(m, 0, h + .016f, -.3f, .076f, .076f, .091f, 0xfff1dc);
-    coat(m, 0, head, muzzle, .119f, .111f, .158f, fur, 0xffe6c4);
+    coat(m, 0, head, muzzle, .119f, .111f, .158f, fur, bib);
     for (int s = -1; s <= 1; s += 2) {
         float x = .102f * s;
         oval(m, x, h - .052f, -.133f, .082f, .128f, .136f, fur);
-        oval(m, x, .047f, -.056f, .052f, .042f, .15f, 0xdac195);
+        oval(m, x, .047f, -.056f, snow ? .076f : .052f, .042f, snow ? .218f : .15f, bib);
         Joint paw =
             joint(.061f * s + .055f * m->bend, hare ? .056f : h + .023f, .194f + s * .069f * m->bend);
         bone(m, joint(x * .866f, h + .012f, .097f), .051f, paw, .033f, fur);
-        dot_fur(m, paw.x, paw.y, paw.z + .029f, .037f, .035f, .064f, 0xe8cfac);
+        dot_fur(m, paw.x, paw.y, paw.z + .029f, .037f, .035f, .064f, bib);
         if (hare) {
             float twitch = .04f * sinf(t * 1.2f + s);
-            ear(m, joint(x * .59f, head + .074f, muzzle - .044f),
-                joint(x * 1.69f + twitch, head + .416f, muzzle - .198f), .069f, fur, 0xe88f86);
-        } else
-            dot_fur(m, x, head + .074f, muzzle - .045f, .044f, .045f, .035f, 0x5f3425);
+            float len = kind == JACKRABBIT            ? .61f
+                        : kind == ARCTIC_HARE         ? .31f
+                        : kind == MOUNTAIN_COTTONTAIL ? .355f
+                                                      : .416f;
+            Joint end = joint(x * 1.69f + twitch, head + len, muzzle - .198f);
+            ear(m, joint(x * .59f, head + .074f, muzzle - .044f), end,
+                kind == JACKRABBIT ? .102f : .069f, fur, snow ? 0xb3a0a4 : 0xe88f86);
+            if (snow || form == FORM_JACK)
+                bone(m, joint(end.x, end.y - .053f, end.z + .024f), .021f, end, 0, 0x34272a);
+        } else {
+            float r = pika ? .078f : .046f;
+            dot_fur(m, x, head + .077f, muzzle - .046f, r, r, .045f, fur);
+            if (m->close)
+                dot_fur(m, x, head + .077f, muzzle - .018f, r * .61f, r * .61f, .026f, 0x673e31);
+            if (kind == COLLARED_PIKA) dot_fur(m, x, h + .153f, .072f, .039f, .042f, .118f, bib);
+        }
         eye(m, x * .849f, head + .019f, muzzle + .088f, .028f, 0x25191b);
         dot_fur(m, .032f * s, head - .029f, muzzle + .123f, .056f, .048f, .048f, 0xf3dfba);
     }
     dot_fur(m, 0, head, muzzle + .161f, .027f, .022f, .023f, hare ? 0xa45a52 : 0x38262a);
 }
 static void flight(Pose *m, int kind, float t) {
-    bool eagle = kind == BALD_EAGLE, owl = kind == NIGHT_OWL;
-    unsigned back = owl ? 0x835d3d : eagle ? 0x513832 : 0x34638a;
-    unsigned front = owl ? 0xeed8ab : eagle ? 0x4e3831 : 0xe67b36;
-    unsigned head = eagle ? 0xfff4d5 : back;
-    unsigned tip = owl ? 0x543a2b : eagle ? 0x30232b : 0x203347;
+    const Species *a = species + kind;
+    enum Body f = a->form;
+    bool eagle = kind == BALD_EAGLE, owl = f == FORM_OWL, goose = f == FORM_GOOSE;
+    bool raptor = f == FORM_RAPTOR, duck = f == FORM_DUCK, jay = f == FORM_JAY;
+    unsigned back = a->coat, front = a->trim;
+    unsigned head = eagle || goose || f == FORM_GULL || kind == OSPREY              ? 0xfff4e7
+                    : kind == TURKEY_VULTURE || kind == CALIFORNIA_CONDOR           ? 0xc1543b
+                    : kind == MALLARD || kind == LONGTAIL_DUCK || kind == VERMILION ? front
+                    : kind == STELLERS_JAY || kind == ARCTIC_TERN                   ? 0x212432
+                                                                                    : back;
+    unsigned tip = kind == GLAUCOUS_GULL || kind == SNOWY_OWL ? 0xece9e2 : owl ? back : 0x272832;
     float beat = sinf(t), wrist = .15f * beat, lift = wrist + .254f * sinf(t - .54f);
-    coat(m, 0, 0, 0, .116f, .148f, .423f, back, front);
-    float radius = owl ? .168f : .109f;
-    oval(m, 0, .067f, .31f, radius, radius, .151f, head);
+    if (kind == CALIFORNIA_CONDOR || kind == TURKEY_VULTURE) lift *= .36f;
+    float neck = goose ? (kind == TRUMPETER_SWAN ? .82f : .637f) : duck ? .398f : .31f;
+    float y = goose ? .123f : .067f;
+    coat(m, 0, 0, 0, duck ? .145f : .116f, .148f, .423f, back, duck ? 0xe4dacf : front);
+    float radius = owl ? .168f : raptor ? .101f : .109f;
+    if (duck || goose) bone(m, joint(0, 0, .14f), .099f, joint(0, y, neck), .06f, goose ? back : head);
+    oval(m, 0, y, neck, radius, radius, .151f, head);
+    if (jay) {
+        unsigned crest = kind == WOODPECKER || kind == GILA_WOODPECKER ? 0xe53a19 : head;
+        bone(m, joint(0, y + .068f, neck), .066f,
+             joint(0, y + (kind == GILA_WOODPECKER ? .133f : .231f), neck - .128f), 0, crest);
+    }
     for (int s = -1; s <= 1; s += 2) {
         if (owl) {
-            oval(m, .068f * s, .081f, .411f, .083f, .107f, .049f, 0xffe4ae);
+            oval(m, .068f * s, .081f, .411f, .083f, .107f, .049f, kind == NIGHT_OWL ? 0xffe4ae : front);
             dot_fur(m, .067f * s, .077f, .452f, .046f, .055f, .021f, 0xf2ae37);
-            ear(m, joint(.105f * s, .164f, .31f), joint(.151f * s, .28f, .23f), .058f, back, 0xaa8664);
+            if (kind == NIGHT_OWL)
+                ear(m, joint(.105f * s, .164f, .31f), joint(.151f * s, .28f, .23f), .058f, back,
+                    0xaa8664);
         }
-        eye(m, owl ? .066f * s : .081f * s, owl ? .078f : .089f, owl ? .469f : .397f,
-            owl ? .033f : .024f, 0x201b21);
+        if (kind == OSPREY || kind == HARLEQUIN_DUCK || kind == CANADA_JAY || kind == CACTUS_WREN)
+            dot_fur(m, s * .087f, y + .032f, neck + .019f, .029f, .028f, .11f,
+                    kind == OSPREY ? back : 0xfff2d4);
+        eye(m, owl ? .066f * s : .081f * s, y + .02f, owl ? .469f : neck + .087f, owl ? .033f : .024f,
+            0x201b21);
         Joint root = joint(0, .041f, .212f), tail = joint(0, 0, -.227f);
         Joint mid = joint(.384f * s, wrist + .048f, .243f),
               trailing = joint(.455f * s, wrist - .044f, -.174f);
@@ -309,22 +461,36 @@ static void flight(Pose *m, int kind, float t) {
             edge = next;
         }
         facet(m, mid, edge, trailing, back, .92f);
-        facet(m, tail, joint(.19f * s, .051f, -.58f), joint(0, .072f, -.509f), eagle ? 0xfff6d6 : tip,
-              1);
+        unsigned fan = eagle ? 0xfff6d6 : kind == RED_TAIL ? 0xc36433 : tip;
+        float end = f == FORM_TERN || kind == LONGTAIL_DUCK ? -.839f : jay ? -.736f : -.58f;
+        facet(m, tail, joint(.19f * s, .051f, end), joint(0, .072f, f == FORM_CORVID ? -.725f : -.509f),
+              fan, 1);
+        if (m->close && (kind == CALIFORNIA_CONDOR || kind == SNOW_BUNTING || kind == GILA_WOODPECKER ||
+                         kind == ROUGH_LEG))
+            bone(m, mid, .034f, joint(.608f * s, .5f * (lift + wrist), .16f), .034f,
+                 kind == ROUGH_LEG ? back : front);
     }
-    bone(m, joint(0, .057f, .409f), .048f, joint(0, eagle ? -.013f : .031f, owl ? .523f : .554f), 0,
-         0xf4aa39);
+    unsigned bill = kind == TRUMPETER_SWAN || f == FORM_CORVID || jay ? 0x252328
+                    : kind == ARCTIC_TERN                             ? 0xe65529
+                                                                      : 0xf4aa39;
+    float reach = kind == KINGFISHER || kind == WOODPECKER ? .327f : owl ? .21f : .247f;
+    if (duck)
+        oval(m, 0, y - .015f, neck + .172f, .076f, .036f, .116f, bill);
+    else
+        bone(m, joint(0, y - .01f, neck + .099f), .048f,
+             joint(0, y - (raptor ? .08f : .036f), neck + reach), 0, bill);
 }
 /* A ram's tapered horns turn behind the jaw, then sweep out and forward. */
-static void ram(Pose *m, float t) {
+static void ram(Pose *m, int kind, float t) {
+    unsigned wool = species[kind].coat, cream = species[kind].trim;
     float h = .8f + .026f * cosf(t * 2), head = h + .32f + .054f * sinf(.63f * t);
-    gait(m, t, h - .04f, .177f, .365f, .081f, 0x996a4e, 0xe4d6b5, 0x32262b);
-    coat(m, 0, h, 0, .296f, .336f, .75f, 0x946348, 0xe8d8b2);
+    gait(m, t, h - .04f, .177f, .365f, .081f, wool, cream, 0x32262b);
+    coat(m, 0, h, 0, .296f, .336f, .75f, wool, cream);
     oval(m, 0, h + .013f, -.52f, .205f, .23f, .173f, 0xfff0cf);
     dot_fur(m, 0, h + .135f, -.632f, .067f, .114f, .097f, 0x402b25);
-    bone(m, joint(0, h, .29f), .28f, joint(0, head, .573f), .183f, 0x805139);
-    coat(m, 0, head, .629f, .181f, .203f, .223f, 0x956648, 0xc69771);
-    bone(m, joint(0, head, .702f), .138f, joint(0, head - .125f, .92f), .092f, 0xe0c3a1);
+    bone(m, joint(0, h, .29f), .28f, joint(0, head, .573f), .183f, wool);
+    coat(m, 0, head, .629f, .181f, .203f, .223f, wool, cream);
+    bone(m, joint(0, head, .702f), .138f, joint(0, head - .125f, .92f), .092f, cream);
     dot_fur(m, 0, head - .122f, .943f, .073f, .054f, .05f, 0x382822);
     static const float curl[][4] = {{.097f, .129f, .68f, .095f},  {.184f, .291f, .566f, .121f},
                                     {.229f, .249f, .365f, .113f}, {.285f, .07f, .327f, .09f},
@@ -332,8 +498,8 @@ static void ram(Pose *m, float t) {
                                     {.383f, -.04f, .749f, .037f}, {.41f, .09f, .725f, 0}};
     for (int s = -1; s <= 1; s += 2) {
         eye(m, s * .13f, head + .014f, .77f, .036f, 0x2c1b15);
-        ear(m, joint(s * .114f, head + .078f, .573f), joint(s * .331f, head + .111f, .544f), .082f,
-            0xb3855c, 0x563932);
+        ear(m, joint(s * .114f, head + .078f, .573f), joint(s * .331f, head + .111f, .544f), .082f, wool,
+            0x563932);
         for (int i = 1; i < 8; i++) {
             const float *a = curl[i - 1], *b = curl[i];
             bone(m, joint(s * a[0], head + a[1], a[2]), a[3], joint(s * b[0], head + b[1], b[2]), b[3],
@@ -480,67 +646,7 @@ static void sasquatch(Pose *m, float t) {
     }
 }
 
-typedef struct {
-    const char *name, *title;
-    enum { WILD_COMMON, WILD_UNCOMMON, WILD_RARE, WILD_LEGENDARY } rarity;
-    const char *note;
-    float size, zoom, pace, center;
-    int limit;
-} Species;
-
-/* Cumulative weights out of 10,000 actual encounters. Keep the location
- * roll independent so a save has the same animals after chunks rebuild. */
-static const Species species[] = {
-    {"deer", "Valley deer", WILD_COMMON, "Look for pale spots along the flank.", 1, 1.53f, 3.5f, 1,
-     1750},
-    {"rabbit", "Meadow rabbit", WILD_COMMON, "Watch the ears turn between hops.", 1, 3.21f, 3.2f, .31f,
-     4350},
-    {"bird", "Western bluebird", WILD_COMMON, "Blue wings flash above the meadows.", .43f, 2.54f, 8.3f,
-     0, 5500},
-    {"fox", "Red fox", WILD_UNCOMMON, "Follow the white tip of its brush.", 1.07f, 2.67f, 4.2f, .48f,
-     7150},
-    {"goat", "Mountain goat", WILD_UNCOMMON, "Both sexes have swept-back horns.", 1.11f, 1.86f, 3.4f,
-     .78f, 7900},
-    {"elk", "Bull elk", WILD_UNCOMMON, "A dark mane frames a branching rack.", 1.32f, 1.32f, 2.7f, 1.27f,
-     8500},
-    {"owl", "Great horned owl", WILD_RARE, "Feather tufts give this owl its horns.", .80f, 2.25f, 3.9f,
-     0, 8820},
-    {"bear", "Brown bear", WILD_RARE, "Look for the hump over the shoulders.", 2.15f, 2.90f, 2.6f, .98f,
-     9090},
-    {"marmot", "Yellow-bellied marmot", WILD_UNCOMMON, "A high whistle warns the colony.", .89f, 4.21f,
-     2.4f, .26f, 9700},
-    {"lynx", "Canada lynx", WILD_RARE, "Wide paws leave oversized tracks.", 1.21f, 2.72f, 3.1f, .53f,
-     9880},
-    {"eagle", "Bald eagle", WILD_RARE, "Adults have a white head and tail.", 1.17f, 2.38f, 2.85f, 0,
-     9999},
-    {"Bigfoot", "Bigfoot", WILD_LEGENDARY, "One set of tracks. No trail leading in.", 1, 1.16f, 2.65f,
-     1.36f, 10000},
-    {"ram", "Bighorn ram", WILD_UNCOMMON, "Heavy horns curl around each ear.", 1.13f, 1.77f, 3.1f, .91f,
-     2200},
-    {"moose", "Bull moose", WILD_RARE, "Watch the bell swing below the throat.", 1.44f, 1.29f, 2.4f,
-     1.52f, 6200},
-    {"raccoon", "Raccoon", WILD_UNCOMMON, "A dark mask and a ringed tail.", .94f, 3.36f, 4.3f, .26f,
-     2950},
-    {"heron", "Great blue heron", WILD_UNCOMMON, "Long legs trail a folded neck in flight.", 1.06f,
-     2.14f, 3.57f, 0, 5950},
-};
-_Static_assert(sizeof species / sizeof species[0] == ANIMAL_KINDS,
-               "Need a field entry for every species");
-
-static int species_roll(uint32_t key) {
-    if (key % 100 >= 22) return -1;
-    unsigned r = (key / 100) % 10000;
-    /* Split parts of the three common rolls without changing placement
-     * density or the original guide indices in existing save files. */
-    static const uint8_t order[] = {VALLEY_DEER,      BIGHORN_RAM, RACCOON, MEADOW_RABBIT, SONGBIRD,
-                                    GREAT_BLUE_HERON, MOOSE,       RED_FOX, ALPINE_GOAT,   BULL_ELK,
-                                    NIGHT_OWL,        TRAIL_BEAR,  MARMOT,  LYNX,          BALD_EAGLE,
-                                    BIGFOOT};
-    _Static_assert(sizeof order == ANIMAL_KINDS, "One encounter roll per species");
-    for (int i = 0; i < ANIMAL_KINDS; i++)
-        if (r < (unsigned)species[order[i]].limit) return order[i];
-    return -1;
-}
+#include "field_models.h"
 
 /* Approach noise extends the startle radius, even in reverse. Creeping
  * below walking speed preserves the widest possible photo window. */
@@ -558,38 +664,100 @@ static int articulated_mesh(Vtx *v, int kind, float phase, float time, float x, 
     if (hidden && wariness(kind) == WILD_LEGENDARY) return 0;
     Pose m = {v, 0, close, bend};
     float t = time * species[kind].pace + phase;
-    switch (kind) {
-    case BULL_ELK:
-    case VALLEY_DEER:
-    case ALPINE_GOAT:
+    switch (species[kind].form) {
+    case FORM_ELK:
+    case FORM_DEER:
+    case FORM_GOAT:
+    case FORM_PRONG:
+    case FORM_MULE:
+    case FORM_REINDEER:
+    case FORM_BURRO:
         ungulate(&m, kind, t);
         break;
-    case MEADOW_RABBIT:
-    case MARMOT:
+    case FORM_RABBIT:
+    case FORM_JACK:
+    case FORM_SNOWHARE:
+    case FORM_MARMOT:
+    case FORM_PIKA:
         small_mammal(&m, kind, t);
         break;
-    case SONGBIRD:
-    case BALD_EAGLE:
-    case NIGHT_OWL:
+    case FORM_SONG:
+    case FORM_RAPTOR:
+    case FORM_OWL:
+    case FORM_CORVID:
+    case FORM_JAY:
+    case FORM_GULL:
+    case FORM_TERN:
+    case FORM_DUCK:
+    case FORM_GOOSE:
         flight(&m, kind, t);
         break;
-    case BIGHORN_RAM:
-        ram(&m, t);
+    case FORM_RAM:
+        ram(&m, kind, t);
         break;
-    case MOOSE:
+    case FORM_MOOSE:
         moose(&m, t);
         break;
-    case RACCOON:
+    case FORM_RACCOON:
         raccoon(&m, t);
         break;
-    case GREAT_BLUE_HERON:
+    case FORM_HERON:
         heron(&m, t);
         break;
-    case BIGFOOT:
+    case FORM_SECRET:
         sasquatch(&m, t);
         break;
-    default:
+    case FORM_FOX:
+    case FORM_WOLF:
+    case FORM_BEAR:
+    case FORM_LYNX:
+    case FORM_CAT:
         predator(&m, kind, t);
+        break;
+    case FORM_BOAR:
+    case FORM_BISON:
+    case FORM_OX:
+        range_herd(&m, kind, t);
+        break;
+    case FORM_SQUIRREL:
+    case FORM_CHIP:
+    case FORM_JUMPER:
+    case FORM_MOUSE:
+    case FORM_VOLE:
+    case FORM_BEAVER:
+    case FORM_OTTER:
+    case FORM_WEASEL:
+    case FORM_BADGER:
+    case FORM_QUILL:
+    case FORM_RINGTAIL:
+    case FORM_SKUNK:
+        brush_mammal(&m, kind, t);
+        break;
+    case FORM_SCORPION:
+    case FORM_SPIDER:
+        arachnid(&m, kind, t);
+        break;
+    case FORM_TURTLE:
+    case FORM_FROG:
+    case FORM_LIZARD:
+    case FORM_HORNED:
+    case FORM_GILA:
+    case FORM_IGUANA:
+    case FORM_GECKO:
+        low_crawler(&m, kind, t);
+        break;
+    case FORM_SNAKE:
+    case FORM_VIPER:
+        serpent(&m, kind, t);
+        break;
+    case FORM_GROUSE:
+    case FORM_QUAIL:
+    case FORM_TURKEY:
+    case FORM_RUNNER:
+        ground_bird(&m, kind, t);
+        break;
+    case FORM_BAT:
+        night_bat(&m, kind, t);
         break;
     }
     if (roll) {

@@ -9,6 +9,7 @@
 #include <math.h>
 
 #include "world.h"
+#include "fieldbook.h"
 #include "net.h"
 #include "mesh.h"
 #include "vshader_shbin.h"
@@ -81,6 +82,7 @@ static bool guest, meet, ping, honk, new_hw, diagnostics;
 static bool paused, photo_mode, cam_ready, by_camp, gallery;
 static u32 consumed_keys;
 static int gallery_kind;
+static FieldBook field;
 static Guide guide;
 static double time_of_day = .35;
 static float anim_t, autosave_t, toast_t;
@@ -99,8 +101,8 @@ static Trailhead guide_pin = {-1, 0};
 static char toast[96];
 static PhotoFrame snap, live;
 static bool snap_request;
-static float zoom = 1, guide_zoom = 1, shutter, review;
-static unsigned new_entries;
+static float zoom = 1, guide_zoom = 1, guide_angle, shutter, review;
+static PhotoTags new_entries;
 static u8 *snap_fb;
 static u16 snap_fw, snap_fh;
 static bool pump_photo(bool wait);
@@ -1020,17 +1022,17 @@ static bool pump_photo(bool wait) {
             if (snap.number[k] && world_animal_rare(k)) trip.input |= ACTION_PHOTO;
     }
     char msg[80];
-    new_entries = 0;
+    new_entries = (PhotoTags){0};
     if (result.guide_failed)
         toast_set("Photo saved. Field guide write failed.");
     else if (snap.count) {
         for (int k = 0; k < ANIMAL_KINDS; k++)
-            if (snap.number[k] && !guide.entry[k].photos) new_entries |= 1u << k;
+            if (snap.number[k] && !guide.entry[k].photos) photo_add(&new_entries, k);
         guide = result.guide;
         check_achievements(snap.count);
         if (!gallery) gallery_kind = snap.primary;
         snprintf(msg, sizeof msg, "pic%02d.bmp    %d species    %d new", last_photo, snap.count,
-                 __builtin_popcount(new_entries));
+                 photo_count(&new_entries));
         toast_set(msg);
     } else {
         snprintf(msg, sizeof msg, "pic%02d.bmp    %s saved", last_photo,
@@ -1232,7 +1234,7 @@ static int guide_x(int i) {
     return 6 + 156 * (i % 2);
 }
 static int guide_y(int i) {
-    return 26 + 16 * (i / 2);
+    return 26 + 20 * (i / 2);
 }
 static void secret_mark(void) {
     /* A crisp, round-ended question mark at native resolution. */
@@ -1246,34 +1248,82 @@ static void secret_mark(void) {
     C2D_DrawCircleSolid(200, 172, .85f, 11, INK);
 }
 static void field_guide(void) {
-    char text[96];
-    int n = world_animal_count(), found = 0;
+    static const char *const name[] = {"Pine Valley", "Redrock Canyon", "Frost Ridge"};
+    char text[104];
+    int first = field_first(&field), found = 0;
+    for (int i = 0; i < field.count; ++i)
+        found += guide.entry[field.ids[i]].photos != 0;
     C2D_DrawRectSolid(0, 0, .12f, 320, 24, INK);
-    draw_text(10, 3, .52f, PAPER, "FIELD GUIDE");
-    for (int i = 0; i < n; i++) {
-        bool known = guide.entry[i].photos > 0;
-        found += known;
+    label(8, 3, 143, .51f, PAPER, name[field.climate], false);
+    snprintf(text, sizeof text, "%d / %d found     %d / %d", found, field.count, first / FIELD_PAGE + 1,
+             field_pages(&field));
+    label(157, 4, 155, .44f, GOLD, text, true);
+    for (int i = 0; i < FIELD_PAGE && first + i < field.count; i++) {
+        int k = field.ids[first + i];
+        bool known = guide.entry[k].photos > 0;
         int x = guide_x(i), y = guide_y(i);
-        bool selected = i == gallery_kind;
-        C2D_DrawRectSolid(x, y, .34f, 152, 15, selected ? GOLD : known ? INK : HAZE);
-        snprintf(text, sizeof text, "%02d", i + 1);
-        label(x + 5, y, 21, .41f, known && !selected ? GOLD : RUST, text, false);
-        label(x + 29, y, 119, .43f, known && !selected ? PAPER : INK,
-              known ? world_animal_note(i) : "???", false);
+        bool selected = first + i == field.cursor;
+        C2D_DrawRectSolid(x, y, .34f, 152, 18, selected ? GOLD : known ? INK : HAZE);
+        snprintf(text, sizeof text, "%02d", first + i + 1);
+        label(x + 5, y + 1, 21, .43f, known && !selected ? GOLD : INK, text, false);
+        label(x + 27, y + 1, 121, .44f, known && !selected ? PAPER : INK,
+              known ? world_animal_note(k) : "???", false);
     }
-    snprintf(text, sizeof text, "%d / %d    photographed", found, n);
-    label(148, 5, 164, .42f, GOLD, text, true);
     const Entry *e = &guide.entry[gallery_kind];
+    const char *a = world_habitat_hint(gallery_kind, field.climate, 0);
+    const char *b = world_habitat_hint(gallery_kind, field.climate, 1);
+    const char *c = world_habitat_hint(gallery_kind, field.climate, 2);
+    if (*a)
+        snprintf(text, sizeof text, "%s%s%s%s%s", a, *b ? "  /  " : "", b, *c ? "  /  " : "", c);
+    else
+        snprintf(text, sizeof text, "No confirmed range");
+    label(8, 146, 304, .45f, RUST, text, false);
     if (e->photos) {
         snprintf(text, sizeof text, "%s    /    Photos %u    /    Closest %.1f m",
                  world_animal_rarity(gallery_kind), (unsigned)e->photos, e->closest_cm * .01f);
-        label(8, 156, 304, .46f, RUST, text, false);
-        label(8, 176, 304, .44f, INK, world_animal_fact(gallery_kind), false);
+        label(8, 164, 304, .43f, INK, text, false);
+        label(8, 181, 304, .43f, INK, world_animal_fact(gallery_kind), false);
     } else {
-        label(8, 156, 304, .46f, RUST, "Not yet photographed", false);
-        label(8, 176, 304, .44f, INK, "Photograph at 30 m, or zoom for up to 46 m.", false);
+        label(8, 164, 304, .43f, INK,
+              *a ? "Match this habitat on Map + and take a photo."
+                 : "Only a photograph can confirm this sighting.",
+              false);
+        label(8, 181, 304, .41f, INK, "D-pad   Browse    Circle Pad   Turn    ZL/ZR   Zoom", false);
     }
-    button(6, 204, 308, 30, "L/R   Browse       ZL/ZR   Zoom       B   Close", INK, PAPER);
+    button(6, 204, 66, 30, "L  Prev", INK, PAPER);
+    button(76, 204, 96, 30, "X  World", INK, GOLD);
+    button(176, 204, 66, 30, "R  Next", INK, PAPER);
+    button(246, 204, 68, 30, "B  Back", RUST, PAPER);
+}
+static void field_input(u32 down) {
+    if ((down & (KEY_B | KEY_START)) || tap(246, 204, 68, 30)) {
+        gallery = false;
+        return;
+    }
+    if ((down & KEY_X) || tap(76, 204, 96, 30))
+        field_open(&field, (field.climate + 1) % WORLD_COUNT, -1);
+    else if ((down & KEY_L) || tap(6, 204, 66, 30))
+        field_page(&field, -1);
+    else if ((down & KEY_R) || tap(176, 204, 66, 30))
+        field_page(&field, 1);
+    else if (down & KEY_DUP)
+        field_move(&field, -2);
+    else if (down & KEY_DDOWN)
+        field_move(&field, 2);
+    else if (down & KEY_DLEFT)
+        field_move(&field, -1);
+    else if (down & KEY_DRIGHT)
+        field_move(&field, 1);
+    else {
+        int first = field_first(&field);
+        for (int i = 0; i < FIELD_PAGE && first + i < field.count; ++i)
+            if (tap(guide_x(i), guide_y(i), 152, 18)) field.cursor = first + i;
+    }
+    if (gallery_kind != field.ids[field.cursor]) {
+        guide_angle = 0;
+        guide_zoom = 1;
+    }
+    gallery_kind = field.ids[field.cursor];
 }
 static void viewfinder(void) {
     char s[96];
@@ -1306,7 +1356,7 @@ static void viewfinder(void) {
             if (!frame->number[k]) continue;
             int h = frame->count <= 4 ? 27 : 112 / frame->count, y = 60 + h * row++;
             bool known = guide.entry[k].photos;
-            bool unlocked = review > 0 && (new_entries & (1u << k));
+            bool unlocked = review > 0 && photo_has(&new_entries, k);
             C2D_DrawRectSolid(7, y, .20f, 306, h - 2, unlocked ? GOLD : HAZE);
             float size = fminf(.47f, h * .022f);
             float top = y + (h - size * 30) * .5f - 1;
@@ -1722,14 +1772,15 @@ static void render(float dt) {
         float ay = world_height(car.x, car.z);
         /* Nose is local +Z. Park the camera on that side so the face points at the lens. */
         cam_x = car.x;
-        cam_z = car.z + 5.15f;
+        cam_z = car.z + 5.35f;
         cam_y = ay + 1.9f;
         tx = car.x;
         tz = car.z;
-        ty = ay + 1.35f;
-        sr = .62f;
-        sg = .78f;
-        sb = .86f;
+        ty = ay + world_field_focus(gallery_kind);
+        bool desert = field.climate == BIOME_REDROCK, ice = field.climate == BIOME_FROST;
+        sr = desert ? .94f : ice ? .46f : .62f;
+        sg = desert ? .785f : ice ? .63f : .78f;
+        sb = desert ? .60f : ice ? .78f : .86f;
         sky_clock = .36f;
         cam_ready = false;
     } else if (photo_mode && !selfie) {
@@ -1845,10 +1896,11 @@ static void render(float dt) {
     } else if (gallery) {
         C3D_FVUnifSet(GPU_VERTEX_SHADER, u_tint, 1, 1, 1, 1);
         C3D_FVUnifSet(GPU_VERTEX_SHADER, u_fog_range, 30, 1.f / 500.f, 0, 0);
-        float angle = (world_animal_flying(gallery_kind) ? .34f : .77f) + .40f * sinf(anim_t * .48f);
-        n = (guide.entry[gallery_kind].photos ? world_gallery : world_mystery)(
-            models + SKY_CAP, MODEL_CAP, gallery_kind, anim_t, car.x, world_height(car.x, car.z), car.z,
-            angle);
+        float angle = (world_animal_flying(gallery_kind) ? .34f : .83f) +
+                      (guide_angle != 0 ? guide_angle : .32f * sinf(anim_t * .48f));
+        n = world_field_model(models + SKY_CAP, MODEL_CAP, gallery_kind, anim_t, car.x,
+                              world_height(car.x, car.z), car.z, angle, field.climate,
+                              !guide.entry[gallery_kind].photos);
         if (n) submit(models + SKY_CAP, n);
     } else {
         float far_plane =
@@ -2096,23 +2148,15 @@ static bool update(float dt) {
     else if (slots_open)
         slot_input(down);
     else if (gallery) {
-        guide_zoom = clampf(guide_zoom + dt * axis(hidKeysHeld(), KEY_ZR, KEY_ZL), 1.f, 1.75f);
-        int count = world_animal_count();
-        if ((down & (KEY_B | KEY_START)) || tap(6, 204, 308, 30))
-            gallery = false;
-        else if (down & KEY_DUP)
-            gallery_kind = (gallery_kind + count - 2) % count;
-        else if (down & KEY_DDOWN)
-            gallery_kind = (gallery_kind + 2) % count;
-        else if (down & (KEY_L | KEY_DLEFT))
-            gallery_kind = (gallery_kind + count - 1) % count;
-        else if (down & (KEY_R | KEY_DRIGHT))
-            gallery_kind = (gallery_kind + 1) % count;
-        else {
-            int i;
-            for (i = 0; i < count; i++)
-                if (tap(guide_x(i), guide_y(i), 152, 15)) gallery_kind = i;
+        circlePosition pad;
+        hidCircleRead(&pad);
+        float turn = pad_axis(pad.dx, 0);
+        if (turn) {
+            if (guide_angle == 0) guide_angle = .32f * sinf(anim_t * .48f);
+            guide_angle += turn * dt * 2.7f;
         }
+        guide_zoom = clampf(guide_zoom + dt * axis(hidKeysHeld(), KEY_ZR, KEY_ZL), 1.f, 1.75f);
+        field_input(down);
     } else if ((!meet && !photo_mode && !paused && tap(0, 0, 126, 25)) ||
                (paused && ((down & KEY_DLEFT) || (!diagnostics && tap(8, 109, 304, 22))))) {
         paused = board.open = true;
@@ -2149,7 +2193,10 @@ static bool update(float dt) {
         else if ((down & KEY_DDOWN) || tap(224, 172, 88, 24))
             open_slots();
         else if ((down & KEY_DUP) || tap(8, 172, 89, 24)) {
+            field_open(&field, biome_world(), gallery_kind);
+            gallery_kind = field.ids[field.cursor];
             guide_zoom = 1;
+            guide_angle = 0;
             gallery = true;
         }
     } else if (photo_mode) {
@@ -2259,7 +2306,7 @@ static void loading(const char *stage) {
     C2D_DrawTriangle(150, 96, GOLD, 184, 49, GOLD, 220, 96, GOLD, .44f);
     C2D_DrawTriangle(186, 96, PAPER, 217, 61, PAPER, 251, 96, PAPER, .45f);
     label(0, 110, 400, .95f, PAPER, "SLOW TRAIL", true);
-    label(0, 149, 400, .48f, GOLD, "HIGH COUNTRY   /   9.0", true);
+    label(0, 149, 400, .48f, GOLD, "WILDLIFE   /   9.1", true);
     C2D_TargetClear(target_bot, PAPER);
     C2D_SceneBegin(target_bot);
     label(0, 103, 320, .56f, INK, stage, true);

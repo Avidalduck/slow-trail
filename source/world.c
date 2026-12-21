@@ -323,6 +323,30 @@ static GroundPlane terrain_plane(float x, float z, int level) {
 
 #include "grove.h"
 
+/* Select after occupancy so a long roster never increases the number of
+ * rolls per tile. Weights are local to the habitat, and the secret keeps
+ * its own single ticket in 10,000, independent of roster size. */
+static int resident(unsigned habitat, unsigned ticket, uint32_t draw) {
+    static const uint8_t weight[] = {12, 5, 2, 0};
+    if (!habitat) return -1;
+    if (ticket == 9999) return BIGFOOT;
+    unsigned total = 0;
+    for (int k = 0; k < ANIMAL_KINDS; k++)
+        if (species[k].habitats & habitat) total += weight[species[k].rarity];
+    if (!total) return -1;
+    draw %= total;
+    for (int k = 0; k < ANIMAL_KINDS; k++) {
+        if (!(species[k].habitats & habitat)) continue;
+        unsigned w = weight[species[k].rarity];
+        if (draw < w) return k;
+        draw -= w;
+    }
+    return -1;
+}
+static bool occupied_tile(uint32_t key, float x, float z) {
+    return key % 100 < 22 || (key % 5 == 0 && world_canyon(x, z) > .5f);
+}
+
 /* Vary tree density across the same large stands as the ground cover. */
 static bool wooded(WorldSample a, uint32_t key) {
     int climate = biome_world();
@@ -413,6 +437,48 @@ static int hillside(int n, int level, int cx, int cz) {
     return n;
 }
 
+static bool lane_reserved(float x, float z, WorldSample a) {
+    float near_z = 24 + 300 * roundf((z - 24) / 300);
+    float near_x = world_trail(near_z).x - 11;
+    return (fabsf(z - world_ford_z(z)) < 10 && x >= world_trail(z).x - 2 &&
+            x <= world_river_x(z) + 65) ||
+           world_reserved(x, z) || world_crawl_clear(x, z) || a.trail > 0 ||
+           (fabsf(x - near_x) < 4 && fabsf(z - near_z) < 4);
+}
+
+/* Keep climbable rock and tree slots stable on existing routes. If the
+ * first spot is now occupied, try the other quadrants of this tile without
+ * rolling a second animal. Reclassify each site at habitat boundaries. */
+static void place_resident(Chunk *s, float ox, float oz, uint32_t key, unsigned habitat) {
+    static const unsigned flips[] = {0, 0x800800, 0x800, 0x800000};
+    for (int i = 0; i < 4; i++) {
+        uint32_t pos = key ^ flips[i];
+        float x = ox + CHUNK_WORLD * (((pos & 4095) + .5f) / 4096);
+        float z = oz + CHUNK_WORLD * ((((pos >> 12) & 4095) + .5f) / 4096);
+        bool clear = true;
+        for (int j = 0; j < s->rock_count; ++j) {
+            const Rock *r = &s->rocks[j];
+            float dx = x - r->x, dz = z - r->z;
+            float margin = (r->inv_width > 0 ? 3.6f : r->w) + .85f;
+            if (dx * dx + dz * dz < margin * margin) clear = false;
+        }
+        for (int j = 0; j < s->tree_count; ++j) {
+            float dx = x - s->tree_x[j], dz = z - s->tree_z[j];
+            if (dx * dx + dz * dz < 2.25f) clear = false;
+        }
+        if (!clear) continue;
+        if (i) {
+            WorldSample a = world_sample(x, z);
+            if (a.height < 0 || lane_reserved(x, z, a)) continue;
+            habitat = habitat_at(x, z, a);
+            if (formations_clear(x, z) && habitat != OASIS) continue;
+        }
+        int kind = resident(habitat, (key / 100) % 10000, mix_hash(s->cx, s->cz, 133));
+        if (kind >= 0) remember_animal(x, z, kind, (key & 255) / 40.f);
+        return;
+    }
+}
+
 /* The cabin sits just off the hardpack. Its pullout is always on the
  * centreline, even on a banked bend. */
 static int props(Chunk *s, int n, float ox, float oz, int level) {
@@ -429,6 +495,8 @@ static int props(Chunk *s, int n, float ox, float oz, int level) {
     }
     /* Match nearby trees across detail boundaries. Only thin the distant
      * stand. Keep collision and animal data exclusively on the finest grid. */
+    uint32_t animal_key = 0;
+    unsigned home = 0;
     int span = 1 << level;
     int limit = level == 0 ? 7 : level == 1 ? 5 : 2;
     for (int jz = 0; jz < span; jz++)
@@ -439,39 +507,29 @@ static int props(Chunk *s, int n, float ox, float oz, int level) {
                 float z = oz + CHUNK_WORLD * (jz + (((key >> 12) & 4095) + .5f) / 4096);
                 WorldSample a = world_sample(x, z);
                 float y = a.height;
-                if (surface_ice(a)) continue;
+                bool ice = surface_ice(a);
+                bool candidate = !level && !i && y >= 0 && occupied_tile(key, x, z);
+                if (y < 0 || (ice && !candidate)) continue;
                 bool palm = biome_world() == BIOME_REDROCK && y < 8 && (key % 3) &&
                             palm_bank(x, z) && (key % 3 == 1 || !world_spring_bank(x, z));
-                float near_z = 24 + 300 * roundf((z - 24) / 300);
-                float near_x = world_trail(near_z).x - 11;
-                if ((fabsf(z - world_ford_z(z)) < 10 && x >= world_trail(z).x - 2 &&
-                     x <= world_river_x(z) + 65) ||
-                    world_reserved(x, z) || (!palm && formations_clear(x, z)) ||
-                    world_crawl_clear(x, z) || a.trail > 0 || (palm ? y < 0 : y < .7f) ||
-                    (fabsf(x - near_x) < 4 && fabsf(z - near_z) < 4))
-                    continue;
+                if (lane_reserved(x, z, a)) continue;
+                unsigned habitat = candidate ? habitat_at(x, z, a) : 0;
+                /* The viaduct reserves its whole basin against static props.
+                 * Allow wildlife only on the exposed beaches beyond the deck. */
+                bool reserved = !palm && formations_clear(x, z);
+                if (candidate && (!reserved || habitat == OASIS)) {
+                    home = habitat;
+                    animal_key = key;
+                    /* Preserve High Country rock and tree slots outside the old range. */
+                    if (y > 1 && (biome_world() == BIOME_FROST || y < 195)) continue;
+                }
+                if (ice || (!palm && y < .7f) || reserved) continue;
                 GroundPlane plane = terrain_plane(x, z, level);
                 if (level) {
                     a.height = y = plane.y;
                     if (y < 0) continue;
                 }
-                int placed_animal = 0;
-                if (i == 0 && level == 0 && y > 1.f && (biome_world() == BIOME_FROST || y < 195)) {
-                    int kind = species_roll(key);
-                    /* Extra canyon animals only fill rolls that were already empty. */
-                    if (kind < 0 && world_canyon(x, z) > .5f && (key % 5) == 0) {
-                        static const int extra[] = {BIGHORN_RAM, ALPINE_GOAT, GREAT_BLUE_HERON,
-                                                    SONGBIRD,    RED_FOX,     MEADOW_RABBIT};
-                        kind = extra[(key >> 8) % 6];
-                    }
-                    if (kind >= 0) {
-                        remember_animal(x, z, kind, (key & 255) / 40.f);
-                        placed_animal = 1;
-                    }
-                }
-                if (placed_animal) {
-                    continue;
-                } else if ((palm || wooded(a, key)) && fabsf(x - nearest_trail(x, z).x) > 5) {
+                if ((palm || wooded(a, key)) && fabsf(x - nearest_trail(x, z).x) > 5) {
                     int start = n;
                     float h = 4.3f + (key >> 24) * .024f;
                     if (level < 2) canopy_shade(x, z, h, level);
@@ -540,7 +598,9 @@ static int props(Chunk *s, int n, float ox, float oz, int level) {
                     n = add_rock(scratch, n, x, base, z, w, h, key);
                 }
             }
-    return garden_mesh(s, n, ox, oz, level);
+    n = garden_mesh(s, n, ox, oz, level);
+    if (home) place_resident(s, ox, oz, animal_key, home);
+    return n;
 }
 static Point sample(float x, float z, int level) {
     WorldSample a = world_ground_sample(x, z);
@@ -1149,6 +1209,10 @@ void world_wildlife_step(float dt, float speed) {
                 d2 = 1;
             }
             float rate = (3.3f + grade * 1.7f) / sqrtf(d2);
+            if (species[a->kind].form == FORM_TURTLE)
+                rate *= .18f;
+            else if (species[a->kind].center > 0 && species[a->kind].center < .2f)
+                rate *= .55f;
             vx = dx * rate;
             vz = dz * rate;
         } else if (!alarm && d2 > 34.f * 34.f && (a->x != a->home_x || a->z != a->home_z)) {
@@ -1168,7 +1232,7 @@ void world_wildlife_step(float dt, float speed) {
             continue;
         }
         float x = a->x + a->vx * dt, z = a->z + a->vz * dt;
-        if (!world_animal_flying(a->kind) && world_height(x, z) < .6f) {
+        if (!world_animal_flying(a->kind) && world_height(x, z) < 0) {
             a->vx = 0;
             a->vz = 0;
             continue;
@@ -1177,6 +1241,19 @@ void world_wildlife_step(float dt, float speed) {
         a->z = z;
         a->stride += dt * sqrtf(motion) * 1.25f;
     }
+}
+
+static bool hops(int k) {
+    enum Body f = species[k].form;
+    return f == FORM_RABBIT || f == FORM_JACK || f == FORM_SNOWHARE || f == FORM_JUMPER ||
+           f == FORM_FROG;
+}
+static float roaming_radius(int k) {
+    if (world_animal_flying(k)) return 2.8f;
+    if (hops(k)) return species[k].form == FORM_FROG ? .55f : 1.f;
+    if (species[k].form == FORM_TURTLE) return .31f;
+    if (species[k].center < .33f || species[k].form == FORM_MARMOT) return .45f;
+    return 2.1f;
 }
 
 /* An animal follows a small arc around its home tile. Pose and camera
@@ -1190,20 +1267,27 @@ static float animal_world(const Animal *a, float time, float *x, float *y, float
         *y = world_height(*x, *z) + a->fall.lift;
         return a->fall.face;
     }
-    float r = bird ? 2.8f : k == MARMOT ? .45f : k == MEADOW_RABBIT ? 1.f : 2.1f;
+    float r = roaming_radius(k);
     if (a->immunity > 0) r *= 1.f - a->immunity / 1.5f;
     float heading = a->phase + time * (bird ? .89f : .32f);
     *x = a->x + r * sinf(heading);
     *z = a->z + r * cosf(heading);
     *y = world_height(*x, *z);
-    if (bird)
-        *y += (1.f - a->immunity / 1.5f) * ((k == SONGBIRD           ? 4.4f
-                                             : k == GREAT_BLUE_HERON ? 5.3f
-                                             : k == NIGHT_OWL        ? 6.5f
-                                                                     : 8.f) +
-                                            .43f * sinf(1.7f * time + a->phase));
-    else if (k == MEADOW_RABBIT)
-        *y += .149f * fabsf(sinf(time * species[k].pace + a->phase));
+    if (bird) {
+        float altitude = k == GREAT_BLUE_HERON            ? 5.3f
+                         : k == NIGHT_OWL                 ? 6.5f
+                         : species[k].form == FORM_RAPTOR ? 8.f
+                                                          : 4.4f;
+        *y += (1.f - a->immunity / 1.5f) * (altitude + .43f * sinf(1.7f * time + a->phase));
+    } else {
+        /* A bank-side animal can turn beside the water without sinking into it. */
+        if (*y < 0) {
+            *x = a->x;
+            *z = a->z;
+            *y = world_height(*x, *z);
+        }
+        if (hops(k)) *y += .149f * fabsf(sinf(time * species[k].pace + a->phase));
+    }
     if (a->vx * a->vx + a->vz * a->vz > .04f) {
         float arc = r * (bird ? .89f : .32f);
         return atan2f(a->vx + arc * cosf(heading), a->vz - arc * sinf(heading));
@@ -1531,8 +1615,30 @@ const char *world_animal_rarity(int kind) {
 int world_animal_count(void) {
     return ANIMAL_KINDS;
 }
+int world_field_list(int climate, uint8_t ids[ANIMAL_KINDS]) {
+    unsigned mask = habitat_mask(climate);
+    int count = 0;
+    /* First matching habitat determines the shelf. A visitor's discoveries
+     * retain their global numbers, even if the host changes climate. */
+    for (unsigned h = 1; h <= LAKE; h <<= 1) {
+        if (!(mask & h)) continue;
+        for (int k = 0; k < ANIMAL_KINDS; ++k) {
+            unsigned homes = species[k].habitats & mask;
+            if (k != BIGFOOT && (homes & -homes) == h) ids[count++] = k;
+        }
+    }
+    ids[count++] = BIGFOOT;
+    return count;
+}
+const char *world_habitat_hint(int kind, int climate, int index) {
+    if ((unsigned)kind >= ANIMAL_KINDS || kind == BIGFOOT || index < 0) return "";
+    unsigned h = species[kind].habitats & habitat_mask(climate);
+    while (h && index--)
+        h &= h - 1;
+    return habitat_name(h & -h);
+}
 bool world_animal_flying(int kind) {
-    return kind == SONGBIRD || kind == NIGHT_OWL || kind == BALD_EAGLE || kind == GREAT_BLUE_HERON;
+    return species[species_id(kind)].center == 0;
 }
 bool world_animal_rare(int kind) {
     return wariness(species_id(kind)) >= WILD_RARE;
@@ -1540,8 +1646,16 @@ bool world_animal_rare(int kind) {
 bool world_animal_secret(int kind) {
     return wariness(species_id(kind)) == WILD_LEGENDARY;
 }
-static int guide_model(Vtx *v, int cap, int kind, float time, float x, float y, float z, float facing,
-                       bool hidden) {
+/* A snake needs a lower sight line than a bull moose. Derive the
+ * centred height from the same anatomical target used for photography. */
+float world_field_focus(int kind) {
+    const Species *a = &species[species_id(kind)];
+    if (!a->center) return 1.35f;
+    return fminf(1.35f, fmaxf(.75f, .29f + .94f * a->center * a->zoom / a->size));
+}
+int world_field_model(Vtx *v, int cap, int kind, float time, float x, float y, float z, float facing,
+                      int climate, bool hidden) {
+    if (hidden && world_animal_secret(kind)) return 0;
     const int sides = 16;
     if (cap < ANIMAL_CAP + sides * 21) return 0;
     kind = species_id(kind);
@@ -1549,31 +1663,41 @@ static int guide_model(Vtx *v, int cap, int kind, float time, float x, float y, 
     z -= origin_z;
     float lift = world_animal_flying(kind) ? 1.45f : 0.f;
     int n = animal_mesh(v, kind, .4f, time, x, y + lift, z, facing, true, true, hidden);
-    /* Stepped turf base and a compact contact shadow under the feet. */
+    /* The pedestal follows the book being viewed, even in a guest save. */
+    Color top = {.32f, .425f, .275f}, edge = {.37f, .455f, .26f}, lower = {.315f, .231f, .154f};
+    if (climate == BIOME_REDROCK) {
+        top = (Color){.83f, .58f, .33f};
+        edge = (Color){.83f, .41f, .21f};
+        lower = (Color){.51f, .226f, .153f};
+    } else if (climate == BIOME_FROST) {
+        top = (Color){.72f, .82f, .89f};
+        edge = (Color){.44f, .642f, .78f};
+        lower = (Color){.29f, .384f, .51f};
+    }
+    Color contact = shade(top, .54f);
     for (int i = 0; i < sides; i++) {
         float a = i * .39269908f, b = a + .39269908f;
         float ax = cosf(a), az = sinf(a), bx = cosf(b), bz = sinf(b);
         float light = .82f + .13f * ax + .03f * (i % 2);
         n = mesh_tri(v, n, cap, x, y + .012f, z, x + ax * .83f, y + .012f, z + az * .83f, x + bx * .83f,
-                     y + .012f, z + bz * .83f, .18f, .24f, .19f, 1);
+                     y + .012f, z + bz * .83f, contact.r, contact.g, contact.b, 1);
         n = mesh_quad(v, n, cap, x + ax * .83f, y + .012f, z + az * .83f, x + bx * .83f, y + .012f,
-                      z + bz * .83f, x + bx * 1.57f, y, z + bz * 1.57f, x + ax * 1.57f, y,
-                      z + az * 1.57f, .32f, .425f, .275f, 1);
-        n = mesh_quad(v, n, cap, x + ax * 1.57f, y, z + az * 1.57f, x + bx * 1.57f, y, z + bz * 1.57f,
-                      x + bx * 1.61f, y - .091f, z + bz * 1.61f, x + ax * 1.61f, y - .091f,
-                      z + az * 1.61f, .37f * light, .455f * light, .26f * light, 1);
-        n = mesh_quad(v, n, cap, x + ax * 1.61f, y - .091f, z + az * 1.61f, x + bx * 1.61f, y - .091f,
-                      z + bz * 1.61f, x + bx * 1.48f, y - .286f, z + bz * 1.48f, x + ax * 1.48f,
-                      y - .286f, z + az * 1.48f, .315f * light, .231f * light, .154f * light, 1);
+                      z + bz * .83f, x + bx * 1.79f, y, z + bz * 1.79f, x + ax * 1.79f, y,
+                      z + az * 1.79f, top.r, top.g, top.b, 1);
+        n = mesh_quad(v, n, cap, x + ax * 1.79f, y, z + az * 1.79f, x + bx * 1.79f, y, z + bz * 1.79f,
+                      x + bx * 1.83f, y - .091f, z + bz * 1.83f, x + ax * 1.83f, y - .091f,
+                      z + az * 1.83f, edge.r * light, edge.g * light, edge.b * light, 1);
+        n = mesh_quad(v, n, cap, x + ax * 1.83f, y - .091f, z + az * 1.83f, x + bx * 1.83f, y - .091f,
+                      z + bz * 1.83f, x + bx * 1.70f, y - .286f, z + bz * 1.70f, x + ax * 1.70f,
+                      y - .286f, z + az * 1.70f, lower.r * light, lower.g * light, lower.b * light, 1);
     }
     return n;
 }
 int world_gallery(Vtx *v, int cap, int kind, float time, float x, float y, float z, float facing) {
-    return guide_model(v, cap, kind, time, x, y, z, facing, false);
+    return world_field_model(v, cap, kind, time, x, y, z, facing, biome_world(), false);
 }
 int world_mystery(Vtx *v, int cap, int kind, float time, float x, float y, float z, float facing) {
-    if (world_animal_secret(kind)) return 0;
-    return guide_model(v, cap, kind, time, x, y, z, facing, true);
+    return world_field_model(v, cap, kind, time, x, y, z, facing, biome_world(), true);
 }
 
 /* Work in the renderer's local coordinates. Test the actual submitted

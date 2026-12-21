@@ -12,6 +12,7 @@
 #include <assert.h>
 #include "model.h"
 #include "world.h"
+#include "habitat.h"
 
 enum { N_CASES = 3 };
 enum { CREEP, LOW, HIGH, REV, N_MODES };
@@ -53,6 +54,13 @@ bool world_spring_bank(float x, float z) {
     (void)x;
     (void)z;
     return false;
+}
+/* This test supplies its own dry, flat terrain instead of terrain.c. */
+unsigned habitat_at(float x, float z, WorldSample a) {
+    (void)x;
+    (void)z;
+    (void)a;
+    return MEADOW;
 }
 float world_river_x(float z) {
     (void)z;

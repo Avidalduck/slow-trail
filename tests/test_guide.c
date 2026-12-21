@@ -7,6 +7,50 @@
 #include <stdio.h>
 #include <string.h>
 #include <unistd.h>
+#include <sys/stat.h>
+/* Construct the 136-byte 8.0 layout byte by byte. It uses the same
+ * little-endian format on the host and on 3DS. */
+static void old_guide(void) {
+    unsigned char data[136] = {'S', 'T', 'G', '1'};
+    for (unsigned i = 0; i < 32; i++) {
+        data[4 + 4 * i] = i + 1;
+        data[6 + 4 * i] = i + 2;
+        data[7 + 4 * i] = 3;
+    }
+    uint32_t h = 2166136261u;
+    for (unsigned i = 0; i < 132; i++)
+        h = (h ^ data[i]) * 16777619u;
+    for (unsigned i = 0; i < 4; i++)
+        data[132 + i] = h >> (8 * i);
+    FILE *f = fopen("legacy", "wb");
+    assert(f && fwrite(data, 1, sizeof data, f) == sizeof data && !fclose(f));
+    Guide g, reread;
+    assert(guide_load("legacy", &g));
+    for (int k = 0; k < 16; k++) {
+        assert(g.entry[k].photos == k + 1);
+        assert(g.entry[k].closest_cm == 770 + k);
+    }
+    for (int k = 16; k < ANIMAL_KINDS; k++)
+        assert(!g.entry[k].photos && !g.entry[k].closest_cm);
+    /* An interrupted first migration cannot cost the original guide. */
+    assert(!mkdir("legacy.tmp", 0700));
+    assert(!guide_record("legacy", &g, POLAR_BEAR, 21.4f));
+    assert(!rmdir("legacy.tmp") && guide_load("legacy", &reread) && !memcmp(&g, &reread, sizeof g));
+    assert(guide_record("legacy", &g, POLAR_BEAR, 21.4f));
+    assert(guide_load("legacy", &reread) && !memcmp(&g, &reread, sizeof g));
+    assert(reread.entry[POLAR_BEAR].photos == 1 && reread.entry[POLAR_BEAR].closest_cm == 2140);
+    assert(reread.entry[BIGFOOT].photos == 12 && reread.entry[GREAT_BLUE_HERON].photos == 16);
+    unsigned char bytes[136];
+    f = fopen("legacy.bak", "rb");
+    assert(f && fread(bytes, 1, sizeof bytes, f) == sizeof bytes && fgetc(f) == EOF && !fclose(f));
+    assert(!memcmp(bytes, data, sizeof data));
+    assert(!truncate("legacy", 135) && guide_load("legacy", &reread));
+    assert(!reread.entry[POLAR_BEAR].photos && reread.entry[ALPINE_GOAT].photos == 5);
+    assert(guide_record("legacy", &reread, HAIRY_SCORPION, 7));
+    assert(guide_load("legacy", &g) && g.entry[HAIRY_SCORPION].photos == 1);
+    assert(!unlink("legacy") && !unlink("legacy.bak"));
+}
+
 static void group_photo(void) {
     Guide book = {0}, loaded = {0};
     PhotoFrame group = {.count = 3, .animals = 4, .primary = BULL_ELK};
@@ -42,6 +86,7 @@ static void group_photo(void) {
 int main(void) {
     char path[] = "/tmp/trail-guide-XXXXXX";
     assert(mkdtemp(path) && !chdir(path));
+    old_guide();
     group_photo();
     char pic[64];
     assert(!photo_path("missing", pic, sizeof pic));

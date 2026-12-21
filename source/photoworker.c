@@ -10,7 +10,7 @@
 
 enum { STRIPE = 16, ROW = PHOTO_W * 3 };
 _Static_assert(PHOTO_H % STRIPE == 0, "Whole BMP stripes");
-_Static_assert(ANIMAL_KINDS <= 31, "Photo species field is 32 bits");
+_Static_assert((int)ANIMAL_KINDS <= PHOTO_SPECIES, "Extend photo tags for new species");
 typedef struct {
     const WorldFiles *files;
     PhotoResult result;
@@ -46,10 +46,10 @@ static void write_photo(void *arg) {
     snprintf(temp, sizeof temp, "%s.tmp", path);
     FILE *file = fopen(temp, "wb");
     if (!file) return;
-    uint32_t species = r->frame.truck_view ? PHOTO_TRUCK : 0;
+    PhotoTags tags = {.truck = r->frame.truck_view};
     for (int k = 0; k < ANIMAL_KINDS; ++k)
-        if (r->frame.number[k]) species |= 1u << k;
-    bool ok = photo_header(file, species) && write_pixels(file, s) && !fflush(file) && !ferror(file) &&
+        if (r->frame.number[k]) photo_add(&tags, k);
+    bool ok = photo_header(file, &tags) && write_pixels(file, s) && !fflush(file) && !ferror(file) &&
               !fsync(fileno(file));
     /* A partial file is never a roll entry. Recheck before publishing
      * because libctru's rename can remove an existing destination. */

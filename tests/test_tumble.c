@@ -4,10 +4,7 @@
 #include <stdio.h>
 
 static Animal *place(int kind) {
-    float r = world_animal_flying(kind) ? 2.8f
-              : kind == MARMOT          ? .45f
-              : kind == MEADOW_RABBIT   ? 1.f
-                                        : 2.1f;
+    float r = roaming_radius(kind);
     herd_count = 1;
     herd[0] = (Animal){.kind = kind, .z = -r, .home_z = -r};
     return herd;

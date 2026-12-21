@@ -3,7 +3,7 @@
 #include "save.h"
 #include "world.h"
 #include "rally.h"
-#include "wildlife.h"
+#include "../source/world.c"
 #include <assert.h>
 #include <math.h>
 #include <stdio.h>
@@ -101,35 +101,35 @@ static void cabins(void) {
     assert(!strcmp(world_animal_name(MOOSE), "moose"));
     assert(!strcmp(world_animal_name(RACCOON), "raccoon"));
     assert(!strcmp(world_animal_name(GREAT_BLUE_HERON), "heron"));
-    assert(world_animal_count() == 16);
+    assert(world_animal_count() == 128);
     world_free();
 }
 static void wildlife(void) {
-    /* Sweep a whole roll cycle, including the independent occupancy test. */
+    /* The location roll is independent of the local species lottery. */
     unsigned count[ANIMAL_KINDS] = {0}, total = 0;
     for (unsigned n = 0; n < 1000000; n++) {
-        int k = species_roll(n);
-        if (k < 0) continue;
-        assert(k < ANIMAL_KINDS);
+        if (!occupied_tile(n, 0, 0)) continue;
+        int k = resident(MEADOW, (n / 100) % 10000, n / 100);
+        assert(k >= 0 && k < ANIMAL_KINDS && (species[k].habitats & MEADOW));
         count[k]++;
         total++;
     }
     assert(total == 220000 && count[BIGFOOT] * 10000 == total);
-    int birds = 0, peak_mesh = 0;
+    int fliers = 0, peak_mesh = 0;
     static Vtx hidden[MODEL_CAP + 1];
     for (int k = 0; k < ANIMAL_KINDS; k++) {
-        assert(count[k] && (k == BIGFOOT || count[k] > count[BIGFOOT]));
+        if ((species[k].habitats & MEADOW) && k != BIGFOOT) assert(count[k] > count[BIGFOOT]);
         assert(*world_animal_note(k) && *world_animal_fact(k) && *world_animal_rarity(k));
         assert(world_animal_secret(k) == (k == BIGFOOT));
-        if (world_animal_flying(k)) birds++;
+        if (world_animal_flying(k)) fliers++;
         assert(startle_range(k, 0) == startle_range(k, .5f));
         assert(startle_range(k, 0) < startle_range(k, 8));
         assert(startle_range(k, 18) == startle_range(k, -18));
         assert(startle_range(k, 18) < PHOTO_RANGE);
         for (int j = 0; j < ANIMAL_KINDS; j++) {
-            if (count[k] > count[j]) assert(wariness(k) <= wariness(j));
+
             if (wariness(k) >= wariness(j)) continue;
-            assert(count[k] > count[j]);
+            if (count[k] && count[j]) assert(count[k] > count[j]);
             assert(startle_range(k, 0) < startle_range(j, 0));
             assert(startle_range(k, 18) < startle_range(j, 18));
         }
@@ -165,7 +165,7 @@ static void wildlife(void) {
             assert(shades > 20);
         }
     }
-    assert(birds == 4);
+    assert(fliers == 40);
     assert(world_gallery(model, 100, 0, 0, 0, 0, 0, 0) == 0);
     assert(world_gallery(model, MODEL_CAP, -1, 0, 0, 0, 0, 0) ==
            world_gallery(hidden, MODEL_CAP, VALLEY_DEER, 0, 0, 0, 0, 0));
@@ -195,8 +195,31 @@ static void wildlife(void) {
     world_warm(x, z);
     assert(!world_spot_animal(x, y, z, 0, 0, 1, 0, &kind) || kind != BIGFOOT);
     world_free();
-    printf("16 wildlife meshes, 15 silhouettes, 1 secret, peak %d vertices, rarity and escape passed\n",
-           peak_mesh);
+    printf(
+        "128 wildlife meshes, 127 silhouettes, 1 secret, peak %d vertices, rarity and escape passed\n",
+        peak_mesh);
+}
+/* Freeze the original photography fixtures independently of the distribution.
+ * Coordinates and phases are the relevant seed 71 encounter positions from
+ * version 8.0. Real spawn, framing and guide coverage run in test_ranges. */
+static void camera_subjects(float z) {
+    herd_count = 0;
+    if (z == 0 || z == 30) {
+        remember_animal(28.6871338f, -17.3382568f, VALLEY_DEER, 3.825f);
+        remember_animal(33.1182861f, -4.63439941f, VALLEY_DEER, 2.075f);
+        remember_animal(9.81628418f, .08972168f, VALLEY_DEER, 3);
+        remember_animal(20.0848389f, 12.7716064f, BULL_ELK, 2.7f);
+        if (z == 30) remember_animal(22.3883057f, 71.4678955f, MEADOW_RABBIT, 5.625f);
+    } else if (z == 234) {
+        remember_animal(-54.5635986f, 244.341431f, MEADOW_RABBIT, 5.1f);
+        remember_animal(-42.991333f, 253.386841f, MEADOW_RABBIT, .9f);
+    } else if (z == 408) {
+        remember_animal(-29.6466064f, 419.060669f, MARMOT, 2.4f);
+        remember_animal(-41.2371826f, 427.131958f, VALLEY_DEER, .075f);
+        remember_animal(-21.9781494f, 434.591675f, RED_FOX, 3.55f);
+    } else if (z == 173) {
+        remember_animal(25.4205322f, 174.6698f, BALD_EAGLE, .725f);
+    }
 }
 /* Match the actual 3DS view direction and draw order. Tests force the
  * same world pose at each lens setting to isolate the field of view. */
@@ -204,6 +227,7 @@ static PhotoFrame viewfinder(float z, float yaw, float pitch, float zoom, bool p
     float x = world_trail(z).x, y = world_height(x, z) + 1.82f;
     float fx = sinf(yaw), fz = cosf(yaw), cp = cosf(pitch);
     world_warm(x, z);
+    camera_subjects(z);
     world_draw(x, z, fx, fz, 1800, 1, inspect);
     if (peer) {
         Truck truck = {0};
@@ -259,6 +283,7 @@ static void photography(void) {
     /* Above the left shoulder, outside a horizontal-only frustum. */
     float x = 23.2f, z = 173.f, pitch = 1.3962634f;
     world_warm(x, z);
+    camera_subjects(z);
     world_draw(x, z, 0, 1, 1800, 1.9f, inspect);
     PhotoFrame overhead =
         world_photo_frame(x, world_height(x, z) + 1.8f, z, 0, sinf(pitch), cosf(pitch), 1.9f, 1);

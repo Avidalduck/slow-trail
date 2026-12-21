@@ -33,8 +33,8 @@ bool parts_load(const char *path, uint8_t *bits);
 bool parts_save(const char *path, uint8_t *bits);
 
 /* Per-handheld collection survives guest sessions and solo save upgrades.
- * Slot numbers are stable. Leave room for additional species. */
-#define GUIDE_SLOTS 32
+ * Slot numbers are stable. All 128 IDs are in use as of Wildlife 9.1. */
+#define GUIDE_SLOTS 128
 typedef struct {
     uint16_t photos, closest_cm;
 } Entry;

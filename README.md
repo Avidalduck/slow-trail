@@ -6,7 +6,19 @@ An off-road game for New Nintendo 3DS, New Nintendo 3DS XL and New Nintendo 2DS 
 
 Back up `/3ds/slowtrail/` on the SD card before updating. Extract `Slow-Trail.zip` and merge its `3ds` folder into the card root. Open `/3ds/slow-trail/slow-trail.3dsx` through the Homebrew Launcher. [PLAY.txt](PLAY.txt) includes the full control list, rescue instructions and save locations.
 
-**Updating to High Country 9.0** — Install the new 3DSX on every handheld. Look for **High Country / 9.0** at startup. Saved seeds, photos and progress stay in place. Expect new terrain around your old location. Back up the entire save directory before upgrading or downgrading.
+**Updating to Wildlife 9.1** — Install the new 3DSX on every handheld and check for **Wildlife / 9.1** at startup. Existing seeds, checkpoints, photos and discoveries carry over. This build preserves the High Country 9.0 terrain. Older saves may see the landscape change around the truck. The guide expands on the first successful wildlife photo. Keep your pre-update backup if you might go back to an older build.
+
+### Find wildlife
+
+Each world has 45 regular species and one concealed entry. There are 127 distinct animals across 17 habitats, plus the same secret in all three worlds. Six species range across Pine Valley and Frost Ridge. Pine Valley and Redrock Canyon share two. The desert and snow regions share no regular species.
+
+| World | Places to try |
+|---|---|
+| Pine Valley | Look for brown eastern cottontails among wildflowers and gray mountain cottontails in lodgepole stands. Follow a riverbank to find a beaver. |
+| Redrock Canyon | Search the dunes for desert hairy scorpions and sidewinders. Watch for bark scorpions in slot canyons. Vermilion flycatchers appear only on oasis shores. |
+| Frost Ridge | Find reindeer and snowshoe hares among firs or out on snowfields. Mountain goats live on Rime ridge. Look for polar bears on the ice and trumpeter swans on high frozen lakes. |
+
+Press **Start → Up** for the guide. Match its habitat hints to the region shown on **Map +** at the truck. Browse four pages using L/R and choose an entry with the D-pad or a tap. Turn the model with the Circle Pad and zoom with ZL/ZR. Press **X** to see another world's list using the current save's discoveries, including photos from convoy visits. **Start → L** in solo play switches saves.
 
 ### Choose a world
 
@@ -117,7 +129,7 @@ Wildlife has a size-dependent contact volume. Speed relative to the truck contro
 
 ### Local wireless for two to four
 
-Install **9.0 on every console** and enable local wireless. Guests use the host’s terrain type and seed. Earlier builds cannot join this room. Each system needs a copy of the game.
+Install **9.1 on every console** and enable local wireless. Guests use the host’s terrain type and seed. Version 9.0 shares the same wireless protocol but will show different wildlife. Earlier builds cannot join. Each system needs a copy of the game.
 
 1. On one system press **Start then Y** to host as P1. Each of the other systems presses **Start then R** to join. Join scans once for the first compatible open room. Retry if the scan misses it. Start with one host nearby.
 2. Check the player count in the top strip of the dashboard. Match the truck paint to the numbered map markers. P1 is orange, P2 blue, P3 green and P4 purple. A driver keeps their number if someone else leaves. The host sets the clock and can rest at a cabin with B held and a tap of A.
@@ -148,7 +160,7 @@ The data directory is `/3ds/slowtrail/` without the hyphen. Existing Alpine auto
 | `guide.bin` | Species discoveries, counts and closest distances across checkpoints within this world. |
 | `pic01.bmp` through `pic9999.bmp` | 400 × 240 photos captured before the shutter overlay. |
 
-The viewer reads standard 24-bit BMPs saved by the game. New shots store `STP1` and a little-endian 32-bit species mask between the 54-byte header and the pixels. Existing 54-byte headers still work. The roll reads at most 32 rows per frame so local play can keep exchanging packets. A page uses up to 2.25 MiB of texture memory, released on close.
+The guide reads both the 136-byte `STG1` and 520-byte `STG2` layouts. Slots 0–15 keep their original identities. The viewer reads standard 24-bit BMPs saved by the game. New shots store `STP2`, four 32-bit species words and a separate truck flag in the gap before the pixels. The pixel offset is 78 bytes. Legacy `STP1` tags and untagged BMPs with a 54-byte header still work. The roll reads at most 32 rows per frame so local play can keep exchanging packets. A page uses up to 2.25 MiB of texture memory, released on close.
 
 In **Start → Saves**, choose a slot with Up/Down or a tap. Press A to save, repeating A to replace an occupied slot. Press X twice to load or B to cancel. Save the current trip in another slot first to keep it. Loading writes the old trip to the autosave, which normal driving will replace. The truck resumes parked with its position, heading, distance, terrain seed, camps, time, gear range, drag brake and lights. Checkpoints without a world tag use their owning slot’s terrain type. Gear, badges and the field guide stay with the selected world. A checkpoint from a different host seed or world type opens as a guest map. Save its position to a manual checkpoint before leaving. Your original seed, truck position and expedition stay in the world's autosave. The game verifies temporary save records before rotating the previous valid copy to `.bak`. Loading checks the backup if the primary record fails validation.
 
@@ -165,7 +177,7 @@ python3 tests/test_package.py
 python3 tools/package.py
 ```
 
-The last step produces `build/Slow-Trail.zip`. The package tests check the linked image, section bounds, icon, deterministic ZIP bytes and rejection of damaged builds. The project budgets are 512 KiB for the image and 288 KiB for the ZIP. The 9.0 ZIP allowance includes the new terrain code and updated guide. The executable size limit is unchanged.
+The last step produces `build/Slow-Trail.zip`. The package tests check the linked image, section bounds, icon, deterministic ZIP bytes and rejection of damaged builds. The project budgets are 512 KiB for the image and 288 KiB for the ZIP, including the expanded species catalog and play guide. They are conservative release targets. Change them in `tools/package.py` if the distribution format changes.
 
 For host-only work use a native C11 compiler with POSIX threads and GNU Make. The gameplay, streaming, terrain, protocol and save tests have no SDK dependency. The additional mock UDS test uses the real SDK headers when DEVKITPRO is set. After `make test`, run `build-tests/normal/test_uds --long` for 150 simulated minutes with packet loss, mixed frame rates and two sequence wraps. The sanitizer target needs GCC or Clang with AddressSanitizer and UndefinedBehaviorSanitizer. Run on Linux. Windows users can run these checks under WSL.
 
@@ -198,13 +210,13 @@ docker run --rm --platform linux/amd64 -v "$PWD:/work" -w /work \
 
 - Seven nested grids hold at most 252 tiles on New hardware. The finest mesh has 1.5 m spacing. The renderer shifts the origin near the driver. It switches four child tiles together, checks neighbouring groups near the edge of each grid and stitches fine edges to the adjacent coarse mesh. It keeps nearby detail when the outer grid falls behind. Terrain shading, including slope, sky exposure and canopy shade, is calculated as tiles arrive. Fog reaches 1.8 km. The older-system fallback uses six layers and 900 m fog. Stereo is off. The top view is 400 × 240 and the dashboard is 320 × 240.
 - A full day/night cycle takes 900 seconds of active driving. The host's clock stops in menus and Camera. Each driver's headlights follow body pitch and roll and illuminate mesh vertices out to 42 m before fog. All four drivers can light the same ground. Overlapping beams use the strongest contribution at each vertex to preserve surface colour. There are no cast shadows.
-- The guide starts with 15 silhouettes and one secret. Browse with L/R, the D-pad or a tap. ZR enlarges the model and ZL shrinks it. Each discovery reveals a colour model, rarity, field note, count and best distance. Wildlife reacts locally even while framing a shot. The four rarity tiers startle at 3, 6, 10 and 17 m at walking pace or slower. At 13 m/s and above the radii reach 7, 12, 19 and 26 m. The legendary species occupies one of 10,000 eligible placement rolls. Reloading a chunk reuses the seed.
+- The first candidate on each 15 m tile gets a single occupancy roll, with the existing canyon bonus. A separate seeded draw weights common, uncommon and rare residents 12, 5 and 2 within the local habitat. The map and guide use the same boundaries. New wildlife on high ridges can move to an open spot in the same tile to preserve climbable rocks. Each discovery reveals a colour model, rarity, field note, count and best distance. Wildlife reacts locally even while framing a shot. The four rarity tiers startle at 3, 6, 10 and 17 m at walking pace or slower. At 13 m/s and above the radii reach 7, 12, 19 and 26 m. The legendary species occupies one of 10,000 eligible placement rolls. Reloading a chunk reuses the seed.
 - The camera zooms from 1× to 4×. Recognition covers 1.6–30 m at 1× and reaches 46 m with zoom. The lower screen counts visible animals within the lens and range. Rocks, trees, terrain, buildings, other animals and any of the other trucks can block a shot. Each saved frame credits each qualifying species once, using the nearest individual. The shutter closes briefly and the review highlights new entries in gold.
 - The launcher icon is original pixel art. The runtime generates the scenery, vehicles, wildlife and sound. The paired horn and mechanical shutter use 17 KiB of sample data synthesised on startup. The game continues silently when NDSP audio is unavailable.
 
 ### Wireless behaviour
 
-Local play uses libctru UDS. The room version is 8 to prevent different terrain generations sharing a session. The beacon supplies the full seed and a room ID with the host climate in its top two bits. In protocol v6 each guest sends a 92-byte pose to P1. The host broadcasts one 380-byte frame containing all four slots, sample ages, per-guest expedition credits and a checksum. At a steady 15 Hz this is 9,840 bytes/s of game data across a full room, before radio overhead or immediate updates. The host relays guest sequences intact so a repeated frame cannot keep a silent truck moving. This costs an extra hop between guests. UDS node IDs stay stable across holes in the roster. Each join also gets a new session ID. A replacement cannot inherit the previous occupant's winch, cargo or badges. Checksums and range checks catch damaged packets. The room does not authenticate player identities.
+Local play uses libctru UDS. The room version is 9 to prevent different terrain generations sharing a session. The beacon supplies the full seed and a room ID with the host climate in its top two bits. In protocol v6 each guest sends a 92-byte pose to P1. The host broadcasts one 380-byte frame containing all four slots, sample ages, per-guest expedition credits and a checksum. At a steady 15 Hz this is 9,840 bytes/s of game data across a full room, before radio overhead or immediate updates. The host relays guest sequences intact so a repeated frame cannot keep a silent truck moving. This costs an extra hop between guests. UDS node IDs stay stable across holes in the roster. Each join also gets a new session ID. A replacement cannot inherit the previous occupant's winch, cargo or badges. Checksums and range checks catch damaged packets. The room does not authenticate player identities.
 
 While finishes are active, an optional 40-byte update carries join IDs and selected colours at most once per 0.8 seconds per sender, with three final updates after removal. The host relays finishes. They cannot update physics, extend a connection or unlock gear.
 
@@ -241,8 +253,9 @@ Contact and towing stop when a sample is more than 250 ms old. A truck disappear
 | `test_fleet` | Four-truck impacts and pileups, different radio delays, two concurrent cables, competing rescuers and rejoining |
 | `test_rally` | Simultaneous cabin jumps, repeat resets, staggered and simultaneous arrivals, obstacles and missing targets |
 | `test_convoy` | 60 paired collision and clearance checks, peer wheels, 36 boulder rescues, river towing and release |
+| `test_ranges` | Regional rosters, rarity, field guide paging, seeded homes, habitat boundaries and camera recognition for all three worlds |
 | `test_game` | Streaming, mesh bounds, wildlife movement, silhouettes, multi-animal photos, zoom, cropping and occlusion |
-| `test_guide` | Batch discoveries, distance records, photo numbering, write failures, backups and the 15-minute clock |
+| `test_guide` | 8.0 and 9.0 guide migration, batch discoveries, distance records, photo numbering, write failures, backups and the 15-minute clock |
 | `test_photos` | Directory scanning, gaps, previous and current BMP layouts, colour and orientation, page wrap, early close and damaged files |
 | `test_profiles` | Clean install, previous saves, backups, blocked media, all nine checkpoints, separate collections, seed collisions and 192 starts |
 | `test_autosave` | Delayed writer, overlapping requests, map changes and retry, guest isolation, ordered backups and thread fallback |
@@ -254,7 +267,7 @@ Contact and towing stop when a sample is more than 250 ms old. A truck disappear
 
 ## Handheld acceptance run
 
-1. Back up the SD save directories. Launch 9.0 from Homebrew on New 3DS and New 2DS XL with fresh and existing saves. On a fresh card create all three worlds, drive, take a photo and use Start then L between them. Relaunch, check the three positions and open the separate albums and checkpoints. Verify an earlier drive resumes in Pine Valley. Use Start then Select to check the session peak, longest stage, slowest autosave, GPU time, command buffer usage, triangles, tiles and free linear memory. Compare solo to a full room in the same spot.
+1. Back up the SD save directories. Launch 9.1 from Homebrew on New 3DS and New 2DS XL with fresh and existing saves. On a fresh card create all three worlds, drive, take a photo and use Start then L between them. Relaunch, check the three positions and open the separate albums and checkpoints. Verify an earlier drive resumes in Pine Valley. Use Start then Select to check the session peak, longest stage, slowest autosave, GPU time, command buffer usage, triangles, tiles and free linear memory. Compare solo to a full room in the same spot.
 2. Try Join without a host. Host one room and add guests one at a time until all show 4/4. Compare markers, truck colours, shared sky and landmarks. Have P1 rest at a cabin while P4 browses photos. Compare clocks after closing the roll. Confirm the clock stops while P1 pauses. Watch each truck steer, reverse, crawl over a rock and toggle lights.
 3. Try a push, a glancing impact and two rescues simultaneously, including a guest pulling a guest. Compete for one target. Brake, pause, reset and tap Meet during separate pulls. Verify releases. Choose different trucks with Meet, then send everyone to Home at once. Check there are four distinct parking spots. In Redrock Canyon, roll a truck near the arch and tap Reset. Press X together by Red Steps. Verify all four trucks remain in the canyon, separated and upright. Save and resume there.
 4. Separate by more than 125 m. Check the map, horn and Meet. Disconnect P2 mid-tow. Check that P3 and P4 can still play. Rejoin, check for stale cables or badges, then close the host. Verify each solo save. Save a guest checkpoint, leave, load it and check settings and field guide after restarting.

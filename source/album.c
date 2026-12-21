@@ -10,7 +10,7 @@ typedef struct {
     C3D_Tex tex;
     bool allocated, tagged;
     int state;
-    uint32_t species;
+    PhotoTags tags;
 } Picture;
 typedef struct {
     const char *directory;
@@ -108,7 +108,7 @@ static void stream_page(void) {
         C3D_TexFlush(&pic->tex);
         pic->state = READY;
         pic->tagged = roll->read.tagged;
-        pic->species = roll->read.species;
+        pic->tags = roll->read.tags;
         roll->loading = -1;
     }
 }
@@ -174,10 +174,9 @@ static void caption(const Picture *pic, char *out, size_t len) {
     }
     int n = 0;
     for (int i = 0; i < ANIMAL_KINDS; ++i) {
-        if (!(pic->species & (1u << i))) continue;
+        if (!photo_has(&pic->tags, i)) continue;
         if (n == 3) {
-            snprintf(out + strlen(out), len - strlen(out), "   +%d",
-                     __builtin_popcount(pic->species & ~PHOTO_TRUCK) - n);
+            snprintf(out + strlen(out), len - strlen(out), "   +%d", photo_count(&pic->tags) - n);
             break;
         }
         size_t used = strlen(out);
@@ -185,8 +184,7 @@ static void caption(const Picture *pic, char *out, size_t len) {
         ++n;
     }
     if (!n)
-        snprintf(out, len, "%s    /    pic%02d.bmp",
-                 pic->species & PHOTO_TRUCK ? "Truck photo" : "Landscape", id);
+        snprintf(out, len, "%s    /    pic%02d.bmp", pic->tags.truck ? "Truck photo" : "Landscape", id);
 }
 
 void album_draw(C3D_RenderTarget *top, C3D_RenderTarget *bottom) {

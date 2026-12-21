@@ -1,4 +1,4 @@
-SLOW TRAIL   /   HIGH COUNTRY 9.0
+SLOW TRAIL   /   WILDLIFE 9.1
 New Nintendo 3DS, New Nintendo 3DS XL and New Nintendo 2DS XL
 
 INSTALL OR UPDATE
@@ -6,9 +6,11 @@ Back up /3ds/slowtrail/ on your SD card before updating. Extract the ZIP
 and merge its 3ds folder into the card root. Check that this file exists.
     /3ds/slow-trail/slow-trail.3dsx
 Open Slow Trail in the Homebrew Launcher. For local play, install
-9.0 on every system. The host shares both world type and seed.
-The 9.0 QR always installs this version. Use a new QR for a new release.
-Restarting the game only opens the copy already on the SD card.
+9.1 on every system. The host shares both world type and seed.
+Check for WILDLIFE / 9.1 at startup. The master QR follows new builds.
+Version-specific codes, including the 9.0 QR, keep their original build.
+Your old guide updates on the next wildlife photo. Restore your backup
+before downgrading. Earlier releases cannot read the expanded guide.
 
 CHOOSE A WORLD
 Up / Down, L / R or a tap selects a world. Press A or tap the gold
@@ -173,7 +175,7 @@ Your local tracks are temporary and do not alter the next crossing.
 Wide rock slabs sit off the main trails. Crawl over them in low.
 
 LOCAL WIRELESS
-1. Enable local wireless. Install version 9.0 on every system.
+1. Enable local wireless. Install version 9.1 on every system.
 2. One driver presses Start then Y to host. Up to three others press
    Start then R to join. You can also tap Local, then Host or Join.
    Join tries the first compatible open room. Retry if needed.
@@ -228,19 +230,42 @@ creep up or stop and zoom. A shutter click and closing curtains mark
 the shot. Last Photo highlights new discoveries in gold. Aim or zoom
 to return to the live count. Landscapes save too.
 
-Start then D-pad Up opens the field guide. Browse with L/R, the D-pad
-or a tap. ZL/ZR zoom the model. Press B to go back. Look for 15
-silhouettes and one secret. A photo reveals each visible species in
-range, its model, rarity and field note. Two of the same species in
-one frame count as one photo. The closest animal sets the distance.
+FIELD GUIDE
+Press Start then D-pad Up. Each world has 45 animals to identify plus
+one secret. The guide shows a silhouette and the habitats to search.
+Tap Map + while driving to check the habitat under your truck.
+
+  L / R            Previous / next page
+  D-pad or tap     Select a silhouette
+  Circle Pad       Turn the model left or right
+  ZL / ZR          Zoom out or in
+  X                Browse another world's list in this save
+  B                Back
+
+Try a short photo hunt in each world.
+  Pine Valley      Find a brown cottontail in Wildflowers, then look for
+                   the gray mountain cottontail on Granite ridge.
+  Redrock Canyon   Watch the sand flats for scorpions. Search the oasis
+                   shore for a vermilion flycatcher.
+  Frost Ridge      Look for snowshoe hares among the firs. Head uphill
+                   to Rime ridge for mountain goats or onto blue ice
+                   to spot a polar bear.
+
+One shot can reveal several species, including their colours, rarity,
+field notes and closest distances. Two of the same species in one
+frame count as one photo. The closer one sets the distance record.
+The guide belongs to the open save, even when visiting another host.
+To check a different save, return to the world picker with Start then L
+in solo play. Old discoveries stay visible under their new ranges.
 
 CAMERA ROLL
 Press X in Camera, or press Start then D-pad Right while driving.
 Tap a thumbnail to see the original on the top screen. L/R or D-pad
 Left/Right browse across pages. Hold ZR to zoom in or ZL to zoom out.
 Move the Circle Pad to pan. A toggles between 2x and fit. B returns.
-New photos show the species recorded in the shot. Earlier pictures
-show the filename. Each driver sees their own SD card photos.
+Tagged photos, including those from 8.0 and 9.0, list the species in
+the shot. Untagged pictures show the filename. Each driver sees their
+own SD card photos.
 Time stays in sync. If the host opens the roll, time pauses for all.
 
 SAVE A TRIP

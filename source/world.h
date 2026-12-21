@@ -39,24 +39,15 @@ float world_photo_range(float cx, float cy, float cz, float fx, float fy, float 
                         int *kind);
 int world_spot_animal(float cx, float cy, float cz, float fx, float fy, float fz, float time, int *kind);
 enum AnimalKind {
-    VALLEY_DEER,
-    MEADOW_RABBIT,
-    SONGBIRD,
-    RED_FOX,
-    ALPINE_GOAT,
-    BULL_ELK,
-    NIGHT_OWL,
-    TRAIL_BEAR,
-    MARMOT,
-    LYNX,
-    BALD_EAGLE,
-    BIGFOOT,
-    BIGHORN_RAM,
-    MOOSE,
-    RACCOON,
-    GREAT_BLUE_HERON,
+#define ANIMAL(id, ...) id,
+#include "species.def"
+#undef ANIMAL
     ANIMAL_KINDS
 };
+_Static_assert(ANIMAL_KINDS <= UINT8_MAX, "Animal and guide indices must fit in a byte");
+/* Ordered by local habitat with the concealed entry last. Return global IDs. */
+int world_field_list(int climate, uint8_t ids[ANIMAL_KINDS]);
+const char *world_habitat_hint(int kind, int climate, int index);
 /* One shutter counts each species once. Keep the number of individuals
  * and closest range per species, with the central subject selected first. */
 typedef struct {
@@ -82,6 +73,9 @@ bool world_animal_secret(int kind);
 bool world_animal_rare(int kind);
 /* Posed creature for the field guide. Vertices are relative to the streaming origin.
  * facing uses the drive frame: 0 looks along +Z, forward is (sin facing, cos facing). */
+float world_field_focus(int kind);
+int world_field_model(Vtx *v, int cap, int kind, float time, float x, float y, float z, float facing,
+                      int climate, bool hidden);
 int world_gallery(Vtx *v, int cap, int kind, float time, float x, float y, float z, float facing);
 int world_mystery(Vtx *v, int cap, int kind, float time, float x, float y, float z, float facing);
 int world_nearest_tree(float x, float z, float max_dist, float *out_x, float *out_z);

@@ -13,7 +13,9 @@ BINS := test_shared test_expedition_drive test_weather test_landmarks test_trip 
 BINS += test_rally test_fleet test_mesas test_talus test_lines test_survey test_atlas test_mud test_ruts test_grounding test_parts
 BINS += test_massif test_naos test_marble test_autosave test_profiles
 BINS += test_format
-BINS += test_tumble
+BINS += test_tumble test_ranges
+$(OUT)/test_ranges: $(WORLD)
+$(OUT)/test_ranges $(OUT)/test_game: EXCLUDE := source/world.c
 $(OUT)/test_tumble: $(WORLD)
 $(OUT)/test_tumble: EXCLUDE := source/world.c
 $(OUT)/test_format: source/format.c
@@ -72,6 +74,6 @@ $(OUT)/test_net: $(NET)
 $(OUT)/test_uds: $(NET) source/net.c tests/mock/3ds.h
 $(OUT)/test_uds: EXCLUDE := source/net.c
 $(OUT)/test_uds: FLAGS += -Itests/mock -isystem "$(DEVKITPRO)/libctru/include"
-$(OUT)/%: tests/%.c $(wildcard source/*.h) tests/Makefile
+$(OUT)/%: tests/%.c $(wildcard source/*.h) source/species.def tests/Makefile
 	@mkdir -p $(OUT)
 	$(HOST_CC) $(FLAGS) $(filter-out $(EXCLUDE),$(filter %.c,$^)) -lm -o $@
