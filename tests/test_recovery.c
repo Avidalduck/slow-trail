@@ -205,7 +205,50 @@ static void repeated_ledge(void) {
     biome_set(-1);
 }
 
+/* This pocket has opposing rock faces. Ordinary recovery can stand
+ * upright in it. The optional second press must find a usable way out. */
+static void pocket(void) {
+    biome_set(BIOME_REDROCK);
+    world_init(71, true);
+    Truck t = {.low = true, .drag = true};
+    world_warm(-337.92062f, 2189.45410f);
+    park(&t, -337.92062f, 2189.45410f, 6.12054873f);
+    for (int i = 0; i < 150; ++i) drive_step(&t, (Controls){.throttle = .70f}, 1.f / 30);
+    Truck before = t;
+    assert(!unstick_truck(&t, 0, NULL, NULL));
+    assert(right_truck(&t, 0, NULL, NULL));
+    assert(t.recovery_brake && t.x == before.x && t.z == before.z);
+    Truck parked = t;
+    assert(unstick_truck(&t, 0, NULL, NULL));
+    float delta = hypotf(t.x - parked.x, t.z - parked.z);
+    assert(delta > 1.9f && delta < 5.01f && fabsf(t.y - parked.y) <= 3);
+    assert(t.distance == before.distance && t.yaw == before.yaw && t.recovery_brake);
+    assert(!t.tipped && !t.airborne && !t.speed && !t.slide);
+    float best = 0;
+    for (int i = -1; i <= 1; i += 2) {
+        Truck drive = t;
+        for (int j = 0; j < 30; ++j)
+            drive_step(&drive, (Controls){.throttle = i * .7f}, 1.f / 60);
+        if (!drive.tipped && !drive.airborne)
+            best = fmaxf(best, hypotf(drive.x - t.x, drive.z - t.z));
+        assert(!unstick_truck(&drive, 0, NULL, NULL));
+    }
+    assert(best > .55f);
+    /* A convoy mate occupies the preferred escape. Don't stack the trucks. */
+    NetPose other = {.x = t.x, .z = t.z, .y = t.y, .yaw = t.yaw};
+    const NetPose *peers[NET_PLAYERS + 1] = {[2] = &other};
+    Truck convoy = parked;
+    if (unstick_truck(&convoy, 1, peers, NULL))
+        assert(hypotf(convoy.x - t.x, convoy.z - t.z) > 1.9f);
+    else
+        assert(!memcmp(&convoy, &parked, sizeof parked));
+    printf("Sandstone pocket, second X moved %.2f m, clear run %.2f m\n", delta, best);
+    world_free();
+    biome_set(-1);
+}
+
 int main(void) {
+    pocket();
     repeated_ledge();
     slopes();
     levels(BIOME_PINE);

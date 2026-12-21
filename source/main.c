@@ -99,6 +99,7 @@ static CabinMap cabins;
 static bool cabin_tab;
 static Trailhead guide_pin = {-1, 0};
 static char toast[96];
+static bool offer_unstick;
 static PhotoFrame snap, live;
 static bool snap_request;
 static float zoom = 1, guide_zoom = 1, guide_angle, shutter, review;
@@ -152,6 +153,7 @@ static float clampf(float x, float a, float b) {
     return fminf(b, fmaxf(a, x));
 }
 static void toast_set(const char *msg) {
+    offer_unstick = false;
     snprintf(toast, sizeof toast, "%s", msg);
     toast_t = 3.4f;
 }
@@ -376,6 +378,7 @@ static void remember_trail(void) {
 }
 
 static void reset_view(void) {
+    offer_unstick = false;
     album_close();
     ruts_clear();
     map_open = false;
@@ -547,7 +550,10 @@ static void return_to_cabin(const CabinRow *row) {
 static void reset_truck(void) {
     Site wreck;
     bool crawl = drive_modes.crawl;
-    if (!right_truck(&car, net_active() ? net_slot() : 0, contact, rescue_site(&wreck))) {
+    int self = net_active() ? net_slot() : 0;
+    bool move = offer_unstick && toast_t > 0 && car.recovery_brake && !car.tipped;
+    const Site *site = rescue_site(&wreck);
+    if (!(move ? unstick_truck(&car, self, contact, site) : right_truck(&car, self, contact, site))) {
         toast_set("No footing here. Try a tow or a camp.");
         return;
     }
@@ -556,7 +562,8 @@ static void reset_truck(void) {
     rescue_latched = false;
     trip.input &= ~ACTION_PULL;
     consumed_keys |= hidKeysHeld() & (KEY_A | KEY_B | KEY_Y);
-    toast_set("Back on the wheels.");
+    toast_set(move ? "Moved clear. Release pedals to drive." : "Upright. X again to move clear.");
+    offer_unstick = !move;
 }
 static void regroup(int target) {
     if (!contact[target]) {
@@ -1867,7 +1874,14 @@ static void render(float dt) {
             if ((below && viaduct_pier(px, pz)) ||
                 (court && naos_blocked(px - precinct.x, pz - north, precinct.key)) ||
                 ground > anchor + fmaxf(1.06f, slope) * d) {
-                float keep = fminf(length, fmaxf(2.9f, d - length / samples - .24f));
+                /* In a narrow notch even a 2.9 m boom can end inside the
+                 * wall. Stop before the last clear sample and trade the
+                 * lost horizontal distance for height above the cab. */
+                float keep = fminf(length, fmaxf(.65f, d - length / samples - .24f));
+                if (keep < 2.9f) {
+                    slope = fmaxf(slope, 4.9f / keep);
+                    ty = anchor;
+                }
                 cam_x = tx + dx * (keep / length);
                 cam_z = tz + dz * (keep / length);
                 length = keep;
@@ -2326,7 +2340,7 @@ static void loading(const char *stage) {
     C2D_DrawTriangle(150, 96, GOLD, 184, 49, GOLD, 220, 96, GOLD, .44f);
     C2D_DrawTriangle(186, 96, PAPER, 217, 61, PAPER, 251, 96, PAPER, .45f);
     label(0, 110, 400, .95f, PAPER, "SLOW TRAIL", true);
-    label(0, 149, 400, .48f, GOLD, "HIGH TORQUE   /   11.0", true);
+    label(0, 149, 400, .48f, GOLD, "HIGH TORQUE   /   11.1", true);
     C2D_TargetClear(target_bot, PAPER);
     C2D_SceneBegin(target_bot);
     label(0, 103, 320, .56f, INK, stage, true);

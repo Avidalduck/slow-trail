@@ -170,7 +170,7 @@ static void poster(int index, float t) {
                     rect(24 + i * 23 + (i >= 4 ? 12 : 0) + col * 4 - r, 23 + r * 5, 4, 5, near);
         }
     rect(19, 70, 16, 2, near);
-    label(42, 61, 183, .45f, near, "T O R Q U E    /    11.0", false);
+    label(42, 61, 183, .45f, near, "T O R Q U E    /    11.1", false);
 }
 
 static void stamp(int i, int y) {

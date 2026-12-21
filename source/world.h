@@ -26,6 +26,9 @@ float world_origin_z(void);
 float world_grid_height(int i, int j);
 bool world_mesh_ready(float x, float z);
 float world_mesh_height(float x, float z);
+/* Near ground and the actual solid stone faces above it. Does not include
+ * foliage, shadows, loose scree or the independent bridge deck. */
+float world_contact_height(float x, float z);
 typedef void (*Submit)(const Vtx *, int);
 /* Camera vector need not be normalized. Keep all six faces of a
  * terrain tile in view, including the ground behind a raised boom. */

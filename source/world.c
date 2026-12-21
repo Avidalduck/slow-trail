@@ -35,6 +35,7 @@ typedef struct {
 typedef struct {
     float x, z, base_y, w, h, inv_radius_sq;
     float inv_width, inv_depth, shear;
+    uint16_t start, end;
 } Rock;
 
 /* Offset and scale of the exposed shoulder on large rocks, in units of
@@ -48,6 +49,8 @@ typedef struct {
     Vtx *vbo;
     int n;
     uint16_t begin, end_ground;
+    /* Ranges before the stitching strip is prepended to the VBO. */
+    uint16_t slabs, slab_end, stones, stone_end;
     float base, top;
     float tree_x[TREE_MAX], tree_z[TREE_MAX];
     uint16_t first[TREE_MAX], end[TREE_MAX];
@@ -146,6 +149,7 @@ typedef struct {
 
 static int outcrop(Chunk *s, int n, float x, float y, float z, uint32_t key, int level,
                    GroundPlane plane) {
+    int start = n;
     float w = 1.68f + .14f * ((key >> 24) & 7);
     float depth = 1.62f + .13f * ((key >> 27) & 7);
     float shear = -.24f + .16f * (key >> 30);
@@ -203,6 +207,11 @@ static int outcrop(Chunk *s, int n, float x, float y, float z, uint32_t key, int
         c = shade(cap, .69f + .40f * light[i]);
         n = mesh_tri(scratch, n, SCRATCH_MAX, a->bx, a->by, a->bz, b->bx, b->by, b->bz, x, y + h, z, c.r,
                      c.g, c.b, 1);
+    }
+    if (!level) {
+        Rock *r = &s->rocks[s->rock_count - 1];
+        r->start = start;
+        r->end = n;
     }
     return n;
 }
@@ -604,6 +613,7 @@ static int props(Chunk *s, int n, float ox, float oz, int level) {
                     n = add_rock(scratch, n, x, base, z, w, h, key);
                 }
             }
+    s->stones = s->stone_end = n;
     n = garden_mesh(s, n, ox, oz, level);
     if (home) place_resident(s, ox, oz, animal_key, home);
     return n;
@@ -930,7 +940,9 @@ static void build(Chunk *s, int cx, int cz, int level) {
                 n = shoreline(n, a, c, c - 1);
             }
     }
+    s->slabs = n;
     n = blockfield(s, n, level);
+    s->slab_end = n;
     n = props(s, n, ox, oz, level);
     if (level == 0) {
         float ford = world_ford_z(oz);
@@ -1024,11 +1036,14 @@ float world_grid_height(int i, int j) {
     float step = CHUNK_WORLD / CHUNK_N;
     return world_ground_sample(i * step, j * step).height;
 }
+#include "footing.h"
+
 static void release(Chunk *s) {
     if (s->vbo) linearFree(s->vbo);
     memset(s, 0, sizeof(*s));
 }
 void world_free(void) {
+    footing.valid = false;
     formations_free();
     rendered = false;
     for (int i = 0; i < TILE_COUNT; i++)
@@ -1037,6 +1052,7 @@ void world_free(void) {
     life = NULL;
 }
 void world_init(uint32_t seed, bool is_new) {
+    footing.valid = false;
     herd_count = 0;
     g_seed = seed;
     terrain_seed(seed);
@@ -1142,6 +1158,7 @@ static void stream(float x, float z, int budget) {
     if (!pending && budget < TILE_COUNT && left[0] == 2 * (int)floorf(x / (2 * CHUNK_WORLD)) - 2 &&
         bottom[0] == 2 * (int)floorf(z / (2 * CHUNK_WORLD)) - 2)
         return;
+    footing.valid = false;
     pending = 0;
     for (int l = 0; l < levels; l++) {
         float span = CHUNK_WORLD * (1 << l);

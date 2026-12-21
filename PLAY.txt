@@ -1,4 +1,4 @@
-SLOW TRAIL   /   HIGH TORQUE 11.0
+SLOW TRAIL   /   HIGH TORQUE 11.1
 New Nintendo 3DS, New Nintendo 3DS XL and New Nintendo 2DS XL
 
 INSTALL OR UPDATE
@@ -6,8 +6,8 @@ Back up /3ds/slowtrail/ on your SD card before updating. Extract the ZIP
 and merge its 3ds folder into the card root. Check that this file exists.
     /3ds/slow-trail/slow-trail.3dsx
 Open Slow Trail in the Homebrew Launcher. For local play, install
-11.0 on every system. The host shares both world type and seed.
-Check for TORQUE / 11.0 at startup. The master QR follows new builds.
+11.1 on every system. The host shares both world type and seed.
+Check for TORQUE / 11.1 at startup. The master QR follows new builds.
 Version-specific codes, including the 9.0 QR, keep their original build.
 Old save in a new rock face? The game looks for a safe spot nearby
 when you load. Back up your saves before updating the terrain.
@@ -166,7 +166,8 @@ Release Y to unhook. Press X after a bad landing, or tap the reset
 panel if overturned. The truck keeps its heading. If a wall, another
 truck or an unstable slope blocks the wheels, it tries within 5 m on
 the same level. If nothing fits you stay put. Tap a camp to travel.
-Release the pedals, then drive away. A tow can move you too.
+If still wedged, leave the pedals up and press X again while prompted.
+The truck stays nearby and checks for room to drive out in low range.
 
 CANYONS, MARSH, AND CRATES
 Pin the third rock trail to find a gorge with three upgrade crates.
@@ -192,7 +193,7 @@ Your local tracks are temporary and do not alter the next crossing.
 Wide rock slabs sit off the main trails. Crawl over them in low.
 
 LOCAL WIRELESS
-1. Enable local wireless. Install version 11.0 on every system.
+1. Enable local wireless. Install version 11.1 on every system.
 2. One driver presses Start then Y to host. Up to three others press
    Start then R to join. You can also tap Local, then Host or Join.
    Join tries the first compatible open room. Retry if needed.

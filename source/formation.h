@@ -7,6 +7,7 @@ void formations_init(uint32_t seed);
 void formations_free(void);
 void formations_update(float x, float z);
 int formations_mesh(const Vtx **vertices);
+int formation_faces(const Vtx **vertices);
 bool formations_clear(float x, float z);
 bool under_viaduct(float x, float y, float z);
 bool viaduct_pier(float x, float z);

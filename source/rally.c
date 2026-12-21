@@ -82,6 +82,42 @@ bool right_truck(Truck *t, int self, const NetPose *peers[NET_PLAYERS + 1], cons
     return false;
 }
 
+/* The second X is an explicit request to leave a pocket. Test the exit
+ * on a copy so failed searches cannot move the truck or earn distance. */
+static bool can_leave(Truck t, int direction, bool below) {
+    float x = t.x, z = t.z;
+    t.low = true;
+    for (int i = 0; i < 15; ++i) {
+        if (drive_step(&t, (Controls){.throttle = .7f * direction}, 1.f / 30) == BLOCKED) return false;
+        if (t.tipped || site_blocked(t.x, t.z) || world_canyon_blocked(t.x, t.z)) return false;
+    }
+    float travel = (t.x - x) * sinf(t.yaw) + (t.z - z) * cosf(t.yaw);
+    return direction * travel > .55f && !t.airborne && under_viaduct(t.x, t.y, t.z) == below;
+}
+
+bool unstick_truck(Truck *t, int self, const NetPose *peers[NET_PLAYERS + 1], const Site *wreck) {
+    if (!t || !t->recovery_brake || t->tipped || self < 0 || self > NET_PLAYERS ||
+        !isfinite(t->x) || !isfinite(t->y) || !isfinite(t->z) || !isfinite(t->yaw))
+        return false;
+    bool below = under_viaduct(t->x, t->y, t->z);
+    float bed = recovery_floor(t->x, t->z, below);
+    /* First back up, then look to either side. Keep the same heading,
+     * height limits, peer clearance and bridge layer as ordinary recovery. */
+    static const int step[] = {0, 1, -1, 2, -2, 3, -3, 4};
+    for (float r = 2; r <= 5; r += 1.5f)
+        for (int i = 0; i < 8; ++i) {
+            float yaw = t->yaw + .78539816f * step[i];
+            float x = t->x - r * sinf(yaw), z = t->z - r * cosf(yaw);
+            Truck next = *t;
+            if (!try_right(&next, x, z, below, bed, self, peers, wreck) ||
+                fabsf(next.y - t->y) > 3) continue;
+            if (!can_leave(next, -1, below) && !can_leave(next, 1, below)) continue;
+            *t = next;
+            return true;
+        }
+    return false;
+}
+
 bool resume_stable(Truck *t, bool below) {
     float fx = sinf(t->yaw), fz = cosf(t->yaw);
     if ((!below && world_obstacle(t->x, t->z)) || formations_wall(t->x, t->z, t->y, fx, fz) ||

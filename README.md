@@ -6,10 +6,11 @@ An off-road game for New Nintendo 3DS, New Nintendo 3DS XL and New Nintendo 2DS 
 
 Back up `/3ds/slowtrail/` on the SD card before updating. Extract `Slow-Trail.zip` and merge its `3ds` folder into the card root. Open `/3ds/slow-trail/slow-trail.3dsx` through the Homebrew Launcher. [PLAY.txt](PLAY.txt) includes the full control list, rescue instructions and save locations.
 
-**High Torque 11.0** keeps existing saves and cabin discoveries. The terrain has changed, so install 11.0 on every system before a convoy. Look for **Torque / 11.0** at startup.
+**High Torque 11.1** keeps your saves, terrain and cabin discoveries from 11.0. Use 11.1 on every system for matching collision behavior. Look for **Torque / 11.1** at startup.
 
 ### Getting back out of a ravine
 
+- **Wedged between rocks?** Release both pedals and press **X** to settle the truck upright. Press **X** again while the prompt is visible to look for a nearby spot with room to drive away. The camera rises over the cab when a wall is too close behind you.
 - **Climb from a stop.** Press Down, tap Select and hold A. Crawl limits speed while keeping low-range torque available all the way up the slope. A little rollback no longer locks the brakes. Spinning wheels mean the truck needs more grip or a better line.
 - **Winch uphill.** Point the nose at a rock lip or a steep bank and hold Y. The cable can catch high ground ahead as well as trees. Keep holding Y over the crest. Release to detach, then aim again for the next pitch. You can still run into a vertical face or high-center the truck.
 - **Find a crossing.** Six new bridges per 3.6 km district link the gold pass to the valley road. Zoom in on a surveyed section of the map for the gold spans and turquoise exits. Below a bridge, follow either ramp to the paired amber posts, then turn back toward a bridge end to rejoin the track.
@@ -82,12 +83,12 @@ Each new stretch changes the bends, height and rock breaks. You can drive it in 
 | Expeditions | Tap Trips or press Start then Left. L/R change tabs, Up/Down choose a row, A confirms and B returns to driving. |
 | Hold on a hill | D-pad Right enables the drag brake (HOLD). Release the pedals to slow and hold where traction allows. Left selects FREE. |
 | Look around | L/R turn. The C Stick orbits the cab. Circle Pad down raises the camera and up lowers it by default. **Start → ZL** switches between inverted and normal Circle Pad Y across all three worlds. L + R returns to automatic follow. ZL zooms out, ZR in. |
-| Get unstuck | Press **X** or tap **Reset** when overturned. The truck goes upright at the same spot facing the same direction. Release both pedals, then drive away. Hold Y to winch to a tree or uphill rock, or to pull another truck. |
+| Get unstuck | Press **X** or tap **Reset** when overturned. The truck keeps its heading. Release the pedals and press **X** again while prompted to move clear of a rock pocket. Hold Y to winch to a tree or uphill rock, or to pull another truck. |
 | Take a photo | Tap **Camera**. **Y** switches between wildlife and a third-person view of your truck. Aim with either stick. Pan with L/R or D-pad Left/Right and centre with L + R. Zoom in with ZR or D-pad Up, out with ZL or D-pad Down. A shoots, B returns to driving. |
 | Review and save | Press Start, then Up for the field guide, Right for the camera roll, Down for checkpoints, Select for diagnostics or X to quit. |
 
 The master QR points to the current `slow-trail.3dsx` on GitHub. Scan it again on each system to install a new build. Relaunching uses the existing SD card copy.
-**On a ledge**, reset checks the current wheel positions first. If a wall, another truck or an unstable slope blocks the spot, it tries nearby footing within 5 m horizontally and 3 m vertically on the same bridge level. If that fails it leaves the truck where it is. Tap a camp only if you want to travel. Movement, a tow or a bump releases the temporary brake.
+**On a ledge**, reset checks the current wheel positions first. If a wall, another truck or an unstable slope blocks the spot, it tries nearby footing within 5 m horizontally and 3 m vertically on the same bridge level. A second press during the 3.4-second prompt checks spots 2, 3.5 or 5 m away, starting behind the truck. The game simulates a short drive in low range to check for an exit before it moves you. If no spot works you stay put. Tap a camp only if you want to travel. Movement, a tow or a bump releases the temporary brake.
 
 ### Rock trails
 
@@ -151,7 +152,7 @@ Wildlife has a size-dependent contact volume. Speed relative to the truck contro
 
 ### Local wireless for two to four
 
-Use **11.0** and enable local wireless. Guests use the host’s terrain type and seed. Older versions generate different mountains and cannot join. Each system needs a copy of the game.
+Use **11.1** and enable local wireless. Guests use the host’s terrain type and seed. Builds before 11.0 generate different mountains and cannot join. Each system needs a copy of the game.
 
 1. On one system press **Start then Y** to host as P1. Each of the other systems presses **Start then R** to join. Join scans once for the first compatible open room. Retry if the scan misses it. Start with one host nearby.
 2. Check the player count in the top strip of the dashboard. Match the truck paint to the numbered map markers. P1 is orange, P2 blue, P3 green and P4 purple. A driver keeps their number if someone else leaves. The host sets the clock and can rest at a cabin with B held and a tap of A.
@@ -232,7 +233,7 @@ docker run --rm --platform linux/amd64 -v "$PWD:/work" -w /work \
 
 ### Rendering, wildlife and sound
 
-- Wheel and chassis clearance use the same diagonal split as the rendered ground. The final check samples the steered tyre shoulders after pitch and roll, and lets suspension travel absorb the correction before moving the body. Mud still allows intentional tread sink. Camera culling accounts for each tile’s vertical extent and the full view direction, including steep downward views.
+- Wheel and chassis clearance use the same diagonal split as the rendered ground. A 10 m patch indexes nearby solid rock triangles in 1 m cells. Both bumpers and the central hitch check for ledges, looking 23 cm ahead in the direction of motion. A truck resting on the skid plate can settle onto its tyres and back out. The final check samples the steered tyre shoulders after pitch and roll, and lets suspension travel absorb the correction before moving the body. Mud still allows intentional tread sink. Camera culling accounts for each tile’s vertical extent and the full view direction, including steep downward views.
 - Seven nested grids hold at most 252 tiles on New hardware. The finest mesh has 1.5 m spacing. The renderer shifts the origin near the driver. It switches four child tiles together, checks neighbouring groups near the edge of each grid and stitches fine edges to the adjacent coarse mesh. It keeps nearby detail when the outer grid falls behind. Terrain shading, including slope, sky exposure and canopy shade, is calculated as tiles arrive. Fog reaches 1.8 km. The older-system fallback uses six layers and 900 m fog. Stereo is off. The top view is 400 × 240 and the dashboard is 320 × 240.
 - A full day/night cycle takes 900 seconds of active driving. The host's clock stops in menus and Camera. Each driver's headlights follow body pitch and roll and illuminate mesh vertices out to 42 m before fog. All four drivers can light the same ground. Overlapping beams use the strongest contribution at each vertex to preserve surface colour. There are no cast shadows.
 - The first candidate on each 15 m tile gets a single occupancy roll, with the existing canyon bonus. A separate seeded draw weights common, uncommon and rare residents 12, 5 and 2 within the local habitat. The map and guide use the same boundaries. New wildlife on high ridges can move to an open spot in the same tile to preserve climbable rocks. Each discovery reveals a colour model, rarity, field note, count and best distance. Wildlife reacts locally even while framing a shot. The four rarity tiers startle at 3, 6, 10 and 17 m at walking pace or slower. At 13 m/s and above the radii reach 7, 12, 19 and 26 m. The legendary species occupies one of 10,000 eligible placement rolls. Reloading a chunk reuses the seed.
@@ -254,7 +255,7 @@ Contact and towing stop when a sample is more than 250 ms old. A truck disappear
 | Suite | Coverage |
 | --- | --- |
 | `test_massif`, `test_naos`, `test_marble` | Facet and tyre contact, terrace foundations, seeded gateways, dual-level crossings, restores and convoy arrivals |
-| `test_mesas`, `test_talus`, `test_grounding` | Generated canyon access, slab profiles, tile seams, rendered tread support and hard landings while steering |
+| `test_mesas`, `test_talus`, `test_grounding` | Generated canyon access, slab profiles, tile seams, rendered tread support, hard landings while steering and three Redrock ledge approaches and reversals at 15, 30 and 60 Hz |
 | `test_crossings` | Graded approaches, bridge deck and underpass resets, both directions on every span and both exit ramps |
 | `test_lines`, `test_atlas` | Continuous drives from Home, alternate lines, pin-following, map scrolling and cache refresh at large coordinates |
 | `test_mud`, `test_ruts` | Wet-bank stalls, crawl recovery, momentum, tyre choice, tread paths, airborne spray, reversing and rebasing |
@@ -275,7 +276,7 @@ Contact and towing stop when a sample is more than 250 ms old. A truck disappear
 | `test_rocks` | Tire contact, seams, streaming, 72 valley and 12 alpine crossings |
 | `test_ride` | Loaded hill starts, uphill cable pulls, overhead camera coverage, 432 wheel crossings and 750 mid-rock restarts |
 | `test_drops` | Gravity, 4WD, cliff landings, drag brake, water, obstacle escape, rollover and X recovery |
-| `test_recovery` | Canyon rollovers, repeat resets, driving away and simultaneous four-player recovery across multiple seeds and canyons |
+| `test_recovery` | Canyon rollovers, repeat resets, escaping a rock pocket, driving away and simultaneous four-player recovery across multiple seeds and canyons |
 | `test_fleet` | Four-truck impacts and pileups, different radio delays, two concurrent cables, competing rescuers and rejoining |
 | `test_cabins` | Distance sorting, all 32 saved destinations, paging and partial pages, solo respawns in three worlds and four simultaneous arrivals |
 | `test_rally` | Simultaneous cabin jumps, repeat resets, staggered and simultaneous arrivals, obstacles and missing targets |
@@ -295,7 +296,7 @@ Contact and towing stop when a sample is more than 250 ms old. A truck disappear
 
 ## Handheld acceptance run
 
-1. Back up the SD save directories. Launch 11.0 from Homebrew on New 3DS and New 2DS XL with fresh and existing saves. On a fresh card create all three worlds, drive, take a photo and use Start then L between them. Relaunch, check the three positions and open the separate albums and checkpoints. Verify an earlier drive resumes in Pine Valley. Use Start then Select to check the session peak, longest stage, slowest autosave, GPU time, command buffer usage, triangles, tiles and free linear memory. Compare solo to a full room in the same spot.
+1. Back up the SD save directories. Launch 11.1 from Homebrew on New 3DS and New 2DS XL with fresh and existing saves. On a fresh card create all three worlds, drive, take a photo and use Start then L between them. Relaunch, check the three positions and open the separate albums and checkpoints. Verify an earlier drive resumes in Pine Valley. Use Start then Select to check the session peak, longest stage, slowest autosave, GPU time, command buffer usage, triangles, tiles and free linear memory. Compare solo to a full room in the same spot.
 2. Try Join without a host. Host one room and add guests one at a time until all show 4/4. Compare markers, truck colours, shared sky and landmarks. Have P1 rest at a cabin while P4 browses photos. Compare clocks after closing the roll. Confirm the clock stops while P1 pauses. Watch each truck steer, reverse, crawl over a rock and toggle lights.
 3. Try a push, a glancing impact and two rescues simultaneously, including a guest pulling a guest. Compete for one target. Brake, pause, reset and tap Meet during separate pulls. Verify releases. Choose different trucks with Meet, then send everyone to Home at once. Check there are four distinct parking spots. In Redrock Canyon, roll a truck near the arch and tap Reset. Press X together by Red Steps. Verify all four trucks remain in the canyon, separated and upright. Save and resume there.
 4. Separate by more than 125 m. Check the map, horn and Meet. Disconnect P2 mid-tow. Check that P3 and P4 can still play. Rejoin, check for stale cables or badges, then close the host. Verify each solo save. Save a guest checkpoint, leave, load it and check settings and field guide after restarting.

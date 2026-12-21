@@ -20,11 +20,17 @@ static int count, nearby, n;
 static uint32_t seed;
 static float last_x, last_z, ox, oz;
 static Vtx *mesh;
+static int first_face, end_face;
+int formation_faces(const Vtx **vertices) {
+    *vertices = mesh ? mesh + first_face : NULL;
+    return mesh ? end_face - first_face : 0;
+}
 
 void formations_init(uint32_t key) {
     seed = key;
     memset(blocks, 0, sizeof blocks);
     mesh = linearAlloc(CAP * sizeof *mesh);
+    first_face = end_face = 0;
     last_x = 1e18f;
     n = nearby = count = 0;
 }
@@ -532,9 +538,12 @@ void formations_update(float x, float z) {
             buttress(i, true);
         }
     }
-    for (int lod = 0; lod < 3; lod++)
+    first_face = n;
+    for (int lod = 0; lod < 3; lod++) {
         for (int i = 0; i < count; ++i)
             if (detail[i] == lod) n = massif_mesh(blocks + i, mesh, n, CAP, lod);
+        if (!lod) end_face = n;
+    }
     if (biome_world() == BIOME_FROST) {
         for (int a = -1; a <= 1; a += 2)
             for (int b = -1; b <= 1; b += 2)

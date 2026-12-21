@@ -108,6 +108,55 @@ static void drop(int fps) {
     assert(worst < .009f && grounded > fps && !t.tipped);
 }
 
+/* Drive into the sandstone ledges in seed 71. These are reachable starts,
+ * not teleports into solid rock. Test the approach as well as the escape. */
+static void ledge(float x, float z, float yaw, int frames, int fps) {
+    world_warm(x, z);
+    Truck t = {.low = true, .drag = true};
+    park(&t, x, z, yaw);
+    int blocked = 0;
+    float worst = 0;
+    int points[40], count = 0;
+    /* Locate both lower bumper edges before posing the model. */
+    Truck ref = {.x = world_origin_x(), .z = world_origin_z()};
+    int n = truck_model(mesh, &ref, false, false);
+    for (int i = 0; i < n; i++)
+        if (fabsf(fabsf(mesh[i].z) - 1.69f) < .001f && fabsf(mesh[i].y - .47f) < .001f) {
+            assert(count < 40);
+            points[count++] = i;
+        }
+    assert(count >= 4);
+    for (int i = 0; i < frames * fps / 30; ++i) {
+        blocked += drive_step(&t, (Controls){.throttle = .28f}, 1.f / fps) == BLOCKED;
+        world_update(t.x, t.z);
+        truck_model(mesh, &t, false, false);
+        for (int k = 0; k < count; ++k) {
+            Vtx p = mesh[points[k]];
+            float h = world_contact_height(p.x + world_origin_x(), p.z + world_origin_z());
+            worst = fmaxf(worst, h - p.y);
+        }
+    }
+    cx = t.x - world_origin_x();
+    cz = t.z - world_origin_z();
+    for (int i = 0; i < 4; ++i) gap[i] = 100;
+    world_draw(t.x, t.z - 8, 0, 1, 48, 0, compare);
+    float travel = hypotf(t.x - x, t.z - z);
+    x = t.x;
+    z = t.z;
+    int reject = 0;
+    for (int i = 0; i < fps * 2; ++i) {
+        reject += drive_step(&t, (Controls){.throttle = -.95f}, 1.f / fps) == BLOCKED;
+        world_update(t.x, t.z);
+    }
+    float back = (x - t.x) * sinf(yaw) + (z - t.z) * cosf(yaw);
+    printf("Redrock %.0f, %d Hz, bumper overlap %.2f mm, backed out %.2f m\n",
+           z, fps, 1000 * worst, back);
+    assert(blocked && travel > 1 && worst < .009f);
+    assert(!t.tipped && back > 1 && reject < fps / 2);
+    /* Check tread interiors against the submitted triangles independently. */
+    for (int i = 0; i < 4; i++) assert(gap[i] >= -.015f && gap[i] < 2);
+}
+
 int main(void) {
     world_init(71, true);
     calibrate();
@@ -122,7 +171,14 @@ int main(void) {
     for (int k = BIOME_PINE; k <= BIOME_FROST; ++k) {
         biome_set(k);
         world_init(71, true);
-        for (int fps = 15; fps <= 60; fps *= 2) drop(fps);
+        for (int fps = 15; fps <= 60; fps *= 2) {
+            drop(fps);
+            if (k == BIOME_REDROCK) {
+                ledge(-501.67780f, 1355.32068f, 1.88514471f, 150, fps);
+                ledge(-517.31396f, 1150.64978f, 3.80216336f, 150, fps);
+                ledge(-153.38257f, 470.69226f, 3.74820018f, 250, fps);
+            }
+        }
         world_free();
     }
     return 0;

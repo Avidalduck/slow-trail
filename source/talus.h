@@ -344,6 +344,7 @@ static int garden_mesh(Chunk *s, int n, float ox, float oz, int level) {
                 if (red && u - g.axis >= 56 && u - g.axis <= 94 && v < 2.2f + w + d * .36f) continue;
                 n = garden_block(s, n, level, red, pass ? CHIP : BOULDER, key, x, z, w, d, h);
             }
+    s->stone_end = n;
     return !level && s->blocks ? scree(s, n, g) : n;
 }
 

@@ -204,14 +204,39 @@ static float penetration(const Truck *t, const Pose *p, float a, float b, float 
     float side = a * p->cr - y * p->sr;
     float x = t->x + side * p->fz + forward * p->fx;
     float z = t->z - side * p->fx + forward * p->fz;
-    return world_mesh_height(x, z) - (t->y + TRUCK_PIVOT + a * p->sr + y * p->cr);
+    return world_contact_height(x, z) - (t->y + TRUCK_PIVOT + a * p->sr + y * p->cr);
 }
 
-void drive_ground(Truck *t) {
+static Pose pose(const Truck *t) {
+    return (Pose){sinf(t->yaw), cosf(t->yaw), cosf(t->pitch), sinf(t->pitch),
+                  cosf(t->roll), sinf(t->roll)};
+}
+
+typedef struct {
+    float depth, side, end;
+} Stop;
+static void touch(Stop *hit, const Truck *t, const Pose *p, float a, float b, float c) {
+    float d = penetration(t, p, a, b, c);
+    if (d > hit->depth) *hit = (Stop){d, a, c};
+}
+
+/* Include the centre hitch and the space between bumper corners. */
+static Stop bumpers(const Truck *t, const Pose *p, float direction) {
+    Stop hit = {0};
+    for (int j = -1; j <= 1; j += 2) {
+        if (j * direction < 0) continue;
+        for (int i = -2; i <= 2; ++i)
+            touch(&hit, t, p, .455f * i, .47f, 1.69f * j);
+        touch(&hit, t, p, 0, .533f, 1.836f * j);
+    }
+    return hit;
+}
+
+static void ground_pose(Truck *t, float dt) {
     if (!world_mesh_ready(t->x, t->z)) return;
-    Pose p = {sinf(t->yaw), cosf(t->yaw), cosf(t->pitch), sinf(t->pitch),
-              cosf(t->roll), sinf(t->roll)};
-    float correction = 0, radius = tyre_radius(t->kit);
+    Pose p = pose(t);
+    Stop hit = bumpers(t, &p, 0);
+    float tread[4], radius = tyre_radius(t->kit);
     float sa = sinf(-.46f * t->steer), ca = cosf(-.46f * t->steer);
     for (int i = 0; i < 4; i++) {
         float s = i < 2 ? sa : 0, c = i < 2 ? ca : 1;
@@ -221,7 +246,7 @@ void drive_ground(Truck *t) {
         for (int pass = 0; pass < 2; pass++) {
             float a = start_a, b = start_b;
             float y = .4f - lift_height(t->kit) - t->spring[i];
-            float depth = 0;
+            float depth = -100;
             for (int j = 0; j < 10; j++) {
                 for (int edge = -1; edge <= 1; edge += 2) {
                     float x = left[i] + c * edge * .165f + s * b;
@@ -233,9 +258,10 @@ void drive_ground(Truck *t) {
                 a = next;
             }
             depth -= t->sink[i];
+            tread[i] = depth;
             if (depth < .006f) break;
             if (pass || axis < .5f || t->spring[i] <= -BUMP || t->tipped) {
-                correction = fmaxf(correction, depth);
+                if (depth > hit.depth) hit = (Stop){depth, left[i], nose[i]};
                 break;
             }
             float travel = fminf(t->spring[i] + BUMP, depth / axis);
@@ -245,16 +271,38 @@ void drive_ground(Truck *t) {
     }
     for (int i = -1; i <= 1; i++)
         for (int j = -1; j <= 1; j++) {
-            correction = fmaxf(correction, penetration(t, &p, .66f * i, .35f, 1.42f * j));
-            correction = fmaxf(correction, penetration(t, &p, .82f * i, .54f, 1.54f * j));
-            if (t->tipped)
-                correction = fmaxf(correction, penetration(t, &p, .82f * i, 1.85f, 1.45f * j));
+            touch(&hit, t, &p, .66f * i, .35f, 1.42f * j);
+            touch(&hit, t, &p, .82f * i, .54f, 1.54f * j);
+            if (t->tipped) touch(&hit, t, &p, .82f * i, 1.85f, 1.45f * j);
         }
-    if (correction > .008f) {
-        t->y += correction;
+    if (dt && !t->floating && t->grip < .16f && t->heave <= 0 &&
+        (fabsf(t->speed) < 1.f || t->airtime > .2f)) {
+        /* A shoulder or bumper can land between the four spring rays.
+         * Return the reaction to the body at that point so the free end
+         * settles. Only a seated tyre can deliver drive. */
+        for (int i = 0; i < 4; i++) {
+            if (tread[i] < hit.depth - .010f || (!t->projection[i] && tread[i] < 0)) continue;
+            float prev = t->load[i];
+            t->load[i] = fmaxf(prev, limit(1 - t->spring[i] * (74 / G), t->low ? .75f : .22f, 1.35f));
+            t->grip += .25f * (t->load[i] - prev);
+        }
+        if (hit.depth > 0 || (t->airborne && t->grip > 0)) {
+            t->airborne = false;
+            t->airtime = 0;
+            t->grip = limit(t->grip, .12f, 1);
+            t->pitch_v += dt * (G * hit.end / 1.28f - 4 * t->pitch_v);
+            t->roll_v += dt * (G * hit.side / .78f - 4 * t->roll_v);
+        }
+    }
+    if (hit.depth > .008f) {
+        t->y += hit.depth;
         float vertical = t->grade * t->speed + t->bank * t->slide;
         t->heave = fmaxf(t->heave, fminf(0, vertical));
     }
+}
+
+void drive_ground(Truck *t) {
+    ground_pose(t, 0);
 }
 
 static void suspension(Truck *t, float dt, float accel, float yaw_rate) {
@@ -438,15 +486,19 @@ static void suspension(Truck *t, float dt, float accel, float yaw_rate) {
             t->airborne = false;
             t->airtime = 0;
             if (t->grip < .12f) {
+                /* On a slab higher than the wheel diameter, the soil plane
+                 * below it misses much of the load. Keep a crawl reaction
+                 * at the tyres that are still on the slab. */
+                float preload = t->low && s.rock > tyre * 2 ? .75f : .22f;
                 for (int i = 0; i < 4; i++)
-                    if (seated & (1u << i)) t->load[i] = fmaxf(t->load[i], .22f);
+                    if (seated & (1u << i)) t->load[i] = fmaxf(t->load[i], preload);
                 t->grip = .12f;
             }
         }
         t->heave = fmaxf(t->heave, fminf(0, t->grade * t->speed + t->bank * t->slide));
     }
     rotate_body(t, dt);
-    drive_ground(t);
+    ground_pose(t, dt);
     if ((!t->airborne && (fabsf(t->bank) * height > 1.174f || fabsf(s.pitch) > 1.08f)) ||
         fabsf(t->roll) > 1.26f || fabsf(t->pitch) > 1.43f ||
         (impact > 7 && (fabsf(t->roll - s.roll) > .85f || fabsf(t->pitch - s.pitch) > 1.02f))) {
@@ -734,7 +786,7 @@ static void reel_to_anchor(Truck *t, float dt) {
 }
 
 static DriveResult step(Truck *t, Controls pad, float dt) {
-    float x = t->x, z = t->z, old = t->speed, turn = 0;
+    float x = t->x, z = t->z, old = t->speed, turn = 0, yaw = t->yaw;
     t->steer = approach(t->steer, limit(pad.steer, -1, 1), dt * 5);
     /* Give the driver a stable moment to choose a line even with drag
      * off. A pedal, cable or push immediately returns control to physics. */
@@ -786,7 +838,28 @@ static DriveResult step(Truck *t, Controls pad, float dt) {
     }
     if (formations_block(t->x, t->z, t->y, bumper) && !formations_block(x, z, t->y, bumper))
         result = BLOCKED;
+    if (!t->tipped && world_mesh_ready(x, z)) {
+        float dx = t->x - x, dz = t->z - z;
+        float run = sqrtf(dx * dx + dz * dz);
+        if (run > 0) {
+            Pose p = pose(t);
+            float direction = dx * p.fx + dz * p.fz;
+            float depth = bumpers(t, &p, direction).depth;
+            /* Look a fraction of a tyre ahead along the proposed motion.
+             * Stop at a cliff before the vertical solver can hoist the
+             * nose. A turn away or a retreat has its own clearance. */
+            float tx = t->x, tz = t->z;
+            t->x += dx * (.23f / run);
+            t->z += dz * (.23f / run);
+            float ahead = bumpers(t, &p, direction).depth;
+            t->x = tx;
+            t->z = tz;
+            if (depth > .11f + 1.55f * run || (ahead > .45f + 1.55f * run && ahead > depth + .58f))
+                result = BLOCKED;
+        }
+    }
     if (result == BLOCKED) {
+        t->yaw = yaw;
         t->x = x;
         t->z = z;
         t->speed = t->slide = 0;

@@ -18,7 +18,7 @@ APP_ICON := $(TOPDIR)/art/icon.png
 include $(DEVKITARM)/3ds_rules
 
 APP_TITLE		:=	Slow Trail
-APP_DESCRIPTION	:=	High Torque 11.0 - four-player convoy
+APP_DESCRIPTION	:=	High Torque 11.1 - four-player convoy
 APP_AUTHOR		:=	Slow Trail
 
 TARGET		:=	slow-trail
@@ -31,7 +31,8 @@ GFXBUILD	:=	$(BUILD)
 
 ARCH	:=	-march=armv6k -mtune=mpcore -mfloat-abi=hard -mtp=soft
 
-CFLAGS	:=	-g -Wall -Wextra -Os -mword-relocations \
+CFLAGS	:=	-g -Wall -Wextra -Oz -flto=auto -fno-math-errno \
+			-fno-inline-functions-called-once -mword-relocations \
 			-ffunction-sections \
 			$(ARCH)
 
