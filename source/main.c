@@ -9,6 +9,7 @@
 #include <math.h>
 
 #include "world.h"
+#include "fractures.h"
 #include "fieldbook.h"
 #include "net.h"
 #include "mesh.h"
@@ -415,13 +416,8 @@ static void restore(const SaveData *s) {
     sync_kit();
     world_warm(s->x, s->z);
     park_on_layer(&car, s->x, s->z, s->yaw, save_under_bridge(s));
-    /* Look for ground within the same 5 m as Reset before using the
-     * legacy trail fallback. Save migration must not move an otherwise
-     * valid parked truck just because the ground underneath changed. */
-    if ((!save_under_bridge(s) && world_obstacle(car.x, car.z)) ||
-        formations_wall(car.x, car.z, car.y, sinf(car.yaw), cosf(car.yaw)) ||
-        fabsf(car.bank) > 1.2f || fabsf(car.grade) > 1.45f) {
-        if (right_truck(&car, 0, NULL, NULL))
+    if (!resume_stable(&car, save_under_bridge(s))) {
+        if (resume_nearby(&car, save_under_bridge(s)))
             toast_set("New terrain here. Parked nearby.");
         else
             toast_set(recover(&car) ? "New terrain here. Moved to the nearest trail."
@@ -1543,7 +1539,7 @@ static void dashboard(void) {
     if (car.winching) hint = "Pulling cable. Release Y to stop.";
     float split = world_trail(car.z).x - world_pass(car.z).x;
     if (split > 1 && split < 29 && fabsf(car.x - nearest_trail(car.x, car.z).x) < 14)
-        hint = "Gold fork   /   Climb to the high pass";
+        hint = "Gold fork   /   Boulder climb to the pass";
     if (car.y > 320) hint = "High pass   /   Camera for the summit view";
     if (car.surface == SURF_ICE) hint = "Ice   /   Brake early. Ease into turns.";
     if (car.grade > .38f) hint = "C Stick orbits    /    L + R to center";
@@ -1573,6 +1569,10 @@ static void dashboard(void) {
         hint = "Turquoise fork   /   Take the rim in low range";
     if (delta >= 24 && fabsf(car.x - rim) < 4 && !car.low)
         hint = "Rim trail   /   Down for low, Select for crawl";
+    if (split > 18 && fabsf(car.x - pass.x) < 24 && fracture_fork(fracture_crest(car.z)) > 1)
+        hint = car.low ? "Split rock   /   Both sides lead up" : "Boulder fork   /   Down for low, Select to crawl";
+    if (fabsf(fracture_crest(car.z)) < 15 && fabsf(pass.x - car.x) < 12)
+        hint = "Summit   /   Cross the slabs to the rust ridge";
     char angle[64];
     if (raised_view && tilt_hint > 0) {
         snprintf(angle, sizeof angle, "View  %+.0f deg    /    L + R to center", elevation * 57.29578f);
@@ -1820,7 +1820,14 @@ static void render(float dt) {
             float gap = fabsf(car.x - world_rim_x(car.z));
             if (gap < 14 && fabsf(car.x - world_trail(car.z).x) > 18)
                 ridge = fmaxf(ridge, (1 - inspect) * clampf((14 - gap) / 8, 0, 1));
-            y += 1.92f * ridge;
+            /* Read the next gap over the cab at a split. Manual tilt,
+             * close inspection and photo framing retain their full range. */
+            float pass = world_pass(car.z).x;
+            float climb = clampf((world_trail(car.z).x - pass - 15) / 18, 0, 1);
+            float edge = fmaxf(car.x - pass, world_spur(car.z).x - car.x);
+            climb *= clampf((34 - edge) / 15, 0, 1) * (1 - inspect);
+            ridge = fmaxf(ridge, climb);
+            y += 1.92f * ridge + 1.72f * climb;
             ty -= .47f * ridge;
             elevation = boom_angle(atan2f(y - anchor, span), 0);
         }
@@ -2306,7 +2313,7 @@ static void loading(const char *stage) {
     C2D_DrawTriangle(150, 96, GOLD, 184, 49, GOLD, 220, 96, GOLD, .44f);
     C2D_DrawTriangle(186, 96, PAPER, 217, 61, PAPER, 251, 96, PAPER, .45f);
     label(0, 110, 400, .95f, PAPER, "SLOW TRAIL", true);
-    label(0, 149, 400, .48f, GOLD, "WILDLIFE   /   9.1", true);
+    label(0, 149, 400, .48f, GOLD, "BOULDER COUNTRY   /   10.0", true);
     C2D_TargetClear(target_bot, PAPER);
     C2D_SceneBegin(target_bot);
     label(0, 103, 320, .56f, INK, stage, true);

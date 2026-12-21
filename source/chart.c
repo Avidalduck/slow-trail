@@ -1,4 +1,5 @@
 #include "chart.h"
+#include "fractures.h"
 #include "survey.h"
 #include "trip.h"
 #include "ui.h"
@@ -57,12 +58,19 @@ static void stroke(Site a, Site b, u32 ink, float weight, bool outline) {
 static void roads(void) {
     int steps = large ? 42 : 24;
     float half = half_h / scale;
-    Site prev[4] = {0};
+    Site prev[4] = {0}, other = {0};
     for (int j = 0; j <= steps; j++) {
         float z = eye.z + half * (1 - 2.f * j / steps);
         float track = world_trail(z).x, pass = world_pass(z).x, spur = world_spur(z).x;
         float rim = world_rim_x(z);
-        Site row[] = {{track, z}, {pass, z}, {spur, z}, {rim, z}};
+        /* At driving scale show the cleft, never a gold line straight
+         * into the tower. Keep the unmarked cross-slope gaps to discover. */
+        float fork = scale > .16f ? fracture_fork(fracture_crest(z)) : 0;
+        Site row[] = {{track, z}, {pass - fork, z}, {spur, z}, {rim, z}};
+        Site branch = {pass + fork, z};
+        if (j && (fork > 0 || prev[1].x != other.x))
+            stroke(other, branch, GOLD, 1.9f, true);
+        other = branch;
         for (int r = 0; r < 4; r++) {
             bool open = !r || (r == 1 && track - pass > 4) ||
                         (r == 2 && pass - spur > 6 && (j & 1)) || (r == 3 && rim - track > 4);

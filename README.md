@@ -6,7 +6,15 @@ An off-road game for New Nintendo 3DS, New Nintendo 3DS XL and New Nintendo 2DS 
 
 Back up `/3ds/slowtrail/` on the SD card before updating. Extract `Slow-Trail.zip` and merge its `3ds` folder into the card root. Open `/3ds/slow-trail/slow-trail.3dsx` through the Homebrew Launcher. [PLAY.txt](PLAY.txt) includes the full control list, rescue instructions and save locations.
 
-**Updating to Wildlife 9.1** — Install the new 3DSX on every handheld and check for **Wildlife / 9.1** at startup. Existing seeds, checkpoints, photos and discoveries carry over. This build preserves the High Country 9.0 terrain. Older saves may see the landscape change around the truck. The guide expands on the first successful wildlife photo. Keep your pre-update backup if you might go back to an older build.
+**Updating to Boulder Country 10.0** — Back up your saves and install 10.0 on every handheld. Look for **Boulders / 10.0** at startup. Seeds, checkpoints, photos and discoveries carry over. The mountains have changed. If a rock now occupies your parking spot, loading looks for stable ground nearby before trying the nearest trail.
+
+### Find the boulder climb
+
+Tap **Home** in your world. Follow the pale road past the cabin and take the **gold fork on the right**. Shift into low with **D-pad Down**. Tap **Select** and hold **A** to crawl. If the truck slips, tap the tyre diagram to change AUTO to REAR, then BOTH.
+
+- **At the first tower**, zoom in on the map. The gold line splits around the rock. Look over the cab for a sloping edge that leads to the next slab. Both sides rejoin, so two trucks can split up and meet above the tower.
+- **Above the junction**, the gold pass splits again. Rust-coloured dashes lead to a higher ridge, up to 116 m above the pass. Watch for broad, slanted blocks crossing the slope between them. The map leaves these shortcuts unmarked.
+- **On the saddle**, try crossing on either side of the row of spires. A flat top can end in a vertical drop. Orbit before committing, or back up onto the last broad shelf and look for a lower lip. Press **X** to right an overturned truck.
 
 ### Find wildlife
 
@@ -44,9 +52,9 @@ The world type shapes relief, tree cover, ground colour, grip, weather and the p
 
 ### Take the turquoise fork
 
-Tap **Home** in any world, then follow the pale road past the first ford. About 300 m from camp, take the **left fork** marked in turquoise on the map. The gold fork on the right leads to the older high pass. Press **D-pad Down** for low range. For a slow approach, tap **Select** to engage crawl and hold **A**.
+Tap **Home** in any world, then follow the pale road past the first ford. About 300 m from camp, take the **left fork** marked in turquoise on the map. The gold fork on the right leads to the boulder climb. Press **D-pad Down** for low range. For a slow approach, tap **Select** to engage crawl and hold **A**.
 
-The new route climbs above the valley and rejoins the road 800 m farther along the map. On **Osprey Rim** in Pine Valley, look down between granite buttresses to see the river. On **Needleback** in Redrock Canyon, turn onto the sandstone fin before the track narrows. On **Cornice** in Frost Ridge, aim for exposed stone between snow lips. Keep both front wheels on the crest. A slight angle lets the tyres climb a rock step one at a time.
+The turquoise route climbs above the valley and rejoins the road 800 m farther along the map. On **Osprey Rim** in Pine Valley, look down between granite buttresses to see the river. On **Needleback** in Redrock Canyon, turn onto the sandstone fin before the track narrows. On **Cornice** in Frost Ridge, aim for exposed stone between snow lips. Keep both front wheels on the crest. A slight angle lets the tyres climb a rock step one at a time.
 
 Each new stretch changes the bends, height and rock breaks. You can drive it in either direction. If you roll, release the pedals and press **X** to get upright on the ridge.
 
@@ -129,7 +137,7 @@ Wildlife has a size-dependent contact volume. Speed relative to the truck contro
 
 ### Local wireless for two to four
 
-Install **9.1 on every console** and enable local wireless. Guests use the host’s terrain type and seed. Version 9.0 shares the same wireless protocol but will show different wildlife. Earlier builds cannot join. Each system needs a copy of the game.
+Install **10.0 on every console** and enable local wireless. Guests use the host’s terrain type and seed. Earlier builds generate different mountains and cannot join. Each system needs a copy of the game.
 
 1. On one system press **Start then Y** to host as P1. Each of the other systems presses **Start then R** to join. Join scans once for the first compatible open room. Retry if the scan misses it. Start with one host nearby.
 2. Check the player count in the top strip of the dashboard. Match the truck paint to the numbered map markers. P1 is orange, P2 blue, P3 green and P4 purple. A driver keeps their number if someone else leaves. The host sets the clock and can rest at a cabin with B held and a tap of A.
@@ -177,7 +185,7 @@ python3 tests/test_package.py
 python3 tools/package.py
 ```
 
-The last step produces `build/Slow-Trail.zip`. The package tests check the linked image, section bounds, icon, deterministic ZIP bytes and rejection of damaged builds. The project budgets are 512 KiB for the image and 288 KiB for the ZIP, including the expanded species catalog and play guide. They are conservative release targets. Change them in `tools/package.py` if the distribution format changes.
+The last step produces `build/Slow-Trail.zip`. The package tests check the linked image, section bounds, icon, deterministic ZIP bytes and rejection of damaged builds. The project budgets are 512 KiB for the image and 304 KiB for the ZIP, including the boulder generator and play guide. They are conservative release targets. Change them in `tools/package.py` if the distribution format changes.
 
 For host-only work use a native C11 compiler with POSIX threads and GNU Make. The gameplay, streaming, terrain, protocol and save tests have no SDK dependency. The additional mock UDS test uses the real SDK headers when DEVKITPRO is set. After `make test`, run `build-tests/normal/test_uds --long` for 150 simulated minutes with packet loss, mixed frame rates and two sequence wraps. The sanitizer target needs GCC or Clang with AddressSanitizer and UndefinedBehaviorSanitizer. Run on Linux. Windows users can run these checks under WSL.
 
@@ -193,7 +201,9 @@ docker run --rm --platform linux/amd64 -v "$PWD:/work" -w /work \
 
 ### Terrain and suspension
 
-- Each 1.2 km band has a seeded courtyard. Every third band adds a viaduct and split rock climb, with a longer approach in high districts. The lake bed remains continuous below the raised deck. A saved layer bit shares the drag flag byte in the existing 296-byte record. If a changed slope, wall or column obstructs the saved position, loading first tries to place the truck within 5 m. The nearest trail is the fallback.
+- The high pass and outer ridge bound a continuous rock field. Each approach has two forked sections. Curving seams cut across the flank, with two outer crossings and a split central crossing on the saddle. The chart and landscape use the same fork offsets. Rims get smaller patches. The valley road, landmarks and Frost pullout retain clear space.
+- Each 15 m near tile owns up to four blocks. A shared fracture direction and shear tie clusters together. Each stone varies in footprint, tilt, broken corners, cleft depth and lip height. Low shelves overlap along climbing lines. Taller outcrops divide them. The near mesh sinks the lower edges into the bank, including across hollows. At a distance, small stones drop out first.
+- Each 1.2 km band has a seeded courtyard. Every third band adds a viaduct and split rock climb, with a longer approach in high districts. The lake bed remains continuous below the raised deck. A saved layer bit shares the drag flag byte in the existing 296-byte record. If a changed slope, wall or column obstructs the saved position, loading tries the usual 5 m recovery, then searches out to 16 m on the mountain before falling back to a trail. Manual X recovery still uses the original radius.
 - The large blocks span terrain tiles. Wheels contact the same fractured faces as the near mesh, independent of the displayed level of detail. Three resolutions use 48, 24 or 15 triangles per block. One shared batch has a hard limit of 24,000 vertices (672,000 bytes of linear memory). Scenery and solid rock have priority over small plants. This keeps texture stages out of the world shader.
 - World-specific gorges recur every 2.4 km. The seeded stream bed, fins, tiers, ramps and V slot use the same terrain sampler that supports the tyres. The three crate sites are retained. Older saves in a reshaped slope may need X recovery.
 - Near boulders have sheared, tilted faces and a broken rim. Each wheel tests its tread against nearby blocks. Very small scree and grass are decorative. Build 5.1 restores the position and colour shader from the pre-trail release. Sandstone bands are coloured when the terrain streams in. The map background can fall back to a plain surface if its allocation fails.
@@ -216,7 +226,7 @@ docker run --rm --platform linux/amd64 -v "$PWD:/work" -w /work \
 
 ### Wireless behaviour
 
-Local play uses libctru UDS. The room version is 9 to prevent different terrain generations sharing a session. The beacon supplies the full seed and a room ID with the host climate in its top two bits. In protocol v6 each guest sends a 92-byte pose to P1. The host broadcasts one 380-byte frame containing all four slots, sample ages, per-guest expedition credits and a checksum. At a steady 15 Hz this is 9,840 bytes/s of game data across a full room, before radio overhead or immediate updates. The host relays guest sequences intact so a repeated frame cannot keep a silent truck moving. This costs an extra hop between guests. UDS node IDs stay stable across holes in the roster. Each join also gets a new session ID. A replacement cannot inherit the previous occupant's winch, cargo or badges. Checksums and range checks catch damaged packets. The room does not authenticate player identities.
+Local play uses libctru UDS. The room version is 10 to prevent different terrain generations sharing a session. The beacon supplies the full seed and a room ID with the host climate in its top two bits. In protocol v6 each guest sends a 92-byte pose to P1. The host broadcasts one 380-byte frame containing all four slots, sample ages, per-guest expedition credits and a checksum. At a steady 15 Hz this is 9,840 bytes/s of game data across a full room, before radio overhead or immediate updates. The host relays guest sequences intact so a repeated frame cannot keep a silent truck moving. This costs an extra hop between guests. UDS node IDs stay stable across holes in the roster. Each join also gets a new session ID. A replacement cannot inherit the previous occupant's winch, cargo or badges. Checksums and range checks catch damaged packets. The room does not authenticate player identities.
 
 While finishes are active, an optional 40-byte update carries join IDs and selected colours at most once per 0.8 seconds per sender, with three final updates after removal. The host relays finishes. They cannot update physics, extend a connection or unlock gear.
 
@@ -253,6 +263,7 @@ Contact and towing stop when a sample is more than 250 ms old. A truck disappear
 | `test_fleet` | Four-truck impacts and pileups, different radio delays, two concurrent cables, competing rescuers and rejoining |
 | `test_rally` | Simultaneous cabin jumps, repeat resets, staggered and simultaneous arrivals, obstacles and missing targets |
 | `test_convoy` | 60 paired collision and clearance checks, peer wheels, 36 boulder rescues, river towing and release |
+| `test_boulders` | Rock silhouettes and coverage, both sides of each fork in all three climates, stable loading at six old parking spots |
 | `test_ranges` | Regional rosters, rarity, field guide paging, seeded homes, habitat boundaries and camera recognition for all three worlds |
 | `test_game` | Streaming, mesh bounds, wildlife movement, silhouettes, multi-animal photos, zoom, cropping and occlusion |
 | `test_guide` | 8.0 and 9.0 guide migration, batch discoveries, distance records, photo numbering, write failures, backups and the 15-minute clock |
@@ -267,7 +278,7 @@ Contact and towing stop when a sample is more than 250 ms old. A truck disappear
 
 ## Handheld acceptance run
 
-1. Back up the SD save directories. Launch 9.1 from Homebrew on New 3DS and New 2DS XL with fresh and existing saves. On a fresh card create all three worlds, drive, take a photo and use Start then L between them. Relaunch, check the three positions and open the separate albums and checkpoints. Verify an earlier drive resumes in Pine Valley. Use Start then Select to check the session peak, longest stage, slowest autosave, GPU time, command buffer usage, triangles, tiles and free linear memory. Compare solo to a full room in the same spot.
+1. Back up the SD save directories. Launch 10.0 from Homebrew on New 3DS and New 2DS XL with fresh and existing saves. On a fresh card create all three worlds, drive, take a photo and use Start then L between them. Relaunch, check the three positions and open the separate albums and checkpoints. Verify an earlier drive resumes in Pine Valley. Use Start then Select to check the session peak, longest stage, slowest autosave, GPU time, command buffer usage, triangles, tiles and free linear memory. Compare solo to a full room in the same spot.
 2. Try Join without a host. Host one room and add guests one at a time until all show 4/4. Compare markers, truck colours, shared sky and landmarks. Have P1 rest at a cabin while P4 browses photos. Compare clocks after closing the roll. Confirm the clock stops while P1 pauses. Watch each truck steer, reverse, crawl over a rock and toggle lights.
 3. Try a push, a glancing impact and two rescues simultaneously, including a guest pulling a guest. Compete for one target. Brake, pause, reset and tap Meet during separate pulls. Verify releases. Choose different trucks with Meet, then send everyone to Home at once. Check there are four distinct parking spots. In Redrock Canyon, roll a truck near the arch and tap Reset. Press X together by Red Steps. Verify all four trucks remain in the canyon, separated and upright. Save and resume there.
 4. Separate by more than 125 m. Check the map, horn and Meet. Disconnect P2 mid-tow. Check that P3 and P4 can still play. Rejoin, check for stale cables or badges, then close the host. Verify each solo save. Save a guest checkpoint, leave, load it and check settings and field guide after restarting.
@@ -275,10 +286,12 @@ Contact and towing stop when a sample is more than 250 ms old. A truck disappear
 6. Start Supply run. Have P4 collect a crate. Disconnect P2 and verify P4 keeps it. Disconnect P4 and check that the crate returns to the cabin. Finish the job after rejoining and inspect all four garages. On Summit convoy, park three trucks and check that the badge waits for the fourth. Fit a reward under Awards. Restart each system to verify gear and finishes. At night switch on only P2’s lights and check for a moving pool of light from P1, P3 and P4.
 7. Follow the diamond from Home, try all four climbs and check the trailhead labels. In Redrock drive both forks of Marble Pass. Float under the central arches, save, reload and check that the truck is still afloat. Try Meet near a wall. Pan and zoom over the ford. Collect a fitting, quit, restart and verify the map and truck. Watch the riverbank tracks during a turn into wet mud, reverse and return to the road.
 8. Start in Frost, take a moving convoy photo with Y and check all four trucks stay visible during the save. Toggle Start → ZL, relaunch and verify the pad direction. Compare the local award pages in each world.
-9. Record the handheld models, versions, route, worst frame times and any repeatable hitch. Physical radio, audio and frame pacing still require a handheld run.
+9. On the gold pass take opposite sides of both towers with a second truck. Check the split lines on the zoomed map and rejoin above each outcrop. Cross from the saddle to the rust ridge, save on a block and resume. Check distant silhouettes and frame time on the way down.
+10. Record the handheld models, versions, route, worst frame times and any repeatable hitch. Physical radio, audio and frame pacing still require a handheld run.
 
 ## Technical references
 
+- [Joshua Tree geology](https://www.nps.gov/jotr/learn/nature/geologicformations.htm) and [Modeling Rocky Scenery using Implicit Blocks](https://perso.liris.cnrs.fr/aparis/public_html/projects/paris2020_Blocks.html) informed the shared fractures and variation within each group of blocks.
 - [Glacial troughs and hanging valleys](https://www.nps.gov/articles/ushapedvalleysfjordshangingvalleys.htm) informed the steep walls and the drop below the high ice lake.
 - [Funselektor on mountain driving](https://news.xbox.com/en-us/2026/01/23/the-wilderness-of-over-the-hill-on-xbox-series-xs/) informed the contrast between the forgiving valley road and optional technical lines. Slow Trail uses its own seeded route geometry and artwork.
 - [devkitPro UDS example](https://github.com/devkitPro/3ds-examples/tree/master/network/uds) and [libctru interface](https://github.com/devkitPro/libctru/blob/master/libctru/include/3ds/services/uds.h)

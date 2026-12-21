@@ -82,6 +82,40 @@ bool right_truck(Truck *t, int self, const NetPose *peers[NET_PLAYERS + 1], cons
     return false;
 }
 
+bool resume_stable(Truck *t, bool below) {
+    float fx = sinf(t->yaw), fz = cosf(t->yaw);
+    if ((!below && world_obstacle(t->x, t->z)) || formations_wall(t->x, t->z, t->y, fx, fz) ||
+        fabsf(t->bank) > 1.2f || fabsf(t->grade) > 1.45f)
+        return false;
+    if (below || biome_world() < 0) return true;
+    float lift = world_rock_lift(t->x, t->z);
+    for (int i = 0; i < 4; i++) lift = fmaxf(lift, t->tyre_lift[i]);
+    if (lift < .02f) return true;
+    Truck next = *t;
+    if (!settle_recovery(&next, false) || formations_wall(t->x, t->z, next.y, fx, fz))
+        return false;
+    *t = next;
+    return true;
+}
+
+bool resume_nearby(Truck *t, bool below) {
+    if (right_truck(t, 0, NULL, NULL)) return true;
+    if (below || biome_world() < 0) return false;
+    /* An old road may now pass through a tower wider than the reset
+     * radius. Search around it, retaining heading and preferring the
+     * same elevation. The ordinary X reset never takes this path. */
+    float bed = recovery_floor(t->x, t->z, false);
+    for (int r = 6; r <= 16; r += 2) {
+        for (int i = 0; i < 12; ++i) {
+            float x = t->x + r * cosf(.52359878f * i);
+            float z = t->z + r * sinf(.52359878f * i);
+            float y = recovery_floor(x, z, false);
+            if (fabsf(y - bed) <= 4 && try_right(t, x, z, false, y, 0, NULL, NULL)) return true;
+        }
+    }
+    return false;
+}
+
 static bool open_spot(float x, float z, const NetPose *peers[], const Site *wreck) {
     if (wreck && hypotf(x - wreck->x, z - wreck->z) < 4.8f) return false;
     for (int i = 1; i <= NET_PLAYERS; i++)

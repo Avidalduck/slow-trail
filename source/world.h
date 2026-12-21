@@ -82,6 +82,7 @@ int world_nearest_tree(float x, float z, float max_dist, float *out_x, float *ou
 int world_touch_cabin(float x, float z, float max_dist, float *out_x, float *out_z);
 /* Trees and cabins block driving. Rocks add to suspension height in metres. */
 int world_obstacle(float x, float z);
+bool world_block_wall(float x, float z, float y, float fx, float fz);
 /* The wash is by the first cabin (district 0). Use a pass district for
  * the ridge and a pocket index for the mesa. t = 0..1 is the rock run,
  * -1..0 leads in from the road for the wash and ridge. */

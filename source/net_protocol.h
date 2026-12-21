@@ -5,7 +5,7 @@
 
 enum {
     TRAIL_VERSION = 6,
-    TRAIL_WORLD_VERSION = 9, /* Same packet, different terrain and collision. */
+    TRAIL_WORLD_VERSION = 10, /* Same packet, different terrain and collision. */
     TRAIL_BEACON_SIZE = 16,
     TRAIL_PACKET_SIZE = 92,
     TRAIL_STYLE_SIZE = 12 + NET_PLAYERS * 6 + 4,

@@ -1,5 +1,6 @@
 #include "formation.h"
 #include "massif.h"
+#include "fractures.h"
 #include "naos.h"
 #include <stdlib.h>
 #include <string.h>
@@ -223,11 +224,14 @@ static void buttress(int cell, bool outer) {
     unsigned q = step(&key) >> 6;
     float z = cell * 60.f + 14 + (q & 31);
     float phase = fabsf(remainderf(z - 1508, 3600));
+    if (biome_world() >= 0 && (phase < 310 ||
+                               fabsf(phase - 745) < 94)) return;
     if (phase > (outer ? 625 : 965) || (phase > 190 && phase < 602)) return;
     float x = outer ? world_spur(z).x : world_pass(z).x;
     if (range2(x, z) > 240 * 240) return;
     float side = ((q >> 6) & 3) == 0 ? 1 : -1;
     if (!outer && phase < 300 && biome_world() == BIOME_FROST) side = -1;
+    if (biome_world() >= 0 && ((outer && side > 0) || (!outer && side < 0))) return;
     float offset = 0;
     for (int j = -11; j <= 11; j += 2) {
         float u = (outer ? world_spur(z + j) : world_pass(z + j)).x;
@@ -533,6 +537,7 @@ float formations_lift(float x, float z, float ground, float fx, float fz, float 
 }
 
 bool formations_wall(float x, float z, float y, float fx, float fz) {
+    if (world_block_wall(x, z, y, fx, fz)) return true;
     for (int i = 0; i < nearby; i++) {
         const Shape *s = blocks + close_ids[i];
         if ((s->m.h < 1.6f && s->m.base <= y) || fabsf(x - s->m.x) > s->m.rx + 2.3f ||

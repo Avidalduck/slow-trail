@@ -159,62 +159,67 @@ static inline int massif_mesh(const Shape *s, Vtx *v, int n, int cap, int lod) {
     int first = lod == 0 ? 0 : lod == 1 ? 48 : 72;
     int end = lod == 0 ? 48 : lod == 1 ? 72 : 87;
     if (cap - n < 3 * (end - first)) return n;
-    /* Sky fill, direct light and freshly exposed upper bed. Separate
-     * snow from the blue ice along the shoulder, including at a distance. */
+    /* Resolve a crown, a chipped bevel and a wall at small screen sizes.
+     * Keep the fracture shading on the bevel so the crown is one plane.
+     * The light direction stays fixed across the whole formation. */
     static const float tint[][9] = {
-        {.21f, .24f, .33f, .73f, .67f, .56f, .84f, .80f, .71f},
-        {.38f, .13f, .16f, .93f, .44f, .24f, 1.f, .65f, .42f},
+        {.13f, .19f, .31f, .655f, .66f, .71f, .90f, .85f, .76f},
+        {.32f, .112f, .16f, .93f, .40f, .21f, .991f, .67f, .415f},
         {.32f, .27f, .29f, .86f, .74f, .56f, .96f, .88f, .73f},
-        {.10f, .22f, .40f, .51f, .76f, .87f, .98f, .98f, 1.f}};
+        {.08f, .16f, .29f, .43f, .59f, .72f, .995f, .995f, 1.f}};
     int climate = biome_world();
-    const float *stone = tint[climate == BIOME_REDROCK ? 1
-                              : climate == BIOME_FROST ? 3
-                              : climate == BIOME_PINE  ? 0
-                                                       : s->m.style];
-    bool frost = climate == BIOME_FROST;
-    float grain = .86f + .009f * ((s->m.key >> 23) & 15);
-    /* Blend the light at shared corners, retaining part of the plane
-     * normal so chipped faces still read at 400 x 240. Bake once per
-     * stream refresh. The contact shell and vertex count stay fixed. */
-    float sun[48], soft[29] = {0};
-    uint8_t weight[29] = {0};
+    int style = climate == BIOME_REDROCK ? 1
+                : climate == BIOME_FROST ? 3
+                : climate == BIOME_PINE  ? 0
+                                         : s->m.style;
+    const float *stone = tint[style];
+    uint32_t k = s->m.key * 2654435761u;
+    float grain = .78f + .014f * ((k >> 16) & 15);
+    float warm = ((int)((k >> 24) & 15) - 7) * (style == 0 ? .014f : .006f);
+    float invx = .088f / s->m.rx, invz = .045f / s->m.rz;
     const uint8_t (*faces)[3] = s->terrace ? terrace_faces : massif_faces;
     for (int i = first; i < end; i++) {
         const uint8_t *ids = faces[i];
+        bool ledge = s->terrace && !lod && i >= 16 && i < 30;
+        bool top = ids[2] == 28;
+        bool bevel = !top && !s->terrace && ids[0] >= 8;
+        bool snow = style == 3 && (top || ledge || (bevel && s->m.h * 4 < s->m.rx + s->m.rz));
         MassPoint a = s->p[ids[0]], u = massif_delta(s->p[ids[1]], a), w = massif_delta(s->p[ids[2]], a);
         float x = u.z * w.y - u.y * w.z, y = u.x * w.z - u.z * w.x, z = u.y * w.x - u.x * w.y;
-        float dot = .49f * x + .71f * y - .26f * z;
-        float f = .22f + dot / sqrtf(x * x + y * y + z * z + 1e-14f);
-        sun[i - first] = f = f < 0 ? 0 : f > 1 ? 1 : f;
-        for (int j = 0; j < 3; j++) {
-            soft[ids[j]] += f;
-            weight[ids[j]]++;
-        }
-    }
-    for (int i = 0; i < 29; ++i)
-        if (weight[i]) soft[i] *= .64f / weight[i];
-    for (int i = first; i < end; i++) {
-        const uint8_t *ids = faces[i];
-        bool ledge = s->terrace && !lod && i >= 16 && i < 30;
-        bool cover = s->terrace ? (ledge || ids[0] >= 22 || (lod == 2 && ids[0] >= 8)) : ids[0] >= 8;
+        float dot = (.59f * x + .68f * y - .31f * z) / sqrtf(x * x + y * y + z * z + 1e-14f);
+        float light = .185f + dot;
+        light = light < 0 ? 0 : light > 1 ? 1 : light;
+        if (top) light = .59f + .34f * light;
+        bool glint = bevel && style != 3 && dot > .78f;
+        if (glint) light = .84f;
+        if (ledge) light = .40f + .55f * light;
+        static const float ice[] = {.51f, .69f, .90f};
+        const float *c = snow ? ice : stone;
+        const float *d = stone + (top || snow || ledge || glint ? 6 : 3);
+        float shade = snow ? 1 : style == 1 ? .35f + .65f * grain : grain;
+        float hue = snow ? 0 : warm;
+        float r = shade * (c[0] + (d[0] - c[0]) * light) * (1 + hue);
+        float g = shade * (c[1] + (d[1] - c[1]) * light);
+        float b = shade * (c[2] + (d[2] - c[2]) * light) * (1 - hue);
         for (int j = 0; j < 3; j++) {
             int id = ids[j];
             MassPoint p = s->p[id];
-            bool split = !s->terrace && (id == 16 || id == 17 || id == 26 || id == 27);
-            float light = .36f * sun[i - first] + soft[id];
-            float f = grain * (id < 8 ? .45f : split ? .63f : cover ? 1 : .93f);
-            if (s->terrace && id >= 16 && id < 22) f *= ledge ? .8f : .58f;
-            const float *lit = stone + (cover ? 6 : 3);
-            const float *shade = stone;
-            if (cover && frost) {
-                static const float snow[] = {.39f, .61f, .86f};
-                shade = snow;
-                f = (id < 18 ? .84f : .985f) * (split ? .86f : 1);
-                if (ledge) f = id < 16 ? .99f : .76f;
+            float f;
+            if (top) {
+                float sun = (p.x - s->m.x) * invx - (p.z - s->m.z) * invz;
+                f = 1 + sun * (snow ? .38f : 1);
+                float limit = snow || style == 1 ? 1 : 1.04f;
+                if (f > limit) f = limit;
+            } else if (ledge) {
+                f = id < 16 ? 1 : .63f;
+            } else if (bevel) {
+                f = id < 18 ? (snow ? .76f : glint ? .84f : .60f) : 1;
+            } else {
+                bool foot = id < 8 || (s->terrace && id < 22 && ids[0] >= 8);
+                f = foot ? .27f : .78f;
             }
-            v[n++] = (Vtx){p.x, p.y, p.z, f * (shade[0] + light * (lit[0] - shade[0])),
-                           f * (shade[1] + light * (lit[1] - shade[1])),
-                           f * (shade[2] + light * (lit[2] - shade[2])), 1};
+            if (!s->terrace && !top && (id == 16 || id == 17 || id == 26 || id == 27)) f *= .72f;
+            v[n++] = (Vtx){p.x, p.y, p.z, f * r, f * g, f * b, 1};
         }
     }
     return n;

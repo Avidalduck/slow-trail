@@ -1,6 +1,7 @@
 #include "terrain.h"
 #include "landmarks.h"
 #include "habitat.h"
+#include "fractures.h"
 #include <math.h>
 #include <string.h>
 
@@ -1106,6 +1107,41 @@ static float landscape(float x, float z, WorldSample *material, bool deck) {
         float face = mix(s->high.height, s->spur.height, mix(t, ease(t), .53f));
         h = mix(h, face + .32f * grit + end * (6 * rib + 3 * shelf), f);
     }
+    /* Build the hillside under the broken rock. The two traverses
+     * tie into the bed at their actual heights. Shoulder width grows
+     * and shrinks around the outcrops. Leave the lower valley intact. */
+    if (climate >= 0 && s->separation > 18 && hx < 42 && x > s->spur.x - 32) {
+        float gap = s->high.x - s->spur.x;
+        float sx = x - s->spur.x;
+        float fork = fracture_fork(s->crest);
+        float blend = fade((s->separation - 18) / 12);
+        float flank = s->high.height + s->high_cross * hx + .14f * grit;
+        if (gap > 0 && hx < 0) {
+            float join = fade((gap - 4) / 27);
+            float inset = fade((gap - 30) / 50) * fork;
+            float run = gap - inset;
+            float depth = smaller(-hx - inset, sx);
+            float broken = (3.8f * rib + 1.36f * shelf + .51f * grit) * fade(depth / 27);
+            /* Integrate a linear change in grade at each lip. Simply
+             * fading the height doubles the grade just before the top. */
+            float end = smaller(6.f, run * .28f);
+            float d0 = larger(0, depth);
+            float u = d0 < end ? .5f * d0 * d0 / end : d0 - .5f * end;
+            float t = u / (run - end);
+            if (sx < -hx - inset) t = 1 - t;
+            float face = mix(s->high.height, s->spur.height, t);
+            float toe = -hx - inset < sx ? hx : sx;
+            float grade = mix(s->high_cross, s->spur_cross, t);
+            float cross = grade * toe * (1 - fade((depth - 1) / 12));
+            flank = mix(flank, face + broken + cross + .12f * grit, join);
+        }
+        float toe = larger(hx, -sx);
+        float cut = 1 - fade((toe - 8 - fork) / 11);
+        cut *= fade((-dx - 9) / 12) * blend;
+        float fan = s->fan * fade((smaller(-hx, sx) - 3) / 14);
+        h = mix(h, flank, cut * (1 - fan));
+        exposure = larger(exposure, cut * .83f);
+    }
     /* A hanging lake sits just below each saddle. Keep the ice level
      * across the entire basin, then blend a snowy lip into the far ridge.
      * All road grades are left intact. The pass side is a shallow ramp. */
@@ -1141,7 +1177,8 @@ static float landscape(float x, float z, WorldSample *material, bool deck) {
     if (climate >= 0 && s->rim > s->road.x && dx > 0 && x < s->river - s->shore)
         h = rim_cut(s, x, h, rib, shelf, grit, &rim_track, &exposure);
     if (material) {
-        across = smaller(across, lateral);
+        if (climate < 0 || s->separation < 24) across = smaller(across, lateral);
+        else hint *= .26f;
         material->trail = larger(larger(hint, rim_track), 1 - fade((across - 1.84f) * (1.0f / 1.30f)));
         material->rock = unit(0.13f + 0.73f * alpine + 0.24f * shelf + 0.11f * grit + 0.08f * rib);
         material->moisture = climate >= 0

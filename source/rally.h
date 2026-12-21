@@ -7,6 +7,11 @@
  * there. Pass self 0 and NULL peers in solo. Failure leaves it untouched. */
 bool right_truck(Truck *t, int self, const NetPose *peers[NET_PLAYERS + 1], const Site *wreck);
 
+/* A changed world can put a rock face under an old save. Keep the
+ * original pose if stable. The wider fallback only applies on load. */
+bool resume_stable(Truck *t, bool below);
+bool resume_nearby(Truck *t, bool below);
+
 // Road placement for cabin travel and saves obstructed by changed terrain.
 bool recover(Truck *t);
 

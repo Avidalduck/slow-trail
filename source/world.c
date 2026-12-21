@@ -1,6 +1,7 @@
 #include "world.h"
 #include "formation.h"
 #include "surface.h"
+#include "fractures.h"
 #include "wildlife.h"
 #include <math.h>
 #include <stdlib.h>
@@ -258,7 +259,7 @@ static int ruts(int n, float ox, float oz) {
             TrailPoint a = world_trail(z), b = world_trail(end);
             if (route) {
                 TrailPoint h = world_pass(z);
-                if (a.x - h.x < 2) continue;
+                if (a.x - h.x < 2 || (biome_world() >= 0 && a.x - h.x > 23)) continue;
                 a = h;
                 b = world_pass(end);
             }
@@ -322,6 +323,7 @@ static GroundPlane terrain_plane(float x, float z, int level) {
 }
 
 #include "grove.h"
+#include "blockfield.h"
 
 /* Select after occupancy so a long roster never increases the number of
  * rolls per tile. Weights are local to the habitat, and the secret keeps
@@ -524,6 +526,9 @@ static int props(Chunk *s, int n, float ox, float oz, int level) {
                     if (y > 1 && (biome_world() == BIOME_FROST || y < 195)) continue;
                 }
                 if (ice || (!palm && y < .7f) || reserved) continue;
+                if (biome_world() >= 0 && x < world_trail(z).x - 13 &&
+                    x < world_pass(z).x + 21 && x > world_spur(z).x - 18 &&
+                    world_trail(z).x - world_pass(z).x > 19) continue;
                 GroundPlane plane = terrain_plane(x, z, level);
                 if (level) {
                     a.height = y = plane.y;
@@ -921,6 +926,7 @@ static void build(Chunk *s, int cx, int cz, int level) {
                 n = shoreline(n, a, c, c - 1);
             }
     }
+    n = blockfield(s, n, level);
     n = props(s, n, ox, oz, level);
     if (level == 0) {
         float ford = world_ford_z(oz);
@@ -1556,6 +1562,7 @@ float world_tyre_contact(float x, float z, float ground, float fx, float fz, flo
     int z0 = (int)floorf((z - ROCK_REACH) / CHUNK_WORLD);
     int z1 = (int)floorf((z + ROCK_REACH) / CHUNK_WORLD);
     float lift = formations_lift(x, z, ground, fx, fz, radius, plane);
+    lift = fmaxf(lift, bed_lift(x, z, ground, fx, fz, radius, plane));
     for (int cz = z0; cz <= z1; ++cz)
         for (int cx = x0; cx <= x1; ++cx) {
             if (!ready(0, cx, cz)) continue;
