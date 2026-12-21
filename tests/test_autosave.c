@@ -120,9 +120,11 @@ int main(void) {
     clean(finish());
     assert(before == starts);
     book.badges = 1;
+    book.earned = book.livery = 1;
     assert(autosave_start(&world_files[0], NULL, &book, 0));
     clean(finish());
     assert(book_load(BOOK_PATH, &readback) && readback.badges == 1);
+    assert(readback.earned == 1 && readback.livery == 1);
     assert(save_load(SAVE_PATH, &got) && !memcmp(&got, &next, sizeof got));
     assert(survey_open(world_files[0].survey, 71) && !survey_seen(30000, -200));
     /* Nonblocking collection and a subsequent explicit save must leave
@@ -153,6 +155,7 @@ int main(void) {
     assert(survey_open(other->survey, 71) && survey_visit(400, 900));
     assert(!pthread_mutex_lock(&gate));
     book.badges = 2;
+    book.earned = book.livery = 2;
     assert(autosave_start(other, &next, &book, PART_SNORKEL));
     assert(!autosave_start(world_files, &first, &book, 1));
     assert(!survey_open(world_files[0].survey, 71));
@@ -164,7 +167,9 @@ int main(void) {
     assert(save_load(other->drive, &got) && !memcmp(&got, &next, sizeof got));
     assert(save_load(SAVE_PATH, &got) && !memcmp(&got, &first, sizeof got));
     assert(book_load(other->book, &readback) && readback.badges == 2);
+    assert(readback.earned == 2 && readback.livery == 2);
     assert(book_load(BOOK_PATH, &readback) && readback.badges == 1);
+    assert(readback.earned == 1 && readback.livery == 1);
     assert(survey_open(other->survey, 71) && survey_seen(400, 900) && !survey_seen(2, 3));
     assert(survey_open(world_files[0].survey, 71) && !survey_seen(400, 900));
     assert(!unlink(other->parts) && !unlink(SAVE_ROOT "/world2/parts.bin.bak"));

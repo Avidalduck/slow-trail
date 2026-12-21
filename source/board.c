@@ -4,15 +4,15 @@
 #include "ui.h"
 #include <stdio.h>
 static int count(int page) {
-    return page == TRIPS ? JOB_COUNT : 6;
+    return page == AWARDS ? AWARD_COUNT : page == TRIPS ? JOB_COUNT : 6;
 }
 int board_input(Board *b, uint32_t down, float dt) {
     if ((down & (KEY_START | KEY_B)) || tap(232, 204, 82, 30)) return CLOSE;
     int page = b->page;
-    for (int i = 0; i < 3; i++)
-        if (tap(i * 106, 0, 106, 27)) page = i;
-    if (down & KEY_L) page = (page + 2) % 3;
-    if (down & KEY_R) page = (page + 1) % 3;
+    for (int i = 0; i < BOARD_PAGES; i++)
+        if (tap(i * 80, 0, 80, 27)) page = i;
+    if (down & KEY_L) page = (page + BOARD_PAGES - 1) % BOARD_PAGES;
+    if (down & KEY_R) page = (page + 1) % BOARD_PAGES;
     if (page != b->page) {
         b->page = page;
         b->row = 0;
@@ -24,17 +24,58 @@ int board_input(Board *b, uint32_t down, float dt) {
         u32 held = hidKeysHeld();
         b->turn += dt * ((held & KEY_DLEFT) ? -2.5f : (held & KEY_DRIGHT) ? 2.5f : .34f);
     }
-    for (int i = 0; i < count(page); i++)
-        if (tap(5, 30 + 22 * i, 310, 22)) b->row = i;
+    if (page == AWARDS) {
+        b->turn += dt * .47f;
+        if ((down & (KEY_DLEFT | KEY_DRIGHT)) || tap(6, 182, 308, 21))
+            b->row = (b->row + 6) % AWARD_COUNT;
+    }
+    for (int i = 0; i < 6; i++)
+        if (tap(5, 30 + 22 * i, 310, 22)) b->row = (b->row / 6) * 6 + i;
     if ((down & KEY_A) || tap(6, 204, 220, 30)) return START_JOB + page;
     return STAY;
 }
 static bool fitted(const Logbook *book, int i) {
     return i < RIG_COUNT ? book->rig == i : !!(book->kit & (1u << (i - RIG_COUNT)));
 }
+static void awards_draw(const Logbook *book, const Challenges *c, int k, const char *msg) {
+    char line[48];
+    int first = k / 6 * 6;
+    for (int i = first; i < first + 6; i++) {
+        const Achievement *a = &achievements[i];
+        int y = 30 + 22 * (i - first);
+        bool selected = i == k;
+        u32 text = selected ? PAPER : INK, accent = selected ? GOLD : RUST;
+        unsigned bit = 1u << i;
+        if (selected) C2D_DrawRectSolid(6, y, .30f, 308, 21, INK);
+        unsigned rgb = finish_rgb(bit);
+        C2D_DrawRectSolid(11, y + 5, .32f, 11, 11, selected ? GOLD : INK);
+        C2D_DrawRectSolid(12, y + 6, .33f, 9, 9, hud_rgb(rgb >> 16, rgb >> 8, rgb));
+        label(28, y + 2, 114, .46f, text, a->name, false);
+        label(144, y + 3, 65, .40f, text, a->tier, true);
+        if (book->earned & bit)
+            label(210, y + 3, 101, .40f, accent, book->livery & bit ? "FITTED" : "EARNED", true);
+        else {
+            snprintf(line, sizeof line, "%u / %u", c->progress[i], a->target);
+            label(211, y, 98, .40f, text, line, true);
+            C2D_DrawRectSolid(218, y + 16, .32f, 84, 2, HAZE);
+            if (c->progress[i])
+                C2D_DrawRectSolid(218, y + 16, .33f, 84.f * c->progress[i] / a->target, 2, accent);
+        }
+    }
+    label(9, 164, 302, .46f, msg ? RUST : INK, msg ? msg : achievements[k].goal, false);
+    snprintf(line, sizeof line, "Left / Right    Page %d of 2", k / 6 + 1);
+    label(9, 183, 302, .42f, RUST, line, true);
+    unsigned bit = 1u << k;
+    const char *action = !(book->earned & bit) ? "Locked"
+                         : book->livery & bit  ? "A    Remove"
+                                               : "A    Fit reward";
+    button(6, 204, 220, 30, action, book->earned & bit ? INK : HAZE, book->earned & bit ? GOLD : INK);
+    button(232, 204, 82, 30, "B  Back", RUST, PAPER);
+}
+
 void board_draw(const Board *b, const Trip *t, const Logbook *book, const Truck *car, bool guest,
-                float day, const char *msg) {
-    static const char *const pages[] = {"L   Trips", "Garage", "Atlas   R"};
+                float day, const char *msg, const Challenges *c) {
+    static const char *const pages[] = {"L   Trips", "Garage", "Atlas", "Awards  R"};
     static const char *const info[] = {"Load at the gold pin. Deliver to the mine.",
                                        "Park 4 to 23 m away. Hold Y to right the truck.",
                                        "Find the bridge, falls, cave and wild camp.",
@@ -48,8 +89,12 @@ void board_draw(const Board *b, const Trip *t, const Logbook *book, const Truck 
     char line[96], action[64], note[96];
     int n = badge_count(book), p = b->page, k = b->row;
     C2D_DrawRectSolid(0, 0, .1f, 320, 27, INK);
-    for (int i = 0; i < 3; i++)
-        button(i * 106, 0, 106, 27, pages[i], i == p ? GOLD : INK, i == p ? INK : PAPER);
+    for (int i = 0; i < BOARD_PAGES; i++)
+        button(i * 80, 0, 80, 27, pages[i], i == p ? GOLD : INK, i == p ? INK : PAPER);
+    if (p == AWARDS) {
+        awards_draw(book, c, k, msg);
+        return;
+    }
     for (int i = 0; i < count(p); i++) {
         const char *title;
         if (p == TRIPS) {
@@ -118,8 +163,11 @@ int showroom(Vtx *v, const Board *b, const Truck *car, int slot) {
                .steer = .43f,
                .rig = car->rig,
                .parts = car->parts,
+               .livery = car->livery,
                .kit = car->kit & ~KIT_CARGO};
-    if (b->row < RIG_COUNT)
+    if (b->page == AWARDS)
+        t.livery = preview_reward(t.livery, 1u << b->row);
+    else if (b->row < RIG_COUNT)
         t.rig = b->row;
     else
         t.kit |= 1u << (b->row - RIG_COUNT);

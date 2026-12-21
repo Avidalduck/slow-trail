@@ -3,7 +3,7 @@
 #include <math.h>
 #include <stdlib.h>
 
-/* Vertical Circle Pad travel is only used for aiming in photo mode. */
+/* Vertical Circle Pad travel changes the view, never throttle or brake. */
 typedef struct {
     int circle_x;
     bool a, b, y, b_pressed, crawl_pressed, under_tow;
@@ -33,6 +33,32 @@ static inline float aim_pitch(float pitch, float motion) {
 static inline float camera_axis(int circle, int stick, int digital) {
     return pad_axis(abs(circle) > abs(stick) ? circle : stick, digital);
 }
+/* Positive looks right or zooms in. +X in the world points to the
+ * driver's left, so rightward pan subtracts from both yaw angles. */
+static inline int camera_pair(bool left, bool right) {
+    return (int)right - (int)left;
+}
+
+/* Allow a thumb to wander slightly up or down during a hard turn without
+ * leaving automatic hill follow. Intentional diagonals still do both. */
+static inline float pad_lift(int x, int y) {
+    int margin = abs(x) / 4;
+    if (abs(y) <= margin) return 0;
+    return pad_axis(y > 0 ? y - margin : y + margin, 0);
+}
+
+/* Swing the eye about the truck, leaving the aim point attached to the
+ * cab. Limit the low end relative to the horizon so returning from a
+ * ground contact doesn't take a second of invisible stick travel. */
+static inline float boom_angle(float angle, float motion) {
+    return fminf(1.31f, fmaxf(-.46f, angle + motion));
+}
+static inline void orbit_boom(float distance, float rise, float angle, float *span, float *height) {
+    float radius = hypotf(distance, rise);
+    *span = radius * cosf(angle);
+    *height = radius * sinf(angle);
+}
+
 static inline float camera_zoom(float zoom, int triggers, int dpad, float dt) {
     int direction = triggers + dpad;
     return fminf(4.f, fmaxf(1.f, zoom + ((direction > 0) - (direction < 0)) * dt * 2.6f));

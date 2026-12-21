@@ -65,10 +65,11 @@ void terrain_seed(uint32_t seed) {
 static inline float mix(float a, float b, float t) {
     return a + (b - a) * t;
 }
-static inline float unit(float t) {
+/* Keep both operations inside fade even in a size-optimised build. */
+static inline __attribute__((always_inline)) float unit(float t) {
     return t < 0 ? 0 : (t > 1 ? 1 : t);
 }
-static inline float ease(float t) {
+static inline __attribute__((always_inline)) float ease(float t) {
     return t * t * (3 - 2 * t);
 }
 /* Keep one copy of this curve on ARM. Expanding it at every call site

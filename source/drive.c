@@ -376,6 +376,7 @@ void park_on_layer(Truck *t, float x, float z, float yaw, bool below) {
                  .snow = t->snow,
                  .grime = t->grime,
                  .coat = t->coat,
+                 .livery = t->livery,
                  .parts = t->parts};
     suspension(t, 0, 0, 0);
 }

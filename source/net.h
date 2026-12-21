@@ -30,7 +30,8 @@ typedef struct {
     uint32_t id, tow_id; // Per-join identities. A hitch cannot transfer to a replacement.
     uint8_t tow, tow_warp, parts;
     bool brake;
-    Journey trip; // Host state or a guest echo with local actions.
+    uint16_t livery; // Optional display update, separate from pose packets.
+    Journey trip;    // Host state or a guest echo with local actions.
 } NetPose;
 
 // Start from the menu. Join scans once, choosing the first open compatible

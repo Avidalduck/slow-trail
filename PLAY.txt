@@ -1,4 +1,4 @@
-SLOW TRAIL   /   MARBLE PASS 7.2
+SLOW TRAIL   /   MARBLE PASS 7.3
 New Nintendo 3DS, New Nintendo 3DS XL and New Nintendo 2DS XL
 
 INSTALL OR UPDATE
@@ -6,7 +6,7 @@ Back up /3ds/slowtrail/ on your SD card before updating. Extract the ZIP
 and merge its 3ds folder into the card root. Check that this file exists.
     /3ds/slow-trail/slow-trail.3dsx
 Open Slow Trail in the Homebrew Launcher. For local play, install
-7.2 on each system. Versions 7.0 and 7.1 can still join.
+7.3 on each system. Versions 7.0 through 7.2 can still join.
 If you installed from the master QR, scan it again to download updates.
 Restarting the game only opens the copy already on the SD card.
 
@@ -24,6 +24,7 @@ first. Keep backups of the whole /3ds/slowtrail/ folder.
 
 AT THE WHEEL
 Circle Pad left/right   Steer
+Circle Pad up/down      Raise or lower the view around your truck
 A                       Accelerate forward, or brake while backing up
 B while moving          Brake. Keep holding to stay stopped
 B from a stop           Release the brake, then hold B again to reverse
@@ -33,15 +34,15 @@ D-pad Right / Left      Drag brake on (HOLD) / off (FREE)
 Hold Y                  Winch a partner or pull yourself toward a tree
 X                       Reset on a nearby trail
 Tap AUTO by the speed   Lock rear, then both axles, then back to AUTO
-Tap Trips / Start, Left  Expeditions, Garage and Atlas
+Tap Trips / Start, Left  Trips, Garage, Atlas and Awards
 Tap Map +               Explore or pin a rock trail in Free drive
 Tap Lights              Toggle headlights
 Tap Horn / Honk         Sound the horn. Every driver hears it
 
-L / R                   Orbit the truck
+L / R                   Look left / right
 C Stick                 Rotate left/right or look up/down
 L + R                   Center the view and restore automatic tilt
-ZL / ZR                 Zoom in / out
+ZL / ZR                 Zoom out / in
 Start                   Pause. Press A, B or Start to resume
 Start then Select       Toggle the performance display
 Start then X            Save and quit. Guests keep their solo autosave
@@ -72,6 +73,16 @@ In Atlas check conditions one minute ahead at each destination.
 In free drive press A to mark one on the map. Visit all six.
 A storm in the valley can bring snow above the pass. Rain soaks the
 ground. Even after the sky clears, watch your grip on wet rock and mud.
+
+ACHIEVEMENTS
+Tap Trips + then Awards, or press Start, D-pad Left, then L.
+Up/Down previews a reward. Left/Right or a tap on the page number
+changes pages. A fits or removes a reward. Mix paint, rims and stripes.
+Drive 25 m for your first paint. Clean run counts 1 km on land in
+one outing. A roll, cable, reset, fast travel or reload restarts it.
+Each world keeps its own rewards across checkpoints. Older saves get
+credit for recorded progress. Back up the folder before updating.
+Older versions cannot read the new logbook.
 
 ROCK TRAILS
 Tap the map. Pan with the Circle Pad. L/R zoom, X centers, B closes.
@@ -147,7 +158,7 @@ tracks and can be crawled like other stones. A smaller watchtower
 stands on the canyon rim.
 
 DRIVE TOGETHER   /   2 TO 4
-1. Enable local wireless. Install version 7.2 on every system.
+1. Enable local wireless. Install version 7.3 on every system.
 2. One driver presses Start then Y to host. Up to three others press
    Start then R to join. You can also tap Local, then Host or Join.
    Join tries the first compatible open room. Retry if needed.
@@ -177,12 +188,14 @@ nearest listed camps to return. Stop at a cabin, hold B and tap A
 to rest for a quarter of a day. A full day and night take 15 minutes
 of driving. The host controls the clock and can rest for everyone.
 Time stops while the host pauses or takes photos. Guests can still
-drive. A paused truck stays in place.
+drive. A paused truck stays in place. Each truck can light the road
+even when your own lights are off. Update everyone to 7.3 to share
+finishes and see the other drivers’ beams.
 
 PHOTOGRAPH WILDLIFE
 Tap Camera. Aim with the Circle Pad or C Stick, up to 80 degrees.
 Pan with L/R or D-pad Left/Right. Hold L + R to centre the view.
-Zoom in to 4x with ZL or D-pad Up. Zoom out with ZR or D-pad Down.
+Zoom in to 4x with ZR or D-pad Up. Zoom out with ZL or D-pad Down.
 Press A or tap Take photo. B or Start returns to Drive.
 
 Check the count on the lower screen. At 1x, animals from 1.6 m to 30 m
@@ -201,7 +214,7 @@ one frame count as one photo. The closest animal sets the distance.
 CAMERA ROLL
 Press X in Camera, or press Start then D-pad Right while driving.
 Tap a thumbnail to see the original on the top screen. L/R or D-pad
-Left/Right browse across pages. Hold ZL to zoom in or ZR to zoom out.
+Left/Right browse across pages. Hold ZR to zoom in or ZL to zoom out.
 Move the Circle Pad to pan. A toggles between 2x and fit. B returns.
 New photos show the species recorded in the shot. Earlier pictures
 show the filename. Each driver sees their own SD card photos.
@@ -238,7 +251,7 @@ Redrock Canyon and Frost Ridge use world2/ and world3/ inside it.
 Each folder holds its own files.
   alpine.bin                Solo or host autosave
   slot1.bin to slot3.bin    Manual checkpoints
-  logbook.bin               Garage, badges, landmarks and active trip
+  logbook.bin               Garage, awards, badges, sites and trip
   guide.bin                 Discoveries in this world
   parts.bin                 Canyon fittings. Keep .bak and .tmp copies
   survey.XXXXXXXX           Exploration by world seed. Keep .bak too

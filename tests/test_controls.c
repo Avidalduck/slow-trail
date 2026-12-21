@@ -63,6 +63,20 @@ static void pedals(void) {
 }
 
 static void camera(void) {
+    assert(!pad_lift(156, 40) && !pad_lift(-156, -40));
+    assert(pad_lift(0, 156) == 1 && pad_lift(0, -156) == -1);
+    assert(pad_lift(105, 105) > 0 && pad_lift(105, 105) == -pad_lift(-105, -105));
+    int left = camera_pair(true, false), right = camera_pair(false, true);
+    assert(left == -1 && right == 1 && !camera_pair(true, true));
+    assert(camera_zoom(2, left, 0, .1f) < 2 && camera_zoom(2, right, 0, .1f) > 2);
+    assert(boom_angle(0, pad_axis(156, 0)) > 0 && boom_angle(0, pad_axis(-156, 0)) < 0);
+    for (int step = -80; step <= 90; step++) {
+        float angle = boom_angle(0, step * .0174533f);
+        float span, height;
+        orbit_boom(8, 2, angle, &span, &height);
+        assert(span > 1.5f && fabsf(span * span + height * height - 68) < .001f);
+        assert(fabsf(atan2f(height, span) - angle) < .0001f);
+    }
     assert(camera_axis(156, 0, 0) == 1 && camera_axis(0, -156, 0) == -1);
     assert(camera_axis(75, 40, 0) == pad_axis(75, 0));
     assert(camera_axis(0, 0, 1) == 1);

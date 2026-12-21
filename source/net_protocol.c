@@ -1,5 +1,6 @@
 #include "net_protocol.h"
 #include "rig.h"
+#include "rewards.h"
 #include "terrain.h"
 
 #include <float.h>
@@ -107,6 +108,7 @@ void trail_start(TrailLink *link, TrailRoom room, uint32_t guest) {
 void trail_guest_left(TrailLink *link) {
     // libctru can deliver packets queued before a disconnect.
     if (link->host && link->guest) {
+        link->livery = 0;
         link->departed = link->guest;
         link->guest = 0;
         link->received_once = false;
@@ -371,6 +373,7 @@ bool trail_receive(TrailLink *link, const uint8_t *data, size_t size) {
         link->shown.speed = pose.speed;
         link->shown.slide = pose.slide;
     }
+    if (link->guest != guest) link->livery = 0;
     link->shown.ping = pose.ping;
     link->shown.flags = pose.flags;
     link->shown.locks = pose.locks;
@@ -421,8 +424,12 @@ void trail_group_leave(TrailGroup *g, int slot) {
 }
 
 void trail_group_step(TrailGroup *g, float dt) {
-    for (int i = 1; i <= NET_PLAYERS; i++)
-        trail_step(&g->slot[i], dt);
+    if (g->style_in > 0) g->style_in -= dt;
+    for (int i = 1; i <= NET_PLAYERS; i++) {
+        TrailLink *p = &g->slot[i];
+        if (p->livery && (p->style_left -= dt) <= 0) p->livery = 0;
+        trail_step(p, dt);
+    }
 }
 
 size_t trail_group_send(TrailGroup *g, uint8_t *data, const NetPose *local, const uint8_t *credits) {
@@ -439,7 +446,48 @@ size_t trail_group_send(TrailGroup *g, uint8_t *data, const NetPose *local, cons
     return TRAIL_FRAME_SIZE;
 }
 
+/* Optional 40-byte update. A 7.0–7.2 receiver ignores this length.
+ * Never advances a pose sequence, extends contact or modifies unlocks.
+ * Each entry is the driver's current join ID followed by its finish bits. */
+bool trail_style_send(TrailGroup *g, uint8_t *data, uint16_t local) {
+    if (g->style_in > 0) return false;
+    bool active = local != 0;
+    if (g->self == 1)
+        for (int i = 2; i <= NET_PLAYERS; i++)
+            active |= g->slot[i].livery != 0;
+    if (!active && !g->clear_repeats) return false;
+    g->clear_repeats = active ? 3 : g->clear_repeats - 1;
+    g->style_in = .8f;
+    write_header(data, g->slot[1].room);
+    for (int i = 1; i <= NET_PLAYERS; i++) {
+        uint8_t *entry = data + 12 + 6 * (i - 1);
+        put32(entry, g->self == 1 || i == g->self ? g->slot[i].guest : 0);
+        put16(entry + 4, i == g->self ? local : g->self == 1 ? g->slot[i].livery : 0);
+    }
+    put32(data + TRAIL_STYLE_SIZE - 4, crc32(data, TRAIL_STYLE_SIZE - 4));
+    return true;
+}
+static bool style_receive(TrailGroup *g, int source, const uint8_t *data) {
+    TrailRoom room = g->slot[1].room;
+    if (source < 1 || source > NET_PLAYERS || source == g->self || (g->self != 1 && source != 1) ||
+        !valid(data, TRAIL_STYLE_SIZE) || get32(data + 4) != room.seed || get32(data + 8) != room.id)
+        return false;
+    bool changed = false;
+    for (int i = 1; i <= NET_PLAYERS; i++) {
+        if (i == g->self || (g->self == 1 && source != i)) continue;
+        TrailLink *p = &g->slot[i];
+        const uint8_t *entry = data + 12 + 6 * (i - 1);
+        uint16_t style = get16(entry + 4);
+        if (!p->visible || get32(entry) != p->guest || !valid_rewards(ALL_AWARDS, style)) continue;
+        p->livery = style;
+        p->style_left = 3.2f;
+        changed = true;
+    }
+    return changed;
+}
+
 bool trail_group_receive(TrailGroup *g, int source, const uint8_t *data, size_t size) {
+    if (size == TRAIL_STYLE_SIZE) return style_receive(g, source, data);
     TrailLink *host = &g->slot[1];
     if (g->self == 1) {
         if (source < 2 || source > NET_PLAYERS) return false;

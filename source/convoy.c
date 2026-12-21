@@ -41,6 +41,7 @@ NetPose convoy_pose(const Convoy *c, const Truck *t, bool ping, bool fixed, bool
                  .rig = t->rig,
                  .kit = t->kit,
                  .parts = t->parts,
+                 .livery = t->livery,
                  .brake = t->brake,
                  .locks = t->locks};
     for (int i = 0; i < 4; ++i) {
@@ -66,6 +67,7 @@ void convoy_truck(Truck *out, const NetPose *p) {
                    .rig = p->rig,
                    .kit = p->kit,
                    .parts = p->parts,
+                   .livery = p->livery,
                    .brake = p->brake,
                    .locks = p->locks,
                    .lights = (p->flags & NET_LIGHTS) != 0,

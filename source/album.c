@@ -155,7 +155,7 @@ void album_input(u32 down, float dt) {
     for (int i = 0; i < PHOTO_PAGE && roll->start + i < count; ++i)
         if (tap(thumb_x(i) - 3, thumb_y(i) - 3, 101, 63)) select_photo(roll->start + i);
     stream_page();
-    int zoom = !!(held & KEY_ZL) - !!(held & KEY_ZR);
+    int zoom = !!(held & KEY_ZR) - !!(held & KEY_ZL);
     if (down & KEY_A) roll->zoom = roll->zoom > 1 ? 1 : 2;
     roll->zoom = camera_zoom(roll->zoom, zoom, 0, dt);
     circlePosition pad;

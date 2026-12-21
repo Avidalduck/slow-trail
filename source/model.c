@@ -1,5 +1,6 @@
 #include "model.h"
 #include "rig.h"
+#include "rewards.h"
 #include "world.h"
 #include <math.h>
 
@@ -8,7 +9,8 @@ static int box(Vtx *v, int n, float x, float y, float z, float a, float b, float
     return mesh_box(v, n, MODEL_CAP, x, y, z, a, b, c, ((rgb >> 16) & 255) / 255.f,
                     ((rgb >> 8) & 255) / 255.f, (rgb & 255) / 255.f, 1);
 }
-static int wheel(Vtx *v, int n, float x, float y, float z, float spin, bool spare, float radius) {
+static int wheel(Vtx *v, int n, float x, float y, float z, float spin, bool spare, float radius,
+                 unsigned rims) {
     float sign = x > 0 ? 1 : -1;
     int start = n;
     for (int i = 0; i < 10; i++) {
@@ -23,8 +25,15 @@ static int wheel(Vtx *v, int n, float x, float y, float z, float spin, bool spar
         /* Contrast between the five spokes and the recesses, with one
          * painted balance mark so slow wheel rotation reads at 400 px. */
         l = i % 2 ? .73f : .22f;
-        n = mesh_tri(v, n, MODEL_CAP, u, .22f * c, .22f * s, u, .22f * d, .22f * t, u, 0, 0, l, l * .97f,
-                     l * .87f, 1);
+        float red = l, green = l * .97f, blue = l * .87f;
+        if (rims) {
+            float shade = (i % 2 ? 1.f : .33f) / 255.f;
+            red = (rims >> 16) * shade;
+            green = ((rims >> 8) & 255) * shade;
+            blue = (rims & 255) * shade;
+        }
+        n = mesh_tri(v, n, MODEL_CAP, u, .22f * c, .22f * s, u, .22f * d, .22f * t, u, 0, 0, red, green,
+                     blue, 1);
         if (!spare) {
             n = mesh_tri(v, n, MODEL_CAP, -u, radius * c, radius * s, -u, radius * d, radius * t, -u, 0,
                          0, .10f, .105f, .12f, 1);
@@ -55,6 +64,14 @@ int truck_model(Vtx *v, const Truck *t, int slot, bool ping) {
         if (slot) roof = paint;
         paint = 0xd8b56a;
     }
+    unsigned rims = finish_rgb(t->livery & RIMS);
+    if (t->livery & PAINTS) {
+        paint = finish_rgb(t->livery & PAINTS);
+        roof = slot                             ? player_paint(slot)
+               : (t->livery & (1u << FOLKLORE)) ? 0xbe9142
+               : (t->livery & (1u << SALVAGE))  ? steel
+                                                : trim;
+    }
     float back = pickup ? -.39f : scout ? -.68f : -1.45f;
     float length = (.59f - back) * .5f, centre = .59f - length;
     n = box(v, n, 0, .49f, 0, .66f, .14f, 1.42f, steel);
@@ -73,6 +90,20 @@ int truck_model(Vtx *v, const Truck *t, int slot, bool ping) {
         if (scout) n = box(v, n, 0, 1.77f, -1.25f, .73f, .05f, .051f, steel);
     }
     n = box(v, n, 0, 1.13f, 1.09f, .77f, .048f, .44f, paint);
+    if (t->livery & STRIPES) {
+        unsigned rgb = finish_rgb(t->livery & STRIPES);
+        float r = (rgb >> 16) / 255.f, g = ((rgb >> 8) & 255) / 255.f, b = (rgb & 255) / 255.f;
+        /* Decals clear the actual hood and both sides of all three body shapes. */
+        for (int k = -1; k <= 1; k += 2) {
+            float x = k * .824f, a = k * .20f - .12f, d = a + .24f;
+            n = mesh_quad(v, n, MODEL_CAP, x, .82f, -1.53f * k, x, .99f, -1.53f * k, x, .99f, 1.53f * k,
+                          x, .82f, 1.53f * k, r, g, b, 1);
+            n = mesh_quad(v, n, MODEL_CAP, a, 1.183f, 1.52f, d, 1.183f, 1.52f, d, 1.183f, .66f, a,
+                          1.183f, .66f, r, g, b, 1);
+            n = mesh_quad(v, n, MODEL_CAP, a, 1.855f, .66f, d, 1.855f, .66f, d, 1.855f, back - .07f, a,
+                          1.855f, back - .07f, r, g, b, 1);
+        }
+    }
     n = box(v, n, 0, .8f, 1.548f, .45f, .127f, .025f, steel);
     /* Thin slats, side steps and spring seats stay readable in the garage
      * without a texture atlas. Keep detail behind each wheel's inner face. */
@@ -90,7 +121,16 @@ int truck_model(Vtx *v, const Truck *t, int slot, bool ping) {
         n = box(v, n, .828f * k, 1.015f, back + .24f, .014f, .025f, .113f, steel);
         n = box(v, n, .94f * k, 1.32f, .5f, .12f, .09f, .07f, steel);
         n = box(v, n, .65f * k, .87f, 1.55f, .13f, .112f, .04f, t->lights ? 0xfff4c4 : 0x6d6450);
-        if (t->lights) n = box(v, n, .65f * k, .87f, 1.62f, .07f, .06f, .02f, 0xfffbe8);
+        if (t->lights) {
+            /* The lenses emit light even when the world is tinted for night. */
+            int lens = n;
+            n = box(v, n, .65f * k, .87f, 1.62f, .117f, .098f, .02f, 0xfffbe8);
+            for (int j = lens; j < n; j++) {
+                v[j].r *= 8;
+                v[j].g *= 6;
+                v[j].b *= 3;
+            }
+        }
         n = box(v, n, .68f * k, .86f, -1.56f, .095f, .115f, .045f, t->brake ? 0xff442a : 0xa21c1a);
         n = box(v, n, .68f * k, 1.02f, -1.56f, .095f, .039f, .045f, 0xffbf43);
         if (t->kit & KIT_RACK) {
@@ -106,7 +146,7 @@ int truck_model(Vtx *v, const Truck *t, int slot, bool ping) {
                     (t->kit & KIT_LIFT) ? 0xd7a639 : steel);
             int start = n;
             n = wheel(v, n, k * .84f, .4f - drop, j * 1.06f, t->spin + t->phase[slot], false,
-                      tyre_radius(t->kit));
+                      tyre_radius(t->kit), rims);
             if (j > 0 && t->steer != 0.f) {
                 float a = -.46f * t->steer, c = cosf(a), s = sinf(a);
                 for (int i = start; i < n; i++) {
@@ -137,7 +177,7 @@ int truck_model(Vtx *v, const Truck *t, int slot, bool ping) {
         n = box(v, n, 0, y, z - .396f, .17f, .12f, .01f, trim);
     }
     if (!pickup)
-        n = wheel(v, n, .18f, 1.028f, -1.722f, 0, true, tyre_radius(t->kit));
+        n = wheel(v, n, .18f, 1.028f, -1.722f, 0, true, tyre_radius(t->kit), rims);
     else
         n = box(v, n, 0, 1.04f, -1.55f, .36f, .04f, .016f, trim);
     if (ping) n = box(v, n, 0, (t->kit & KIT_CARGO) ? 2.91f : 2.28f, centre, .39f, .1f, .13f, 0xffef52);

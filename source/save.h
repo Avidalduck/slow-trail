@@ -57,6 +57,7 @@ typedef struct {
     uint8_t badges, sites, rig, kit;
     int16_t region;
     uint8_t job, stage;
+    uint16_t earned, livery;
     uint32_t checksum;
 } Logbook;
 bool book_load(const char *path, Logbook *out);

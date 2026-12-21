@@ -23,6 +23,7 @@
 #include "rig.h"
 #include "controls.h"
 #include "convoy.h"
+#include "lamps.h"
 #include "rally.h"
 #include "save.h"
 #include "autosave.h"
@@ -59,6 +60,10 @@ static Weather weather;
 static Trip trip, home_trip;
 static Board board = {.pin = -1};
 static Logbook book;
+static Challenges challenges;
+static unsigned unlocked;
+static float reward_time;
+static int reward_row;
 static bool book_dirty, quit_warning, rescue_latched;
 static float retry_t;
 static DriveModes drive_modes;
@@ -79,7 +84,8 @@ static Guide guide;
 static double time_of_day = .35;
 static float anim_t, autosave_t, toast_t;
 static float cam_x, cam_y, cam_z, cam_orbit, cam_dist = 8.05f, photo_yaw, photo_pitch;
-static float cam_pitch, tilt_hint;
+static float cam_pitch, tilt_hint, elevation, pivot_blend;
+static bool raised_view;
 static bool manual_pitch;
 static float trail_x[TRAIL_MAX], trail_z[TRAIL_MAX], gas;
 static int trail_count, trail_head;
@@ -159,6 +165,7 @@ static Driver driver(void) {
 }
 static void sync_kit(void) {
     car.rig = book.rig;
+    car.livery = book.livery;
     car.kit = book.kit | (has_cargo(&trip.state, net_slot()) ? KIT_CARGO : 0);
 }
 static void collect_save(bool wait) {
@@ -216,6 +223,13 @@ static void award(int mask) {
             toast_set(line);
         }
     book_dirty = true;
+}
+static void check_achievements(int species_in_shot) {
+    unsigned earned =
+        achievements_update(&challenges, &book, &car, world_cabin_count(), &guide, species_in_shot);
+    if (!earned) return;
+    book_dirty = true;
+    unlocked |= earned;
 }
 static bool rescue_job(void) {
     return trip.state.job == JOB_RESCUE && active_trip(&trip.state);
@@ -292,7 +306,16 @@ static void expedition(float dt) {
 static void handle_board(u32 down, float dt) {
     if (down & (KEY_DUP | KEY_DDOWN | KEY_L | KEY_R | KEY_TOUCH)) toast_t = 0;
     int action = board_input(&board, down, dt);
+    if (board.page == AWARDS) reward_time = 0;
     if (action == STAY) return;
+    if (action == WEAR) {
+        if (wear_reward(&book, board.row)) {
+            sync_kit();
+            book_dirty = true;
+            toast_t = 0;
+        }
+        return;
+    }
     if (action == EQUIP) {
         if (fabsf(car.speed) > .45f || car.airborne || car.tipped || car.floating)
             toast_set("Park on dry ground before fitting gear.");
@@ -363,11 +386,13 @@ static void reset_view(void) {
         if (!survey_open(guest ? NULL : files->survey, atlas_seed))
             toast_set("Map read failed. Check the SD card.");
     }
+    challenges.clean = 0;
     drive_modes = (DriveModes){0};
     convoy_reset(&link_state);
     cam_ready = false;
     cam_orbit = 0;
-    cam_pitch = 0;
+    pivot_blend = elevation = cam_pitch = 0;
+    raised_view = false;
     tilt_hint = 0;
     manual_pitch = false;
     trail_head = trail_count = 0;
@@ -644,17 +669,23 @@ static void drive(float dt, u32 down) {
     hidCircleRead(&pad);
     hidCstickRead(&c);
     float dx = pad_axis(c.dx, 0), dy = pad_axis(c.dy, 0);
-    cam_orbit += dt * (dx * 2.4f + axis(held, KEY_R, KEY_L) * 1.55f);
+    float lift = pad_lift(pad.dx, pad.dy);
+    cam_orbit -= dt * (dx * 2.4f + camera_pair(held & KEY_L, held & KEY_R) * 1.55f);
     tilt_hint = fmaxf(0, tilt_hint - dt);
     if ((held & KEY_L) && (held & KEY_R)) {
         cam_orbit = 0;
+        manual_pitch = raised_view = false;
+    } else if (lift) {
+        raised_view = true;
         manual_pitch = false;
+        elevation = boom_angle(elevation, lift * dt * 1.40f);
+        tilt_hint = 2;
     } else if (dy) {
         manual_pitch = true;
         cam_pitch = aim_pitch(cam_pitch, dy * dt * 1.52f);
         tilt_hint = 2;
     }
-    cam_dist = clampf(cam_dist + dt * 7 * axis(held, KEY_ZR, KEY_ZL), 5.5f, 16);
+    cam_dist = clampf(cam_dist - dt * 7 * camera_pair(held & KEY_ZL, held & KEY_ZR), 5.5f, 16);
     if (tap(82, 204, 74, 30)) {
         car.lights = !car.lights;
         toast_set(car.lights ? "Lights on." : "Lights off.");
@@ -799,6 +830,9 @@ static void drive(float dt, u32 down) {
             car.speed = car.slide = 0;
         }
     }
+    clean_drive(&challenges, &car, hypotf(car.x - old_x, car.z - old_z),
+                was_towing || was_towed || link_state.towing || link_state.towed ||
+                    (trip.input & ACTION_PULL));
     if (fabsf(remainderf(old_yaw - car.yaw, 6.2831853f)) > 2.7f) cam_ready = false;
     if (link_state.towing || link_state.towed)
         toast_t = 0;
@@ -957,6 +991,7 @@ static int save_photo_bmp(u8 *fb, u16 fw, u16 fh) {
         for (int k = 0; k < ANIMAL_KINDS; k++)
             if (snap.number[k] && !guide.entry[k].photos) new_entries |= 1u << k;
         if (guide_record_frame(files->guide, &guide, &snap)) {
+            check_achievements(snap.count);
             gallery_kind = snap.primary;
             snprintf(photo_msg, sizeof photo_msg, "pic%02d.bmp    %d species    %d new", n, snap.count,
                      __builtin_popcount(new_entries));
@@ -1215,8 +1250,8 @@ static void viewfinder(void) {
     snprintf(s, sizeof s, "%.1fx    /    %d in frame", zoom, frame->animals);
     label(139, 6, 173, .46f, GOLD, s, true);
     /* Lens scale. The active tick follows the optical field of view. */
-    label(6, 35, 64, .41f, INK, "ZR / Down", false);
-    label(250, 35, 64, .41f, INK, "ZL / Up", true);
+    label(6, 35, 64, .41f, INK, "ZL / Down", false);
+    label(250, 35, 64, .41f, INK, "ZR / Up", true);
     C2D_DrawRectSolid(76, 42, .2f, 168, 2, HAZE);
     for (int i = 0; i < 4; i++)
         C2D_DrawRectSolid(76 + 56 * i, 39, .22f, 2, 8, INK);
@@ -1327,7 +1362,7 @@ static void dashboard(void) {
         if (quit_warning)
             button(8, 109, 304, 22, "Save failed. X again quits without retrying.", RUST, PAPER);
         else if (!diagnostics)
-            button(8, 109, 304, 22, "Left    Trips   /   Garage   /   Atlas", GOLD, INK);
+            button(8, 109, 304, 22, "Left    Trips  /  Garage  /  Atlas  /  Awards", GOLD, INK);
         if (diagnostics && !quit_warning) {
             snprintf(s, sizeof s, "Peak %.0f ms  %s    /    SD%s %.0f ms", peak_frame, peak_stage,
                      foreground_save ? "*" : "", peak_save);
@@ -1340,7 +1375,8 @@ static void dashboard(void) {
             label(9, 150, 301, .45f, INK, s, false);
         } else {
             label(9, 133, 302, .44f, INK, "Up high   Down low   Left hold off   Right hold on", false);
-            label(9, 150, 302, .44f, INK, "Select crawl    Y winch    L/R orbit    ZL/ZR zoom", false);
+            label(9, 150, 302, .44f, INK, "Pad up/down lifts view    ZL out    ZR in    L/R turn",
+                  false);
         }
         button(8, 172, 89, 24, "Up   Guide", INK, GOLD);
         button(101, 172, 119, 24, "Right   Camera roll", INK, GOLD);
@@ -1430,8 +1466,9 @@ static void dashboard(void) {
             hint = "Crate. Stop and press A.";
     }
     char angle[64];
-    if (manual_pitch && tilt_hint > 0) {
-        snprintf(angle, sizeof angle, "View  %+.0f deg    /    L + R to center", cam_pitch * 57.29578f);
+    if ((manual_pitch || raised_view) && tilt_hint > 0) {
+        snprintf(angle, sizeof angle, "View  %+.0f deg    /    L + R to center",
+                 (manual_pitch ? cam_pitch : elevation) * 57.29578f);
         hint = angle;
     }
     if (car.tipped) hint = "Rolled over. Press X to recover.";
@@ -1563,22 +1600,26 @@ static int spray(Vtx *v, int n) {
     }
     return n;
 }
-/* One merged low beam for both lamps. Use the truck's axes, independent of
- * camera orbit. The vertical axis is scaled to keep the pool wide and low. */
+/* Every visible driver owns one cone, even with our own lights off. */
+static void active_lamps(int count) {
+    for (int i = 0; i < NET_PLAYERS; i++)
+        C3D_BoolUnifSet(GPU_VERTEX_SHADER, u_lamps_on + i, i < count);
+}
 static void headlights(float ox, float oz, float daylight) {
-    if (!car.lights) return;
-    float sy = sinf(car.yaw), cy = cosf(car.yaw);
-    float sr = sinf(car.roll), cr = cosf(car.roll);
-    float sp = sinf(car.pitch - .04f), cp = cosf(car.pitch - .04f);
+    Beam lamps[NET_PLAYERS];
+    int count = convoy_beams(lamps, &car, peer, ox, oz);
+    active_lamps(count);
+    if (!count) return;
     float power = clampf((1.f - daylight) * 1.26f, .10f, 1.f);
-    C3D_BoolUnifSet(GPU_VERTEX_SHADER, u_lamps_on, true);
-    C3D_FVUnifSet(GPU_VERTEX_SHADER, u_lamp_origin, car.x - ox, car.y + .87f, car.z - oz, 0);
-    C3D_FVUnifSet(GPU_VERTEX_SHADER, u_lamp_forward, cp * sy - sp * sr * cy, sp * cr,
-                  cp * cy + sp * sr * sy, 1.f / 42.f);
-    C3D_FVUnifSet(GPU_VERTEX_SHADER, u_lamp_side, cr * cy, sr, -cr * sy, 0);
-    C3D_FVUnifSet(GPU_VERTEX_SHADER, u_lamp_up, 1.6f * (-sp * sy - cp * sr * cy), 1.6f * cp * cr,
-                  1.6f * (-sp * cy + cp * sr * sy), 0);
     C3D_FVUnifSet(GPU_VERTEX_SHADER, u_lamp_color, 1.15f * power, .93f * power, .62f * power, 0);
+    for (int i = 0; i < count; i++) {
+        const Beam *b = &lamps[i];
+        C3D_FVUnifSet(GPU_VERTEX_SHADER, u_lamp_origin + i, b->x, b->y, b->z, 0);
+        C3D_FVUnifSet(GPU_VERTEX_SHADER, u_lamp_forward + i, b->forward[0], b->forward[1], b->forward[2],
+                      1.f / 42.f);
+        C3D_FVUnifSet(GPU_VERTEX_SHADER, u_lamp_side + i, b->side[0], b->side[1], b->side[2], 0);
+        C3D_FVUnifSet(GPU_VERTEX_SHADER, u_lamp_up + i, b->up[0], b->up[1], b->up[2], 0);
+    }
 }
 static void render(float dt) {
     if (map_open) {
@@ -1600,7 +1641,8 @@ static void render(float dt) {
     }
     float sr, sg, sb, tr, tg, tb;
     sky_and_tint(&sr, &sg, &sb, &tr, &tg, &tb);
-    bool garage = board.open && board.page == GARAGE;
+    bool awards = board.open && board.page == AWARDS;
+    bool garage = awards || (board.open && board.page == GARAGE);
     if (!gallery && !garage) weather_tint(weather, &sr, &sg, &sb, &tr, &tg, &tb);
     float ox = world_origin_x(), oz = world_origin_z();
     float heading = photo_mode ? photo_yaw : car.yaw + cam_orbit;
@@ -1647,11 +1689,23 @@ static void render(float dt) {
         float inspect = fmaxf(close, side * .85f);
         if (car.tipped) inspect = 1;
         ty -= 1.38f * inspect;
-        float x = car.x - fx * cam_dist, z = car.z - fz * cam_dist;
+        float anchor = car.y + 1.31f;
+        float span = cam_dist;
         float incline = car.tipped || car.airborne ? 0 : car.pitch * cosf(cam_orbit);
         float follow = clampf(incline, -.42f, .42f) * .55f + clampf(incline - .42f, 0, .50f) * .88f;
         float y = car.y + 2.15f + cam_dist * .21f - 1.35f * inspect - cam_dist * follow;
+        if (raised_view) {
+            float rise;
+            orbit_boom(cam_dist, y - anchor, elevation, &span, &rise);
+            y = anchor + rise;
+        } else {
+            elevation = boom_angle(atan2f(y - anchor, span), 0);
+        }
+        float x = car.x - fx * span, z = car.z - fz * span;
         float k = cam_ready ? 1 - expf(-10 * dt) : 1;
+        /* Ease the aim from the road ahead to the cab and back. */
+        pivot_blend += ((raised_view ? 1.f : 0.f) - pivot_blend) * k;
+        ty += (anchor - ty) * pivot_blend;
         cam_x += (x - cam_x) * k;
         cam_z += (z - cam_z) * k;
         cam_y += (y - cam_y) * k;
@@ -1660,8 +1714,7 @@ static void render(float dt) {
          * instead of lifting it over the whole canyon. */
         float dx = cam_x - tx, dz = cam_z - tz;
         float length = fmaxf(.1f, hypotf(dx, dz));
-        float anchor = car.y + 1.31f;
-        float slope = fminf(1.08f, (cam_y - anchor) / length);
+        float slope = fminf(1.08f + 2.72f * pivot_blend, (cam_y - anchor) / length);
         Precinct precinct = world_precinct((int)floorf(tz / 1200.f));
         float north = precinct_z(precinct);
         bool court = fabsf(tx - precinct.x) < 41.f && fabsf(tz - north) < 44.f;
@@ -1675,7 +1728,7 @@ static void render(float dt) {
                            .72f;
             if ((below && viaduct_pier(px, pz)) ||
                 (court && naos_blocked(px - precinct.x, pz - north, precinct.key)) ||
-                ground > anchor + 1.06f * d) {
+                ground > anchor + fmaxf(1.06f, slope) * d) {
                 float keep = fminf(length, fmaxf(2.9f, d - length / samples - .24f));
                 cam_x = tx + dx * (keep / length);
                 cam_z = tz + dz * (keep / length);
@@ -1713,7 +1766,7 @@ static void render(float dt) {
     C3D_FVUnifSet(GPU_VERTEX_SHADER, u_fog_color, sr, sg, sb, 1);
     C3D_FVUnifSet(GPU_VERTEX_SHADER, u_tint, 1, 1, 1, 1);
     C3D_FVUnifSet(GPU_VERTEX_SHADER, u_fog_range, 1600, 1.f / 400, 0, 0);
-    C3D_BoolUnifSet(GPU_VERTEX_SHADER, u_lamps_on, false);
+    active_lamps(0);
     C3D_DepthTest(false, GPU_ALWAYS, GPU_WRITE_COLOR);
     int n = sky_model(models, cam_x - ox, cam_y, cam_z - oz, sr, sg, sb, sky_clock);
     if (!gallery && !garage) weather_sky(models, n, weather, sr, sg, sb);
@@ -1812,14 +1865,30 @@ static void render(float dt) {
             if (photo_mode) world_photo_peer(fleet, used);
             submit(fleet, used);
         }
-        C3D_BoolUnifSet(GPU_VERTEX_SHADER, u_lamps_on, false);
+        active_lamps(0);
         C3D_FVUnifSet(GPU_VERTEX_SHADER, u_tint, 1, 1, 1, 1);
         n = weather_model(scenery + SITE_CAP, weather, cam_x - ox, cam_y, cam_z - oz, anim_t);
         if (n) submit(scenery + SITE_CAP, n);
     }
     C2D_Prepare();
     C2D_TextBufClear(text_buf);
-    if (garage) {
+    if (awards) {
+        C2D_SceneBegin(target_top);
+        char title[52];
+        snprintf(title, sizeof title, "ACHIEVEMENTS     %d / %d", __builtin_popcount(book.earned),
+                 AWARD_COUNT);
+        C2D_DrawRectSolid(10, 10, .5f, 194, 25, INK);
+        label(18, 15, 178, .46f, GOLD, title, false);
+        unsigned bit = 1u << board.row;
+        C2D_DrawRectSolid(10, 202, .5f, 264, 28, INK);
+        C2D_DrawRectSolid(10, 202, .55f, 82, 28, GOLD);
+        label(12, 208, 78, .44f, INK,
+              book.livery & bit   ? "FITTED"
+              : book.earned & bit ? "READY"
+                                  : "PREVIEW",
+              true);
+        label(102, 207, 162, .51f, PAPER, achievements[board.row].prize, false);
+    } else if (garage) {
         C2D_SceneBegin(target_top);
         int row = board.row;
         const char *text = row < RIG_COUNT ? parts[row] : parts[book.rig];
@@ -1829,6 +1898,17 @@ static void render(float dt) {
             C2D_DrawRectSolid(136, 10, .5f, 81, 25, GOLD);
             label(138, 15, 77, .42f, INK, "PREVIEW", true);
         }
+    }
+    if (!paused && !photo_mode && !meet && reward_time > 0) {
+        C2D_SceneBegin(target_top);
+        const Achievement *a = &achievements[reward_row];
+        C2D_DrawRectSolid(60, 9, .5f, 280, 39, INK);
+        C2D_DrawRectSolid(60, 9, .55f, 4, 39, GOLD);
+        char text[70];
+        snprintf(text, sizeof text, "Unlocked    /    %s", a->name);
+        label(68, 11, 264, .49f, GOLD, text, true);
+        snprintf(text, sizeof text, "%s    /    Trips +   >   Awards", a->prize);
+        label(68, 30, 264, .40f, PAPER, text, true);
     }
     if (secret) {
         C2D_SceneBegin(target_top);
@@ -1849,7 +1929,8 @@ static void render(float dt) {
     if (roster)
         meet_screen();
     else if (board.open)
-        board_draw(&board, &trip, &book, &car, guest, time_of_day, toast_t > 0 ? toast : NULL);
+        board_draw(&board, &trip, &book, &car, guest, time_of_day, toast_t > 0 ? toast : NULL,
+                   &challenges);
     else if (slots_open)
         slot_screen();
     else if (gallery)
@@ -1939,7 +2020,7 @@ static bool update(float dt) {
     else if (slots_open)
         slot_input(down);
     else if (gallery) {
-        guide_zoom = clampf(guide_zoom + dt * axis(hidKeysHeld(), KEY_ZL, KEY_ZR), 1.f, 1.75f);
+        guide_zoom = clampf(guide_zoom + dt * axis(hidKeysHeld(), KEY_ZR, KEY_ZL), 1.f, 1.75f);
         int count = world_animal_count();
         if ((down & (KEY_B | KEY_START)) || tap(6, 204, 308, 30))
             gallery = false;
@@ -1996,9 +2077,10 @@ static bool update(float dt) {
         float dx = camera_axis(pad.dx, c.dx, axis(held, KEY_DRIGHT, KEY_DLEFT));
         float dy = camera_axis(pad.dy, c.dy, 0);
         bool center = (held & KEY_L) && (held & KEY_R);
-        dx = clampf(dx - axis(held, KEY_R, KEY_L), -1, 1);
+        dx = clampf(dx + camera_pair(held & KEY_L, held & KEY_R), -1, 1);
         float old_zoom = zoom;
-        zoom = camera_zoom(zoom, axis(held, KEY_ZL, KEY_ZR), axis(held, KEY_DUP, KEY_DDOWN), dt);
+        zoom = camera_zoom(zoom, camera_pair(held & KEY_ZL, held & KEY_ZR),
+                           axis(held, KEY_DUP, KEY_DDOWN), dt);
         if (center) {
             photo_yaw = car.yaw;
             photo_pitch = 0;
@@ -2058,6 +2140,15 @@ static bool update(float dt) {
     network(dt);
     mark_stage("Radio", svcGetSystemTick());
     expedition(dt);
+    check_achievements(0);
+    if (!paused && !photo_mode && !meet) {
+        reward_time = fmaxf(0, reward_time - dt);
+        if (!reward_time && unlocked) {
+            reward_row = __builtin_ctz(unlocked);
+            unlocked &= unlocked - 1;
+            reward_time = 3.5f;
+        }
+    }
     queue_save();
     mark_stage("Tasks/SD", svcGetSystemTick());
     weather = weather_at(time_of_day, car.y, world_seed());
@@ -2078,7 +2169,7 @@ static void loading(const char *stage) {
     C2D_DrawTriangle(150, 96, GOLD, 184, 49, GOLD, 220, 96, GOLD, .44f);
     C2D_DrawTriangle(186, 96, PAPER, 217, 61, PAPER, 251, 96, PAPER, .45f);
     label(0, 110, 400, .95f, PAPER, "SLOW TRAIL", true);
-    label(0, 149, 400, .48f, GOLD, "MARBLE PASS   /   7.2", true);
+    label(0, 149, 400, .48f, GOLD, "MARBLE PASS   /   7.3", true);
     C2D_TargetClear(target_bot, PAPER);
     C2D_SceneBegin(target_bot);
     label(0, 103, 320, .56f, INK, stage, true);
@@ -2098,6 +2189,8 @@ static void play_world(int index, bool chart_available) {
     last_photo = gallery_kind = saved_parts = current_slot = confirmation = 0;
     guide = (Guide){0};
     book = (Logbook){0};
+    challenges = (Challenges){0};
+    reward_time = unlocked = 0;
     board = (Board){.pin = -1};
     if (!chart_available) toast_set("Map background unavailable.");
     loading("Opening logbook...");
@@ -2117,6 +2210,9 @@ static void play_world(int index, bool chart_available) {
     consumed_keys = hidKeysHeld() & (KEY_A | KEY_B | KEY_Y | KEY_L | KEY_R);
     if (!parts_load(files->parts, &saved_parts)) toast_set("Check the SD card. Upgrade read failed.");
     car.parts = saved_parts;
+    check_achievements(0);
+    if (unlocked && toast_t <= 0) toast_set("Rewards ready. Tap Trips + then Awards.");
+    unlocked = 0;
     weather = weather_at(time_of_day, car.y, world_seed());
     loading("Starting the drive...");
     sound_start();

@@ -8,6 +8,7 @@ enum {
     TRAIL_WORLD_VERSION = 7, /* Same packet, different terrain and collision. */
     TRAIL_BEACON_SIZE = 16,
     TRAIL_PACKET_SIZE = 92,
+    TRAIL_STYLE_SIZE = 12 + NET_PLAYERS * 6 + 4,
     TRAIL_FRAME_SIZE = NET_PLAYERS * TRAIL_PACKET_SIZE + 12
 };
 
@@ -24,6 +25,8 @@ typedef struct {
     bool host, visible, received_once;
     float age, send_in, ping_left;
     NetPose target, shown;
+    uint16_t livery;
+    float style_left;
 } TrailLink;
 
 void trail_beacon(uint8_t *dst, TrailRoom room);
@@ -45,9 +48,12 @@ typedef struct {
     TrailLink slot[NET_PLAYERS + 1];
     uint8_t latest[NET_PLAYERS + 1][TRAIL_PACKET_SIZE];
     int self;
+    float style_in;
+    int clear_repeats;
 } TrailGroup;
 void trail_group_start(TrailGroup *g, TrailRoom room, int self, uint32_t id);
 void trail_group_leave(TrailGroup *g, int slot);
 void trail_group_step(TrailGroup *g, float dt);
 bool trail_group_receive(TrailGroup *g, int source, const uint8_t *data, size_t size);
 size_t trail_group_send(TrailGroup *g, uint8_t *data, const NetPose *local, const uint8_t *credits);
+bool trail_style_send(TrailGroup *g, uint8_t *data, uint16_t local);

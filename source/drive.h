@@ -24,6 +24,7 @@ typedef struct {
     /* Session dirt. coat 1 is mud, 2 is sand. parts holds PART_LIGHT and friends. */
     float grime;
     uint8_t coat, parts;
+    uint16_t livery; /* Local paint, wheel and stripe selections. */
 } Truck;
 typedef struct {
     float steer, throttle;

@@ -2,6 +2,7 @@
 #include "save.h"
 #include "formation.h"
 #include "rig.h"
+#include "rewards.h"
 #include "journey.h"
 #include <stdio.h>
 #include <string.h>
@@ -78,7 +79,15 @@ static bool valid_trip(int region, int job, int stage) {
                      : job == JOB_SUPPLY ? 1
                                          : 0);
 }
+/* Versions through 7.2 end with the checksum immediately after stage.
+ * Both formats cover their entire prefix with the same digest. */
+typedef struct {
+    uint8_t prefix[16];
+    uint32_t checksum;
+} LegacyBook;
+_Static_assert(offsetof(Logbook, earned) == 16 && sizeof(Logbook) == 24, "Logbook migration");
 typedef union {
+    LegacyBook legacy;
     Checkpoint checkpoint;
     SaveData drive;
     Guide guide;
@@ -91,11 +100,17 @@ static bool valid_record(const Record *r, size_t size) {
         return c->checksum == digest(c, offsetof(Checkpoint, checksum)) && valid(&c->drive) &&
                valid_trip(c->region, c->job, c->stage);
     }
-    if (size == sizeof(Logbook)) {
+    if (size == sizeof(Logbook) || size == sizeof(LegacyBook)) {
+        Logbook upgraded = {0};
         const Logbook *b = &r->book;
-        return b->magic == BOOK_MAGIC && b->checksum == digest(b, offsetof(Logbook, checksum)) &&
-               b->rig < RIG_COUNT && b->kit < KIT_CARGO && b->badges < 32 && b->sites < 64 &&
-               valid_trip(b->region, b->job, b->stage);
+        if (size == sizeof(LegacyBook)) {
+            memcpy(&upgraded, r->legacy.prefix, sizeof r->legacy.prefix);
+            upgraded.checksum = r->legacy.checksum;
+            b = &upgraded;
+        }
+        return b->magic == BOOK_MAGIC && b->checksum == digest(r, size - sizeof b->checksum) &&
+               valid_rewards(b->earned, b->livery) && b->rig < RIG_COUNT && b->kit < KIT_CARGO &&
+               b->badges < 32 && b->sites < 64 && valid_trip(b->region, b->job, b->stage);
     }
     if (size == sizeof(SaveData)) return valid(&r->drive);
     return size == sizeof(Guide) && r->guide.magic == GUIDE_MAGIC &&
@@ -133,6 +148,7 @@ static bool commit_record(const char *path, const Record *data, size_t size) {
         return false;
     }
     if (read_one(path, &probe, size) ||
+        (size == sizeof(Logbook) && read_one(path, &probe, sizeof(LegacyBook))) ||
         (size == sizeof(Checkpoint) && read_one(path, &probe, sizeof(SaveData)))) {
         remove(bak);
         if (rename(path, bak)) return false;
@@ -284,10 +300,23 @@ bool guide_record(const char *path, Guide *guide, int kind, float range) {
     return guide_record_frame(path, guide, &frame);
 }
 bool book_load(const char *path, Logbook *out) {
-    Record r;
-    if (!read_backup(path, &r, sizeof *out)) return false;
-    *out = r.book;
-    return true;
+    if (strlen(path) > 180) return false;
+    char bak[192];
+    snprintf(bak, sizeof bak, "%s.bak", path);
+    for (int i = 0; i < 2; i++) {
+        const char *file = i ? bak : path;
+        Record r;
+        if (read_one(file, &r, sizeof *out)) {
+            *out = r.book;
+            return true;
+        }
+        if (read_one(file, &r, sizeof(LegacyBook))) {
+            *out = (Logbook){0};
+            memcpy(out, r.legacy.prefix, sizeof r.legacy.prefix);
+            return true;
+        }
+    }
+    return false;
 }
 bool book_save(const char *path, const Logbook *book) {
     Record r = {.book = *book};

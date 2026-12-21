@@ -4,8 +4,8 @@
 .fvec tint
 .fvec fogColor
 .fvec fogRange
-.bool lampsOn
-.fvec lampOrigin, lampForward, lampSide, lampUp, lampColor
+.bool lampsOn, secondOn, thirdOn, fourthOn
+.fvec lampOrigin[4], lampForward[4], lampSide[4], lampUp[4], lampColor
 
 .constf myconst(0.0, 1.0, 0.05, 0.38)
 ; Near plane, reach, initial half width and beam spread per metre.
@@ -48,36 +48,62 @@
 	; Light the existing surface colours before fog. Only vertices in the
 	; forward range need the elliptical beam and distance falloff.
 	mov r5, tint
+	; The brightest cone wins at each vertex. A convoy sharing the
+	; same line cannot turn the road white. No extra terrain passes.
+	mov r10.x, zeros
 	ifu lampsOn
-		add r7.xyz, -lampOrigin, r0
-		dp3 r8.x, lampForward, r7
+		add r7.xyz, -lampOrigin[0], r0
+		dp3 r8.x, lampForward[0], r7
 		cmp beam.xy, lt, gt, r8.xx
 		ifc cmp.x && cmp.y
-			dp3 r9.x, lampSide, r7
-			dp3 r9.y, lampUp, r7
-			mov r9.z, zeros
-			dp3 r9.x, r9, r9
-			mov r8.y, beam.z
-			mad r8.y, r8.x, beam.w, r8.y
-			mul r8.y, r8.y, r8.y
-			rcp r8.y, r8.y
-			mul r8.y, r8.y, r9.x
-			add r8.y, ones, -r8.y
-			max r8.y, zeros, r8.y
-			mul r8.y, r8.y, r8.y
-			; Ease in around the bumper, then taper to black by 42 m.
-			mul r8.z, myconst.w, r8.x
-			min r8.z, ones, r8.z
-			mul r8.y, r8.y, r8.z
-			; lampForward.w = 1/reach
-			mul r8.x, lampForward.w, r8.x
-			mul r8.x, r8.x, r8.x
-			add r8.x, ones, -r8.x
-			mul r8.y, r8.y, r8.x
-			mul r8.y, r8.y, r8.x
-			mad r5.xyz, r8.yyyy, lampColor, r5
+			dp3 r9.x, lampSide[0], r7
+			dp3 r9.y, lampUp[0], r7
+			mov r8.w, lampForward[0].w
+			call falloff
+			nop
 		.end
+		nop
 	.end
+	ifu secondOn
+		add r7.xyz, -lampOrigin[1], r0
+		dp3 r8.x, lampForward[1], r7
+		cmp beam.xy, lt, gt, r8.xx
+		ifc cmp.x && cmp.y
+			dp3 r9.x, lampSide[1], r7
+			dp3 r9.y, lampUp[1], r7
+			mov r8.w, lampForward[1].w
+			call falloff
+			nop
+		.end
+		nop
+	.end
+	ifu thirdOn
+		add r7.xyz, -lampOrigin[2], r0
+		dp3 r8.x, lampForward[2], r7
+		cmp beam.xy, lt, gt, r8.xx
+		ifc cmp.x && cmp.y
+			dp3 r9.x, lampSide[2], r7
+			dp3 r9.y, lampUp[2], r7
+			mov r8.w, lampForward[2].w
+			call falloff
+			nop
+		.end
+		nop
+	.end
+	ifu fourthOn
+		add r7.xyz, -lampOrigin[3], r0
+		dp3 r8.x, lampForward[3], r7
+		cmp beam.xy, lt, gt, r8.xx
+		ifc cmp.x && cmp.y
+			dp3 r9.x, lampSide[3], r7
+			dp3 r9.y, lampUp[3], r7
+			mov r8.w, lampForward[3].w
+			call falloff
+			nop
+		.end
+		nop
+	.end
+	mad r5.xyz, r10.xxxx, lampColor, r5
 	mul r5, r5, inclr
 	add r4, fogColor, -r5
 	mad r4, r3.xxxx, r4, r5
@@ -85,4 +111,28 @@
 	mov outclr.w, ones
 
 	end
+.end
+
+.proc falloff
+	mov r9.z, zeros
+	dp3 r9.x, r9, r9
+	mov r8.y, beam.z
+	mad r8.y, r8.x, beam.w, r8.y
+	mul r8.y, r8.y, r8.y
+	rcp r8.y, r8.y
+	mul r8.y, r8.y, r9.x
+	add r8.y, ones, -r8.y
+	max r8.y, zeros, r8.y
+	mul r8.y, r8.y, r8.y
+	; Ease in around the bumper, then taper to black by 42 m.
+	mul r8.z, myconst.w, r8.x
+	min r8.z, ones, r8.z
+	mul r8.y, r8.y, r8.z
+	; r8.w = 1/reach
+	mul r8.x, r8.w, r8.x
+	mul r8.x, r8.x, r8.x
+	add r8.x, ones, -r8.x
+	mul r8.y, r8.y, r8.x
+	mul r8.y, r8.y, r8.x
+	max r10.x, r10.x, r8.y
 .end

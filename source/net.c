@@ -59,6 +59,7 @@ bool net_remote(int slot, NetPose *out) {
     const TrailLink *p = &radio.group.slot[slot];
     if (!p->visible || p->shown.flags & NET_STAGING) return false;
     *out = p->shown;
+    out->livery = p->livery;
     return true;
 }
 bool net_contact(int slot, NetPose *out) {
@@ -129,7 +130,8 @@ bool net_join(uint32_t *seed_out) {
     if (!scratch) return fail("Scan memory");
     udsNetworkScanInfo *results = NULL;
     size_t count = 0;
-    Result r = udsScanBeacons(scratch, SCAN_SIZE, &results, &count, wlan_id, TRAIL_WORLD_VERSION, NULL, false);
+    Result r =
+        udsScanBeacons(scratch, SCAN_SIZE, &results, &count, wlan_id, TRAIL_WORLD_VERSION, NULL, false);
     free(scratch);
 
     const char *error = R_FAILED(r) ? "Scan failed" : "No host found";
@@ -228,6 +230,9 @@ void net_tick(float dt, const NetPose *local, const uint8_t *credits) {
             unsigned before = radio.connected;
             if (radio.host && (!refresh_peers() || before != radio.connected)) return;
             fail("Send failed");
+        } else if (R_SUCCEEDED(r) && trail_style_send(g, tx, local->livery)) {
+            // Motion takes priority. Dropped finishes refresh on the next heartbeat.
+            udsSendTo(dest, DATA_CHANNEL, UDS_SENDFLAG_Default, tx, TRAIL_STYLE_SIZE);
         }
     }
 }

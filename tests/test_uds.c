@@ -2,6 +2,8 @@
 // transport and codec. Only the radio and clock are simulated.
 #include "../source/net.c"
 #include "rig.h"
+#include "lamps.h"
+#include "rewards.h"
 #include "terrain.h"
 
 #include <assert.h>
@@ -238,9 +240,11 @@ Result udsSendTo(u16 dest, u8 channel, u8 flags, const void *src, size_t bytes) 
     assert(device->connected && device->bound && channel == 1 && flags == UDS_SENDFLAG_Default);
     assert(!((uintptr_t)src & 3) && bytes <= UDS_DATAFRAME_MAXSIZE);
     if (current == HOST) {
-        assert(population() > 1 && dest == UDS_BROADCAST_NETWORKNODEID && bytes == TRAIL_FRAME_SIZE);
+        assert(population() > 1 && dest == UDS_BROADCAST_NETWORKNODEID &&
+               (bytes == TRAIL_FRAME_SIZE || bytes == TRAIL_STYLE_SIZE));
     } else {
-        assert(dest == UDS_HOST_NETWORKNODEID && bytes == TRAIL_PACKET_SIZE);
+        assert(dest == UDS_HOST_NETWORKNODEID &&
+               (bytes == TRAIL_PACKET_SIZE || bytes == TRAIL_STYLE_SIZE));
     }
     ++device->sends;
     device->last.source = current;
@@ -549,6 +553,82 @@ static void four_drivers(void) {
     check_room(ALL);
 }
 
+static void paints_and_headlights(void) {
+    four_drivers();
+    for (int i = 1; i <= LAST; i++)
+        local[i].livery = 1u << (i - 1);
+    local[4].livery |= 1u << ALL_TRADES | 1u << NATURALIST;
+    for (int mask = 0; mask < 16; ++mask) {
+        for (int i = 1; i <= LAST; i++) {
+            local[i].flags &= ~NET_LIGHTS;
+            if (mask & (1 << (i - 1))) local[i].flags |= NET_LIGHTS;
+        }
+        drive(mask ? 4 : 21, .1f);
+        for (int viewer = 1; viewer <= LAST; viewer++) {
+            use(viewer);
+            NetPose received[LAST + 1];
+            const NetPose *shown[LAST + 1] = {0};
+            for (int i = 1; i <= LAST; i++) {
+                if (i == viewer) continue;
+                assert(net_remote(i, &received[i]));
+                assert(received[i].livery == local[i].livery);
+                assert(received[i].flags == local[i].flags);
+                shown[i] = &received[i];
+            }
+            Truck self = {.x = local[viewer].x, .lights = !!(local[viewer].flags & NET_LIGHTS)};
+            Beam lights[NET_PLAYERS];
+            int count = convoy_beams(lights, &self, shown, 1024, -1024);
+            assert(count == __builtin_popcount(mask));
+            unsigned drivers = 0;
+            for (int j = 0; j < count; j++) {
+                int i = (int)(lights[j].x + 1024) / 10;
+                assert(i >= 1 && i <= LAST);
+                drivers |= 1u << (i - 1);
+            }
+            assert(drivers == (unsigned)mask);
+        }
+    }
+
+    // Old styles cannot recolor a replacement driver or refresh a stale pose.
+    use(HOST);
+    uint8_t packet[TRAIL_STYLE_SIZE];
+    TrailGroup guest = radio.group;
+    guest.self = 2;
+    guest.style_in = 0;
+    assert(trail_style_send(&guest, packet, 1u << FOLKLORE));
+    TrailGroup isolated = radio.group;
+    float age = isolated.slot[2].age;
+    assert(trail_group_receive(&isolated, 2, packet, sizeof packet));
+    assert(isolated.slot[2].livery == (1u << FOLKLORE) && isolated.slot[2].age == age);
+    assert(!trail_group_receive(&isolated, 3, packet, sizeof packet));
+    packet[17] ^= 1;
+    assert(!trail_group_receive(&isolated, 2, packet, sizeof packet));
+    packet[17] ^= 1;
+    trail_group_leave(&isolated, 2);
+    assert(!isolated.slot[2].livery);
+    isolated.slot[2].guest = guest.slot[2].guest + 1;
+    isolated.slot[2].visible = true;
+    assert(!trail_group_receive(&isolated, 2, packet, sizeof packet));
+    guest.style_in = 0;
+    assert(trail_style_send(&guest, packet, PAINTS));
+    assert(!trail_group_receive(&radio.group, 2, packet, sizeof packet));
+    trail_group_step(&isolated, 3.3f);
+    assert(!isolated.slot[3].livery);
+
+    for (int i = 1; i <= LAST; i++)
+        local[i].livery = 0;
+    drive(24, .1f);
+    for (int i = 1; i <= LAST; i++) {
+        use(i);
+        NetPose p;
+        for (int j = 1; j <= LAST; j++)
+            if (i != j) assert(net_remote(j, &p) && !p.livery);
+    }
+    finish();
+    puts("16 headlight combinations from all four seats, shared finishes, removal and stale styles "
+         "passed");
+}
+
 static void damaged_broadcast(void) {
     four_drivers();
     tick(2, .1f);
@@ -803,6 +883,7 @@ int main(int argc, char **argv) {
     startup_failures();
     two_drivers();
     transport_faults();
+    paints_and_headlights();
     damaged_broadcast();
     sustained_drive(extended);
     loss_and_recovery();
