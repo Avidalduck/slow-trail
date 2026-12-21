@@ -8,6 +8,14 @@
 bool survey_open(const char *base, uint32_t seed);
 bool survey_save(void);
 
+/* Stage on the game thread. A clean or guest map gives a successful NULL
+ * snapshot. Only survey_write may run on the SD thread. Complete on the
+ * game thread after joining, before opening another world or saving again. */
+typedef struct SurveyWrite SurveyWrite;
+bool survey_stage(SurveyWrite **out);
+bool survey_write(SurveyWrite *copy);
+void survey_complete(SurveyWrite *copy, bool ok);
+
 /* All three calls use only memory. Visit stamps only this location
  * and returns true if any ink changed. Light ranges from fog (0) to clear (1). */
 bool survey_visit(float x, float z);

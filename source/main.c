@@ -26,6 +26,7 @@
 #include "convoy.h"
 #include "rally.h"
 #include "save.h"
+#include "autosave.h"
 #include "sound.h"
 #include "photos.h"
 #include "album.h"
@@ -35,12 +36,7 @@
 #include "ruts.h"
 #include "chart.h"
 #include "survey.h"
-#define SURVEY_PATH "sdmc:/3ds/slowtrail/survey"
-#define BOOK_PATH "sdmc:/3ds/slowtrail/logbook.bin"
-
-#define SAVE_PATH "sdmc:/3ds/slowtrail/alpine.bin"
 #define GUIDE_PATH "sdmc:/3ds/slowtrail/guide.bin"
-#define PARTS_PATH "sdmc:/3ds/slowtrail/parts.bin"
 #define TRAIL_MAX 120
 #define MAP_X 6
 #define MAP_Y 29
@@ -100,13 +96,37 @@ static u16 snap_fw, snap_fh;
 static char photo_msg[80];
 static int last_photo;
 static int touch_x, touch_y;
-static float frame_ms, drive_times[180];
-static unsigned frame_index;
-static float slowest_drive_frame(void) {
-    float peak = 0;
-    for (unsigned i = 0; i < 180; i++)
-        if (drive_times[i] > peak) peak = drive_times[i];
-    return peak;
+static float frame_ms, peak_frame, peak_save;
+static const char *peak_stage = "-", *stage;
+static u64 frame_start, stage_start, longest;
+static bool tracking, foreground_save;
+static void mark_stage(const char *name, u64 now) {
+    if (tracking && now - stage_start > longest) {
+        longest = now - stage_start;
+        stage = name;
+    }
+    stage_start = now;
+}
+static void on_apt(APT_HookType event, void *arg) {
+    (void)event;
+    (void)arg;
+    tracking = false;
+}
+static void begin_timing(u64 now) {
+    bool driving = !paused && !photo_mode && !meet;
+    if (tracking && driving) {
+        mark_stage("Wait", now);
+        float ms = (float)(now - frame_start) * (1000.f / SYSCLOCK_ARM11);
+        frame_ms += .06f * (ms - frame_ms);
+        if (ms > peak_frame) {
+            peak_frame = ms;
+            peak_stage = stage;
+        }
+    }
+    tracking = driving;
+    frame_start = stage_start = now;
+    longest = 0;
+    stage = "-";
 }
 static DVLB_s *vshader_dvlb;
 static shaderProgram_s program;
@@ -139,7 +159,36 @@ static void sync_kit(void) {
     car.rig = book.rig;
     car.kit = book.kit | (has_cargo(&trip.state, net_slot()) ? KIT_CARGO : 0);
 }
+static void collect_save(bool wait) {
+    SaveResult r;
+    if (!autosave_collect(wait, &r)) return;
+    peak_save = fmaxf(peak_save, r.ms);
+    foreground_save |= r.foreground;
+    /* Keep progress made while the writer owned its copy. */
+    saved_parts |= r.parts;
+    car.parts = saved_parts;
+    parts_dirty |= r.parts_failed;
+    book_dirty |= r.book_failed;
+    if (r.parts_failed || r.book_failed) retry_t = 12;
+    if (r.map_failed) toast_set("Map save failed. Check the SD card.");
+    if (r.drive_failed) toast_set("SD save failed. Check free space.");
+    if (r.book_failed) toast_set("Logbook write failed. Check SD card.");
+    if (r.parts_failed) toast_set("Upgrades still unsaved. Check the SD card.");
+}
+static void queue_save(void) {
+    if (quit_warning || (autosave_t <= 20 && (retry_t > 0 || (!parts_dirty && !book_dirty)))) return;
+    SaveData s;
+    if (!guest) {
+        if (book_dirty) trip_store(&trip, &book, world_seed());
+        s = snapshot(&car, time_of_day);
+    }
+    if (!autosave_start(guest ? NULL : &s, book_dirty ? &book : NULL, parts_dirty ? saved_parts : 0))
+        return;
+    autosave_t = 0;
+    parts_dirty = book_dirty = false;
+}
 static bool save_book(void) {
+    collect_save(true);
     if (!guest) trip_store(&trip, &book, world_seed());
     mkdir("sdmc:/3ds", 0777);
     mkdir("sdmc:/3ds/slowtrail", 0777);
@@ -230,12 +279,6 @@ static void expedition(float dt) {
         }
     }
     sync_kit();
-    if (book_dirty && retry_t <= 0) {
-        if (!save_book())
-            retry_t = 12;
-        else if (!guest)
-            autosave_t = 20;
-    }
 }
 static void handle_board(u32 down, float dt) {
     if (down & (KEY_DUP | KEY_DDOWN | KEY_L | KEY_R | KEY_TOUCH)) toast_t = 0;
@@ -301,6 +344,7 @@ static void reset_view(void) {
     ruts_clear();
     map_open = false;
     if (!have_atlas || atlas_seed != world_seed()) {
+        collect_save(true);
         /* Solo is saved before joining a different world or switching slots.
          * Never overwrite a solo map with a different host's terrain. */
         have_atlas = true;
@@ -349,6 +393,7 @@ static bool save_parts(void) {
     return !parts_dirty;
 }
 static bool save_game(bool quitting) {
+    collect_save(true);
     bool logged = !book_dirty || save_book();
     mkdir("sdmc:/3ds", 0777);
     mkdir("sdmc:/3ds/slowtrail", 0777);
@@ -685,9 +730,8 @@ static void drive(float dt, u32 down) {
         if (world_nearest_crate(car.x, car.z, 3.4f, car.parts, &ox, &oz, &item)) {
             car.parts = (uint8_t)(car.parts | item);
             saved_parts = car.parts;
-            if (!save_parts())
-                toast_set("Crate fitted. SD save pending.");
-            else if (item == PART_LIGHT)
+            parts_dirty = true;
+            if (item == PART_LIGHT)
                 toast_set("Light bar fitted.");
             else if (item == PART_PAINT)
                 toast_set("Desert paint in the crate.");
@@ -1278,8 +1322,8 @@ static void dashboard(void) {
         else if (!diagnostics)
             button(8, 109, 304, 22, "Left    Trips   /   Garage   /   Atlas", GOLD, INK);
         if (diagnostics && !quit_warning) {
-            snprintf(s, sizeof s, "Driving peak    %.1f ms    /    Last 180 frames",
-                     slowest_drive_frame());
+            snprintf(s, sizeof s, "Peak %.0f ms  %s    /    SD%s %.0f ms", peak_frame, peak_stage,
+                     foreground_save ? "*" : "", peak_save);
             label(9, 112, 301, .43f, RUST, s, false);
             snprintf(s, sizeof s, "%.1f ms   GPU %.1f ms   CMD %.0f%%", frame_ms, C3D_GetDrawingTime(),
                      100 * C3D_GetCmdBufUsage());
@@ -1853,6 +1897,7 @@ static void open_album(void) {
     if (!album_open(last_photo)) toast_set("Not enough memory to open photos.");
 }
 static bool update(float dt) {
+    collect_save(false);
     hidScanInput();
     u32 down = hidKeysDown();
     /* The buttons for Resume, Back, Host and Join double as driving controls.
@@ -1995,13 +2040,13 @@ static bool update(float dt) {
                 toast_set("Dawn.");
         }
         autosave_t += dt;
-        if (autosave_t > 20) {
-            save_game(false);
-            autosave_t = 0;
-        }
     }
+    mark_stage("Drive", svcGetSystemTick());
     network(dt);
+    mark_stage("Radio", svcGetSystemTick());
     expedition(dt);
+    queue_save();
+    mark_stage("Tasks/SD", svcGetSystemTick());
     weather = weather_at(time_of_day, car.y, world_seed());
     if ((!paused || gallery || board.open) && !album_active()) anim_t += dt;
     sound_weather(paused ? 0 : weather.rain, paused ? 0 : weather.flash);
@@ -2020,7 +2065,7 @@ static void loading(const char *stage) {
     C2D_DrawTriangle(150, 96, GOLD, 184, 49, GOLD, 220, 96, GOLD, .44f);
     C2D_DrawTriangle(186, 96, PAPER, 217, 61, PAPER, 251, 96, PAPER, .45f);
     label(0, 110, 400, .95f, PAPER, "SLOW TRAIL", true);
-    label(0, 149, 400, .48f, GOLD, "MARBLE PASS   /   7.0", true);
+    label(0, 149, 400, .48f, GOLD, "MARBLE PASS   /   7.1", true);
     C2D_TargetClear(target_bot, PAPER);
     C2D_SceneBegin(target_bot);
     label(0, 103, 320, .56f, INK, stage, true);
@@ -2066,6 +2111,8 @@ int main(void) {
     sound_start();
     if (!active_trip(&trip.state) && toast_t <= 0)
         toast_set("A gas   B brake    Tap Map + for rock trails");
+    aptHookCookie hook;
+    aptHook(&hook, on_apt, NULL);
     u64 prev = svcGetSystemTick();
     bool running = true;
     while (aptMainLoop()) {
@@ -2073,10 +2120,7 @@ int main(void) {
         u64 now = svcGetSystemTick();
         float elapsed = (float)(now - prev) / SYSCLOCK_ARM11;
         prev = now;
-        if (!paused && !photo_mode && !meet) {
-            drive_times[frame_index++ % 180] = elapsed * 1000;
-            frame_ms += .06f * (elapsed * 1000 - frame_ms);
-        }
+        begin_timing(now);
         float dt = clampf(elapsed, 0, .1f);
         if (snap_fb) {
             toast_set(save_photo_bmp(snap_fb, snap_fw, snap_fh) ? photo_msg
@@ -2084,15 +2128,20 @@ int main(void) {
             snap_fb = NULL;
         }
         running = update(dt);
+        mark_stage("Audio", svcGetSystemTick());
         if (running) {
             world_update(car.x, car.z);
             if (!meet && !car.airborne && survey_visit(car.x, car.z)) atlas_reveal(car.x, car.z);
             if (!paused && !meet && !album_active()) world_wildlife_step(dt, car.speed);
+            mark_stage("World", svcGetSystemTick());
             render(dt);
+            mark_stage("Draw", svcGetSystemTick());
         }
         C3D_FrameEnd(0);
         if (!running) break;
     }
+    aptUnhook(&hook);
+    collect_save(true);
     if (running) save_game(false);
     net_close();
     sound_stop();

@@ -11,7 +11,9 @@ DRIVE := source/drive.c $(WORLD)
 NET := source/net_protocol.c
 BINS := test_shared test_expedition_drive test_weather test_landmarks test_trip test_axles test_surface test_crawl test_convoy test_sound test_ride test_drops test_controls test_rocks terrain_test route_drive_test test_net test_game test_save test_guide test_photos
 BINS += test_rally test_fleet test_mesas test_talus test_lines test_survey test_atlas test_mud test_ruts test_grounding test_parts
-BINS += test_massif test_naos test_marble
+BINS += test_massif test_naos test_marble test_autosave
+$(OUT)/test_autosave: $(WORLD) source/autosave.c source/save.c source/survey.c tests/mock/worker/3ds.h
+$(OUT)/test_autosave: FLAGS += -Itests/mock/worker -pthread
 $(OUT)/test_marble: $(DRIVE) source/rally.c source/save.c source/landmarks.c
 $(OUT)/test_naos: source/naos.c
 ifneq ($(wildcard $(DEVKITPRO)/libctru/include/3ds/services/uds.h),)

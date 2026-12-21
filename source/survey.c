@@ -2,6 +2,7 @@
 #include <errno.h>
 #include <math.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 /* Sparse 320 m tiles, 16 x 16 four-bit light samples at 20 m intervals.
@@ -24,6 +25,12 @@ static uint16_t head[1 << HASH_BITS], next[LIMIT];
 static int last_x = INT32_MAX, last_z, target = GUEST;
 static bool dirty;
 static char path[2][192];
+struct SurveyWrite {
+    size_t size;
+    char name[sizeof path[0]];
+    uint8_t data[];
+};
+static SurveyWrite *pending;
 
 static uint16_t *link_for(uint32_t key) {
     uint16_t *link = &head[(key * 2654435761u) >> (32 - HASH_BITS)];
@@ -125,10 +132,9 @@ float survey_light(float x, float z) {
 static size_t bytes(void) {
     return sizeof(Header) + atlas.h.count * sizeof(Tile);
 }
-static uint32_t checksum(void) {
-    const uint8_t *data = (const uint8_t *)&atlas;
+static uint32_t checksum(const uint8_t *data, size_t n) {
     uint32_t h = 2166136261u;
-    for (size_t i = sizeof atlas.h.checksum; i < bytes(); ++i)
+    for (size_t i = sizeof atlas.h.checksum; i < n; ++i)
         h = (h ^ data[i]) * 16777619u;
     return h;
 }
@@ -136,7 +142,7 @@ static uint32_t checksum(void) {
 static bool restore(FILE *file, Header h) {
     atlas.h = h;
     if (fread(atlas.tile, sizeof(Tile), h.count, file) != h.count || fgetc(file) != EOF ||
-        ferror(file) || checksum() != h.checksum)
+        ferror(file) || checksum((const uint8_t *)&atlas, bytes()) != h.checksum)
         return false;
     for (unsigned i = 0; i < h.count; ++i) {
         uint16_t *link = link_for(atlas.tile[i].key);
@@ -153,6 +159,7 @@ static bool restore(FILE *file, Header h) {
 /* Two alternating snapshots, each independently readable. Never truncate
  * the last good snapshot, even if the other file was torn during a save. */
 bool survey_open(const char *base, uint32_t seed) {
+    if (pending) return false;
     memset(head, 0, sizeof head);
     last_x = INT32_MAX;
     dirty = false;
@@ -200,25 +207,59 @@ bool survey_open(const char *base, uint32_t seed) {
     return true;
 }
 
-bool survey_save(void) {
-    if (target == UNAVAILABLE) return false;
-    if (!dirty || target == GUEST) return true;
-    atlas.h.checksum = checksum();
-    FILE *f = fopen(path[target], "wb");
+static bool write_verified(const char *name, uint8_t *data, size_t n) {
+    uint32_t sum = checksum(data, n);
+    memcpy(data, &sum, sizeof sum);
+    FILE *f = fopen(name, "wb");
     if (!f) return false;
-    size_t n = bytes();
-    bool ok = fwrite(&atlas, 1, n, f) == n;
+    bool ok = fwrite(data, 1, n, f) == n;
     if (fclose(f) || !ok) return false;
-    f = fopen(path[target], "rb");
+    f = fopen(name, "rb");
     if (!f) return false;
     uint8_t part[1024];
     for (size_t i = 0; ok && i < n; i += sizeof part) {
         size_t len = n - i < sizeof part ? n - i : sizeof part;
-        ok = fread(part, 1, len, f) == len && !memcmp(part, (const uint8_t *)&atlas + i, len);
+        ok = fread(part, 1, len, f) == len && !memcmp(part, data + i, len);
     }
     ok = ok && fgetc(f) == EOF && !ferror(f);
-    if (fclose(f) || !ok) return false;
+    return !fclose(f) && ok;
+}
+
+bool survey_save(void) {
+    if (pending || target == UNAVAILABLE) return false;
+    if (!dirty || target == GUEST) return true;
+    if (!write_verified(path[target], (uint8_t *)&atlas, bytes())) return false;
     dirty = false;
     target ^= 1;
     return true;
+}
+
+bool survey_stage(SurveyWrite **out) {
+    *out = NULL;
+    if (pending || target == UNAVAILABLE) return false;
+    if (!dirty || target == GUEST) return true;
+    pending = malloc(sizeof *pending + bytes());
+    if (!pending) return false;
+    pending->size = bytes();
+    strcpy(pending->name, path[target]);
+    memcpy(pending->data, &atlas, pending->size);
+    *out = pending;
+    /* New discoveries now belong to the next snapshot, even if this
+     * one takes a long time to verify. */
+    dirty = false;
+    return true;
+}
+
+bool survey_write(SurveyWrite *copy) {
+    return !copy || write_verified(copy->name, copy->data, copy->size);
+}
+
+void survey_complete(SurveyWrite *copy, bool ok) {
+    if (!copy || copy != pending) return;
+    if (ok)
+        target ^= 1;
+    else
+        dirty = true;
+    free(pending);
+    pending = NULL;
 }

@@ -6,7 +6,7 @@ An off-road homebrew game for New Nintendo 3DS, New Nintendo 3DS XL and New Nint
 
 Back up `/3ds/slowtrail/` on the SD card before updating. Extract `Slow-Trail.zip` and merge its `3ds` folder into the card root. Open `/3ds/slow-trail/slow-trail.3dsx` through the Homebrew Launcher. [PLAY.txt](PLAY.txt) includes the full control list, rescue instructions and save locations.
 
-**Updating to Marble Pass** — Reinstall the 3DSX on each handheld. Relaunching opens the copy on the SD card. Look for **Marble Pass / 7.0** on the loading screen. This build keeps the 5.1 startup change, using the earlier position-and-colour shader and rendering rock bands through vertex colours. If startup stalls, record the last label on the lower screen and whether the logo appeared. Keep your save folder intact.
+**Updating to Marble Pass** — Reinstall the 3DSX on each handheld. Relaunching opens the copy on the SD card. Look for **Marble Pass / 7.1** on the loading screen. This build keeps the 5.1 startup change, using the earlier position-and-colour shader and rendering rock bands through vertex colours. If startup stalls, record the last label on the lower screen and whether the logo appeared. Keep your save folder intact.
 
 | Action | Controls |
 | --- | --- |
@@ -67,7 +67,7 @@ Each player sees their own SD card photos. Older captures show their filenames. 
 
 ### Local wireless for two to four
 
-Install **7.0 on every handheld** and enable local wireless. Earlier wireless versions cannot join. Each system runs its own copy. There is no Download Play mode.
+Install **7.1** and enable local wireless. The terrain and radio protocol match 7.0, so you can update one system first. Versions before 7.0 cannot join. Each system runs its own copy. There is no Download Play mode.
 
 1. On one system press **Start then Y** to host as P1. Each of the other systems presses **Start then R** to join. Join scans once for the first compatible open room. Retry if the scan misses it. Start with one host nearby.
 2. Check the player count in the top strip of the dashboard. Match the truck paint to the numbered map markers. P1 is orange, P2 blue, P3 green and P4 purple. A driver keeps their number if someone else leaves. The host sets the clock and can rest at a cabin with B held and a tap of A.
@@ -75,7 +75,16 @@ Install **7.0 on every handheld** and enable local wireless. Earlier wireless ve
 4. Trucks can push each other. To rescue someone, park upright on firm ground within 23 m (32 m with the rack). Check the nearest eligible truck, release the pedals and hold **Y**. The stuck driver releases both pedals. A slow pull can right a wreck on gentle ground. Two separate pairs can tow at once. A marked expedition rescue takes priority. Release Y before changing targets.
 5. Press **Start then Y** to leave. A guest leaving frees that spot. When the host leaves, the room closes. Each guest returns to the solo trip saved before joining. Badges, gear and photos stay on each system.
 
+### If driving pauses
+
+Press **Start**, then **Select** once to show the performance panel. Take a photo of the lower screen before quitting. Both peaks last until you close the game. Include the model, solo/host/guest role, what you were driving over and whether it repeated at roughly 20-second intervals. No file logging is required.
+
+- **Peak** shows the slowest driving frame in milliseconds. The word beside it identifies the longest interval in that frame. Drive includes input and physics. Radio covers local play. Tasks/SD covers trip events and save preparation. Audio includes weather. World covers streaming and wildlife. Draw covers scene submission. Wait includes frame presentation, the system loop and waiting for the next frame.
+- **SD** shows the longest completed automatic write in milliseconds, including verification and time the worker yielded to the game. It can be high while Peak stays low. The two maxima can come from different times. **SD\*** means a worker could not start at least once and a save ran on the main thread.
+
 ### Saves and compatibility
+
+Version 7.1 hands the truck, exploration map, dirty logbook and new upgrades to one background writer. Driving continues while the card writes and verifies them. Discoveries made during a write go into the next snapshot. Switching worlds or choosing **Save & quit** waits for the writer. Explicit saves and photos can still take time. Use **Start then X** and wait for Homebrew before turning the system off.
 
 The data directory is `/3ds/slowtrail/` without the hyphen. Existing Alpine autosaves and field guides load in this release. Older Alpine records default to drag brake on and headlights off. If terrain changes leave you stuck, press X while driving. The original valley build's `save.bin` stays separate.
 
@@ -108,7 +117,7 @@ python3 tools/package.py
 
 The last step produces `build/Slow-Trail.zip`. The package tests check the linked image, section bounds, icon, deterministic ZIP bytes and rejection of damaged builds. The project budgets are 512 KiB for the image and 256 KiB for the ZIP. They are conservative release targets. Change them in `tools/package.py` if the distribution format changes.
 
-For host-only work use a native C11 compiler with GNU Make. The gameplay, streaming, terrain, protocol and save tests have no SDK dependency. The additional mock UDS test uses the real SDK headers when DEVKITPRO is set. After `make test`, run `build-tests/normal/test_uds --long` for 150 simulated minutes with packet loss, mixed frame rates and two sequence wraps. The sanitizer target needs GCC or Clang with AddressSanitizer and UndefinedBehaviorSanitizer. Run on Linux. Windows users can run these checks under WSL.
+For host-only work use a native C11 compiler with POSIX threads and GNU Make. The gameplay, streaming, terrain, protocol and save tests have no SDK dependency. The additional mock UDS test uses the real SDK headers when DEVKITPRO is set. After `make test`, run `build-tests/normal/test_uds --long` for 150 simulated minutes with packet loss, mixed frame rates and two sequence wraps. The sanitizer target needs GCC or Clang with AddressSanitizer and UndefinedBehaviorSanitizer. Run on Linux. Windows users can run these checks under WSL.
 
 A reproducible amd64 build environment is available from devkitPro. This command mounts the checkout at a path without spaces.
 
@@ -176,6 +185,7 @@ Contact and towing stop when a sample is more than 250 ms old. A truck disappear
 | `test_game` | Streaming, mesh bounds, wildlife movement, silhouettes, multi-animal photos, zoom, cropping and occlusion |
 | `test_guide` | Batch discoveries, distance records, photo numbering, write failures, backups and the 15-minute clock |
 | `test_photos` | Directory scanning, gaps, previous and current BMP layouts, colour and orientation, page wrap, early close and damaged files |
+| `test_autosave` | Delayed writer, overlapping requests, map changes and retry, guest isolation, ordered backups and thread fallback |
 | `test_save` | Corruption, old saves, settings, slot isolation, failed writes and backup recovery |
 | `test_sound` | Horn pitches, attack and decay, shutter timing and sample headroom |
 | `test_net` | Wire layout, invalid fields, clock wrap, sessions, sequencing, resets, contact freshness, flags and wheel rotation under packet loss |
@@ -184,7 +194,7 @@ Contact and towing stop when a sample is more than 250 ms old. A truck disappear
 
 ## Handheld acceptance run
 
-1. Back up the SD save directories. Launch 7.0 from Homebrew on New 3DS and New 2DS XL with fresh and existing saves. Check the loading labels, driving and return to Homebrew before testing wireless. Use Start then Select to check the 180-frame peak, GPU time, command buffer usage, triangles, tiles and free linear memory. Compare solo to a full room in the same spot.
+1. Back up the SD save directories. Launch 7.1 from Homebrew on New 3DS and New 2DS XL with fresh and existing saves. Check the loading labels, driving and return to Homebrew before testing wireless. Use Start then Select to check the session peak, longest stage, slowest autosave, GPU time, command buffer usage, triangles, tiles and free linear memory. Compare solo to a full room in the same spot.
 2. Try Join without a host. Host one room and add guests one at a time until all show 4/4. Compare markers, truck colours, shared sky and landmarks. Have P1 rest at a cabin while P4 browses photos. Compare clocks after closing the roll. Confirm the clock stops while P1 pauses. Watch each truck steer, reverse, crawl over a rock and toggle lights.
 3. Try a push, a glancing impact and two rescues simultaneously, including a guest pulling a guest. Compete for one target. Brake, pause, reset and tap Meet during separate pulls. Verify releases. Choose different trucks with Meet, then send everyone to Home at once. Check there are four distinct parking spots.
 4. Separate by more than 125 m. Check the map, horn and Meet. Disconnect P2 mid-tow. Check that P3 and P4 can still play. Rejoin, check for stale cables or badges, then close the host. Verify each solo save. Save a guest checkpoint, leave, load it and check settings and field guide after restarting.

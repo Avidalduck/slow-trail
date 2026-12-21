@@ -1,12 +1,12 @@
-SLOW TRAIL   /   MARBLE PASS 7.0
+SLOW TRAIL   /   MARBLE PASS 7.1
 New Nintendo 3DS, New Nintendo 3DS XL and New Nintendo 2DS XL
 
 INSTALL OR UPDATE
 Back up /3ds/slowtrail/ on your SD card before updating. Extract the ZIP
 and merge its 3ds folder into the card root. Check that this file exists.
     /3ds/slow-trail/slow-trail.3dsx
-Open Slow Trail in the Homebrew Launcher. For local play, install the
-same build on every system. Older wireless versions cannot join.
+Open Slow Trail in the Homebrew Launcher. For local play, install
+version 7.1 on each system. Version 7.0 can still join a 7.1 room.
 If you installed from the master QR, scan it again to download updates.
 Restarting the game only opens the copy already on the SD card.
 
@@ -81,8 +81,8 @@ Marble Pass    Follow the diamond beyond Home, turn right across the
                climb to the gate. Down for low, Select to crawl.
 
 From the south beach you can float under the two central arches.
-Keep away from the piers. Save and reload at either level in 7.0.
-Older versions cannot read saves made under the viaduct.
+Keep away from the piers. Save and reload at either level in 7.0 or 7.1.
+Versions before 7.0 cannot read saves made under the viaduct.
 Explore off the high road to find Sun Gate, Twin Gates and Stoa.
 
 PICK A LINE
@@ -135,7 +135,7 @@ tracks and can be crawled like other stones. A smaller watchtower
 stands on the canyon rim.
 
 DRIVE TOGETHER   /   2 TO 4
-1. Enable local wireless. Install version 7.0 on every system.
+1. Enable local wireless. Install version 7.1 on every system.
 2. One driver presses Start then Y to host. Up to three others press
    Start then R to join. You can also tap Local, then Host or Join.
    Join tries the first compatible open room. Retry if needed.
@@ -197,6 +197,8 @@ Time stays in sync. If the host opens the roll, time pauses for both.
 
 SAVE A TRIP
 Solo drivers and hosts autosave about every 20 seconds of driving.
+The game writes automatic saves in the background. Start then X waits
+for any pending save and saves the latest progress before quitting.
 Start then D-pad Down opens three separate checkpoint slots.
   Up / Down or tap      Pick a slot
   A                     Save. Press A again to replace an occupied slot
@@ -207,6 +209,14 @@ Loading parks the truck with its saved gear, drag brake, lights, camps
 and time. New checkpoints include trip stage and any cargo you carry.
 Old checkpoints load in free drive. Save your current trip to a slot
 first if you want to keep it.
+
+IF DRIVING PAUSES
+Press Start then Select. Photograph the lower screen before quitting.
+Peak shows the slowest driving frame and its longest stage. SD shows
+the slowest completed autosave. Both are in milliseconds and last
+until you close the game. SD* means a save ran on the main thread.
+Include your handheld model and whether you were solo, hosting or
+joining. There is no log file to find on the card.
 
 YOUR SD CARD
 The game keeps data in /3ds/slowtrail/ (no hyphen).
