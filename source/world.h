@@ -60,7 +60,7 @@ typedef struct {
     float range[ANIMAL_KINDS];
     int number[ANIMAL_KINDS];
 } PhotoFrame;
-/* Supply the optional peer truck's submitted vertices after world_draw.
+/* Supply the packed peer trucks' submitted vertices after world_draw.
  * The pointer is borrowed until the next frame. */
 void world_photo_peer(const Vtx *mesh, int n);
 void world_photo_sites(const Vtx *mesh,int n);

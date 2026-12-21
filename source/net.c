@@ -1,21 +1,29 @@
-// Nintendo 3DS local wireless transport. One UDS room, one other driver.
+// Nintendo 3DS local wireless transport. One host and up to three guests.
 // https://github.com/devkitPro/libctru/blob/master/libctru/include/3ds/services/uds.h
 #include "net_protocol.h"
 
 #include <3ds.h>
 #include <stdlib.h>
+#include <stdio.h>
+#include <string.h>
 
 // Shared application identifiers for discovery, not private credentials.
 static const uint32_t wlan_id = UINT32_C(0x534c5452);
-static const char passphrase[] = "Slow Trail local drive v5";
+static const char passphrase[] = "Slow Trail local drive v6";
 enum { DATA_CHANNEL = 1, SCAN_SIZE = 0x4000, MAX_PULLS = 8, UDS_OFFLINE = 3 };
-_Static_assert(TRAIL_PACKET_SIZE <= UDS_DATAFRAME_MAXSIZE, "Snapshot exceeds UDS frame");
+_Static_assert(TRAIL_FRAME_SIZE <= UDS_DATAFRAME_MAXSIZE && TRAIL_FRAME_SIZE % 4 == 0 &&
+                   TRAIL_PACKET_SIZE % 4 == 0,
+               "Invalid UDS snapshot size");
 
 static struct {
-    bool initialized, bound, paired;
+    bool initialized, bound, host;
     udsBindContext bind;
-    TrailLink link;
-    float status_in;
+    TrailRoom room;
+    TrailGroup group;
+    uint32_t nonce;
+    unsigned connected;
+    float status_in, waiting;
+    char status[24];
 } radio;
 static const char *offline = "Solo";
 
@@ -23,41 +31,56 @@ bool net_active(void) {
     return radio.bound;
 }
 bool net_is_host(void) {
-    return radio.bound && radio.link.host;
+    return radio.bound && radio.host;
 }
-
-uint32_t net_partner_id(void) {
-    return net_is_host() ? radio.link.guest : 0;
+int net_slot(void) {
+    return radio.group.self ? radio.group.self : 1;
 }
-
+uint32_t net_id(int slot) {
+    if (!radio.bound || slot < 1 || slot > NET_PLAYERS) return 0;
+    return radio.group.slot[slot].guest;
+}
+unsigned net_members(void) {
+    unsigned mask = 1u << 1;
+    for (int i = 2; i <= NET_PLAYERS; i++)
+        if (net_id(i)) mask |= 1u << i;
+    return mask;
+}
 const char *net_status(void) {
     if (!radio.bound) return offline;
-    if (radio.link.visible) return radio.link.host ? "Host + guest" : "With host";
-    return radio.link.host ? "Hosting" : "Syncing";
+    if (!radio.host && !radio.group.slot[1].visible) return "Syncing";
+    snprintf(radio.status, sizeof radio.status, "P%d   %d/4", net_slot(),
+             __builtin_popcount(net_members()));
+    return radio.status;
 }
 
-bool net_remote(NetPose *out) {
-    if (!radio.bound || !radio.link.visible || !out || (radio.link.shown.flags & NET_STAGING))
-        return false;
-    *out = radio.link.shown;
+bool net_remote(int slot, NetPose *out) {
+    if (!out || !net_id(slot) || slot == net_slot()) return false;
+    const TrailLink *p = &radio.group.slot[slot];
+    if (!p->visible || p->shown.flags & NET_STAGING) return false;
+    *out = p->shown;
     return true;
 }
-
-bool net_contact(NetPose *out) {
-    return radio.bound && radio.paired && trail_contact(&radio.link, out);
+bool net_contact(int slot, NetPose *out) {
+    if (!net_id(slot) || slot == net_slot() || !trail_contact(&radio.group.slot[slot], out))
+        return false;
+    if ((out->flags & NET_TOW) && (out->tow == slot || out->tow_id != net_id(out->tow))) {
+        out->flags &= ~NET_TOW;
+        out->tow = out->tow_id = out->tow_warp = 0;
+    }
+    return true;
 }
 
 void net_close(void) {
     if (radio.bound) {
-        if (radio.link.host)
+        if (radio.host)
             udsDestroyNetwork();
         else
             udsDisconnectNetwork();
         udsUnbind(&radio.bind);
     }
     if (radio.initialized) udsExit();
-    radio.bound = radio.initialized = radio.paired = false;
-    radio.status_in = 0.0f;
+    memset(&radio, 0, sizeof radio);
     offline = "Solo";
 }
 
@@ -85,13 +108,14 @@ static uint32_t new_id(void) {
 bool net_host(uint32_t seed) {
     if (!open_radio()) return false;
     udsNetworkStruct network;
-    udsGenerateDefaultNetworkStruct(&network, wlan_id, TRAIL_VERSION, 2);
+    udsGenerateDefaultNetworkStruct(&network, wlan_id, TRAIL_VERSION, NET_PLAYERS);
     Result r = udsCreateNetwork(&network, passphrase, sizeof passphrase, &radio.bind, DATA_CHANNEL,
                                 UDS_DEFAULT_RECVBUFSIZE);
     if (R_FAILED(r)) return fail("Host failed");
 
     TrailRoom room = {seed, new_id()};
-    trail_start(&radio.link, room, 0);
+    radio.host = true;
+    trail_group_start(&radio.group, room, 1, room.id);
     radio.bound = true;
     _Alignas(4) uint8_t beacon[TRAIL_BEACON_SIZE];
     trail_beacon(beacon, room);
@@ -112,8 +136,9 @@ bool net_join(uint32_t *seed_out) {
     for (size_t i = 0; R_SUCCEEDED(r) && i < count; ++i) {
         const udsNetworkStruct *n = &results[i].network;
         TrailRoom room;
-        if (n->max_nodes != 2 || !trail_read_beacon(&room, n->appdata, n->appdata_size)) continue;
-        if (n->total_nodes >= 2) {
+        if (n->max_nodes != NET_PLAYERS || !trail_read_beacon(&room, n->appdata, n->appdata_size))
+            continue;
+        if (n->total_nodes >= NET_PLAYERS) {
             error = "Room full";
             continue;
         }
@@ -123,7 +148,8 @@ bool net_join(uint32_t *seed_out) {
             error = "Join failed";
             break;
         }
-        trail_start(&radio.link, room, new_id());
+        radio.room = room;
+        radio.nonce = new_id();
         radio.bound = true;
         *seed_out = room.seed;
         break;
@@ -136,23 +162,36 @@ static bool refresh_peers(void) {
     udsConnectionStatus status;
     if (R_FAILED(udsGetConnectionStatus(&status)) || status.status == UDS_OFFLINE)
         return fail("Link lost");
-    radio.paired = status.total_nodes == 2;
-    if (radio.link.host && !radio.paired) trail_guest_left(&radio.link);
+    // UDS reuses the lowest free node. Count alone cannot tell P2 and P4 apart.
+    radio.connected = (unsigned)status.node_bitmask << 1;
+    if (radio.host) {
+        for (int i = 2; i <= NET_PLAYERS; ++i)
+            if (!(radio.connected & (1u << i))) trail_group_leave(&radio.group, i);
+    } else if (!radio.group.self && status.cur_NetworkNodeID >= 2 &&
+               status.cur_NetworkNodeID <= NET_PLAYERS) {
+        trail_group_start(&radio.group, radio.room, status.cur_NetworkNodeID, radio.nonce);
+    }
     radio.status_in = 0.25f;
     return true;
 }
 
-void net_tick(float dt, const NetPose *local) {
+void net_tick(float dt, const NetPose *local, const uint8_t *credits) {
     if (!radio.bound) return;
-    uint32_t partner = net_partner_id();
-    trail_step(&radio.link, dt);
+    TrailGroup *g = &radio.group;
+    uint32_t previous[NET_PLAYERS + 1];
+    for (int i = 2; i <= NET_PLAYERS; i++)
+        previous[i] = net_id(i);
     radio.status_in -= dt;
-    if (radio.status_in <= 0.0f || udsWaitConnectionStatusEvent(false, false)) {
+    if (radio.status_in <= 0 || udsWaitConnectionStatusEvent(false, false))
         if (!refresh_peers()) return;
+    if (!g->self) {
+        radio.waiting += dt;
+        if (radio.waiting >= 5) fail("Join timed out");
+        return;
     }
+    trail_group_step(g, dt);
 
-    // Drain old frames even when a guest has left. Keep a hard per-frame
-    // limit. libctru rounds the IPC buffer up to a whole number of words.
+    // Drain old frames even after a departure. Round IPC buffers to words.
     _Alignas(4) uint8_t rx[(UDS_DATAFRAME_MAXSIZE + 3u) & ~3u];
     for (unsigned i = 0; i < MAX_PULLS; ++i) {
         size_t size = 0;
@@ -163,24 +202,31 @@ void net_tick(float dt, const NetPose *local) {
             return;
         }
         if (!size) break;
-        if (radio.paired && source == (radio.link.host ? 2 : UDS_HOST_NETWORKNODEID))
-            trail_receive(&radio.link, rx, size);
+        if (source > 0 && source <= NET_PLAYERS && (radio.connected & (1u << source)))
+            trail_group_receive(g, source, rx, size);
     }
-    if (trail_expired(&radio.link)) {
+    if (!radio.host && trail_expired(&g->slot[1])) {
         fail("Host timed out");
         return;
     }
-
-    // The local snapshot predates this receive loop. Let the game reclaim
-    // the previous guest's cargo and reset their awards before replying.
-    if (partner != net_partner_id() && local && (local->trip.awards || local->trip.actor == 2)) return;
-    _Alignas(4) uint8_t tx[TRAIL_PACKET_SIZE];
-    if (local && radio.paired && trail_send(&radio.link, tx, local)) {
-        Result r =
-            udsSendTo(UDS_BROADCAST_NETWORKNODEID, DATA_CHANNEL, UDS_SENDFLAG_Default, tx, sizeof tx);
-        // UDS_CHECK_SENDTO_FATALERROR's nonfatal "frame dropped" result.
+    if (!local || !(radio.connected & ~(1u << g->self))) return;
+    if (radio.host) {
+        unsigned guests = net_members() & ~(1u << 1);
+        if (!guests) return;
+        // The game's local pose and credits predate this receive loop.
+        // Reclaim cargo or credit before publishing a replacement's first frame.
+        for (int i = 2; i <= NET_PLAYERS; ++i)
+            if (previous[i] != net_id(i) && (local->trip.actor == i || (credits && credits[i]))) return;
+    }
+    _Alignas(4) uint8_t tx[TRAIL_FRAME_SIZE];
+    size_t bytes = trail_group_send(g, tx, local, credits);
+    if (bytes) {
+        uint16_t dest = radio.host ? UDS_BROADCAST_NETWORKNODEID : UDS_HOST_NETWORKNODEID;
+        Result r = udsSendTo(dest, DATA_CHANNEL, UDS_SENDFLAG_Default, tx, bytes);
+        // A dropped frame is recoverable. A racing leave should not end the room.
         if (R_FAILED(r) && (uint32_t)r != UINT32_C(0xc86113f0)) {
-            if (radio.link.host && (!refresh_peers() || !radio.paired)) return;
+            unsigned before = radio.connected;
+            if (radio.host && (!refresh_peers() || before != radio.connected)) return;
             fail("Send failed");
         }
     }

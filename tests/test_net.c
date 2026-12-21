@@ -20,6 +20,11 @@ static const NetPose truck = {.x = 1234.5f,
                               .roll = -2.5f,
                               .slide = -12.875f,
                               .flags = NET_TOW | NET_REVERSE,
+                              .tow = 4,
+                              .tow_warp = 57,
+                              .tow_id = 0x11223344,
+                              .parts = 7,
+                              .brake = true,
                               .warp = 255,
                               .day = .875f,
                               .steer = -.75f,
@@ -33,7 +38,7 @@ static const NetPose truck = {.x = 1234.5f,
                                        .region = -3000,
                                        .job = JOB_PHOTO,
                                        .stage = 3,
-                                       .actor = 2,
+                                       .actor = 4,
                                        .progress = 236,
                                        .awards = 21,
                                        .actions = 3}};
@@ -55,15 +60,27 @@ static const uint8_t packet_v3[] = {
 static const uint8_t beacon_v4[] = {
     0x53, 0x54, 0x52, 0x04, 0x98, 0xba, 0xdc, 0xfe, 0xef, 0xcd, 0xab, 0x89, 0x55, 0x60, 0x3e, 0x3c,
 };
-static const uint8_t beacon[] = {
+static const uint8_t beacon_v5[] = {
     0x53, 0x54, 0x52, 0x05, 0x98, 0xba, 0xdc, 0xfe, 0xef, 0xcd, 0xab, 0x89, 0x16, 0x74, 0x45, 0x2b,
 };
-static const uint8_t packet[] = {
+static const uint8_t packet_v5[] = {
     0x53, 0x54, 0x52, 0x05, 0x98, 0xba, 0xdc, 0xfe, 0xef, 0xcd, 0xab, 0x89, 0x78, 0x56, 0x34, 0x12, 0x00,
     0x00, 0x00, 0x00, 0x00, 0x50, 0x9a, 0x44, 0x00, 0x00, 0x50, 0xc0, 0x00, 0x00, 0x80, 0x43, 0x00, 0x00,
     0xc0, 0xbf, 0x00, 0x00, 0xa0, 0xc1, 0x5f, 0x14, 0x24, 0x9a, 0x90, 0xf9, 0x21, 0xff, 0x00, 0x00, 0x60,
     0x3f, 0x01, 0xa0, 0xee, 0x32, 0x08, 0x6f, 0x9a, 0xf2, 0xf7, 0x08, 0xf4, 0x8f, 0x4e, 0x7e, 0x71, 0xd6,
     0x12, 0x09, 0x34, 0x92, 0x48, 0xf4, 0x04, 0x03, 0x02, 0xec, 0x15, 0x03, 0x0e, 0x50, 0x55, 0x1f,
+};
+
+static const uint8_t beacon[] = {
+    0x53, 0x54, 0x52, 0x06, 0x98, 0xba, 0xdc, 0xfe, 0xef, 0xcd, 0xab, 0x89, 0xd3, 0x48, 0xc8, 0x12,
+};
+static const uint8_t packet[] = {
+    0x53, 0x54, 0x52, 0x06, 0x98, 0xba, 0xdc, 0xfe, 0xef, 0xcd, 0xab, 0x89, 0x78, 0x56, 0x34, 0x12,
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x50, 0x9a, 0x44, 0x00, 0x00, 0x50, 0xc0, 0x00, 0x00, 0x80, 0x43,
+    0x00, 0x00, 0xc0, 0xbf, 0x00, 0x00, 0xa0, 0xc1, 0x5f, 0x14, 0x24, 0x9a, 0x90, 0xf9, 0x21, 0xff,
+    0x00, 0x00, 0x60, 0x3f, 0x01, 0xa0, 0xee, 0x32, 0x08, 0x6f, 0x9a, 0xf2, 0xf7, 0x08, 0xf4, 0x8f,
+    0x4e, 0x7e, 0x71, 0xd6, 0x12, 0x09, 0x34, 0x92, 0x48, 0xf4, 0x04, 0x03, 0x04, 0xec, 0x15, 0x03,
+    0x44, 0x33, 0x22, 0x11, 0x04, 0x39, 0x07, 0x01, 0x56, 0xfb, 0x17, 0xa1,
 };
 
 static void discovery(void) {
@@ -73,6 +90,7 @@ static void discovery(void) {
     assert(!trail_read_beacon(&found, beacon_v2, sizeof beacon_v2));
     assert(!trail_read_beacon(&found, beacon_v3, sizeof beacon_v3));
     assert(!trail_read_beacon(&found, beacon_v4, sizeof beacon_v4));
+    assert(!trail_read_beacon(&found, beacon_v5, sizeof beacon_v5));
     trail_beacon(b, room);
     assert(sizeof b == sizeof beacon && !memcmp(b, beacon, sizeof b));
     assert(trail_read_beacon(&found, b, sizeof b));
@@ -112,6 +130,7 @@ static void validation(void) {
     assert(trail_send(&guest, p, &truck));
     assert(sizeof packet == TRAIL_PACKET_SIZE && !memcmp(p, packet, sizeof packet));
     assert(!trail_receive(&host, packet_v3, sizeof packet_v3));
+    assert(!trail_receive(&host, packet_v5, sizeof packet_v5));
     assert(!trail_receive(&guest, p, sizeof packet));
     for (size_t n = 0; n <= sizeof packet + 1; ++n)
         if (n != sizeof packet) assert(!trail_receive(&host, p, n));
@@ -125,22 +144,24 @@ static void validation(void) {
     // Internally consistent checksums for invalid versions, roles, flags,
     // nonfinite values, motion, clock, suspension, equipment and job state.
     static const uint32_t bad[][3] = {
-        {3, 0x1u, 0xae0a20e4u},         {3, 0x2u, 0x374ac78bu},         {3, 0x3u, 0xf6a59891u},
-        {18, 0x2u, 0xa81396afu},        {19, 0x3u, 0x9902874fu},        {20, 0x7fc00000u, 0x7561a5d2u},
-        {24, 0xff800000u, 0x064cc59fu}, {28, 0x4b189681u, 0x4a0eea84u}, {32, 0x40800000u, 0x4f252a07u},
-        {36, 0x43490000u, 0xf5b53143u}, {44, 0x7000u, 0x8e41a7e0u},     {46, 0x30u, 0x1e61189bu},
-        {48, 0x7fc00000u, 0xb9bffa4fu}, {48, 0x3f800000u, 0xd7cf32d1u}, {48, 0xbe800000u, 0x59aa965bu},
-        {52, 0x8000u, 0xa209fbb9u},     {56, 0x4u, 0xa45ef2efu},        {57, 0xf6u, 0x8e794dd0u},
-        {58, 0x0u, 0x6e5cb400u},        {59, 0xffu, 0xb784de5du},       {68, 0x13u, 0x84f01c61u},
-        {68, 0x31u, 0x70fa5906u},       {69, 0x10u, 0xcaeeaa40u},       {72, 0xbb9u, 0xbea20eeau},
-        {72, 0xf447u, 0xc67542a2u},     {74, 0x6u, 0x529df105u},        {75, 0x4u, 0xad758c1eu},
-        {75, 0xfeu, 0xaff1c4e2u},       {76, 0x3u, 0xa7e9376bu},        {78, 0x20u, 0xbd6492b8u},
-        {79, 0x4u, 0x8131c5adu},        {3, 0x4u, 0xdeba0f14u},
+        {3, 0x1u, 0x9392ecd1u},         {3, 0x2u, 0x8f108952u},         {3, 0x3u, 0x849155d3u},
+        {18, 0x2u, 0x13db8b80u},        {19, 0x3u, 0x05697993u},        {20, 0x7fc00000u, 0x8a8aa72cu},
+        {24, 0xff800000u, 0xb6e4b002u}, {28, 0x4b189681u, 0x7153ca25u}, {32, 0x40800000u, 0xc571ad12u},
+        {36, 0x43490000u, 0x4a6eafc7u}, {44, 0x7000u, 0xe2b5867fu},     {46, 0x30u, 0x131816d6u},
+        {48, 0x7fc00000u, 0xef43e7d7u}, {48, 0x3f800000u, 0x079b5415u}, {48, 0xbe800000u, 0x206baa60u},
+        {52, 0x8000u, 0xab93a755u},     {56, 0x4u, 0x3389d528u},        {57, 0xf6u, 0x2881a99bu},
+        {58, 0x0u, 0xa0cff3d7u},        {59, 0xffu, 0x3ba28501u},       {68, 0x13u, 0xc470c010u},
+        {68, 0x31u, 0x1442e697u},       {69, 0x10u, 0x6c165d81u},       {72, 0xbb9u, 0x90b7dda0u},
+        {72, 0xf447u, 0x2ffd9c6cu},     {74, 0x6u, 0x40793ffbu},        {75, 0x4u, 0xdc64fd0eu},
+        {75, 0xfeu, 0xfca5c2bbu},       {76, 0x5u, 0x3ab2b739u},        {78, 0x20u, 0x2fcdb22au},
+        {79, 0x4u, 0xc576969fu},        {3, 0x4u, 0xb6144254u},         {3, 0x5u, 0xbd959ed5u},
+        {80, 0x0u, 0x82af9281u},        {84, 0x5u, 0x19ab9c33u},        {84, 0x0u, 0x2e756c01u},
+        {86, 0x8u, 0x268fe799u},        {87, 0x2u, 0x381eaaecu},
     };
     for (size_t i = 0; i < sizeof bad / sizeof *bad; ++i) {
         memcpy(p, packet, sizeof packet);
         unsigned pos = bad[i][0];
-        if (pos < 20 || pos == 46 || (pos >= 56 && pos != 72))
+        if (pos < 20 || pos == 46 || (pos >= 56 && pos != 72 && pos != 80))
             p[pos] = (uint8_t)bad[i][1];
         else if (pos == 44 || pos == 52 || pos == 72) {
             p[pos] = (uint8_t)bad[i][1];
@@ -167,6 +188,8 @@ static void validation(void) {
     assert(fabsf(host.shown.spin - truck.spin) < .00005f);
     assert(host.shown.rig == truck.rig && host.shown.kit == truck.kit && host.shown.locks == 1);
     check_trip(host.shown.trip, truck.trip);
+    assert(host.shown.id == guest_id && host.shown.tow == truck.tow && host.shown.brake &&
+           host.shown.parts == 7 && host.shown.tow_warp == 57 && host.shown.tow_id == truck.tow_id);
     for (int i = 0; i < 4; ++i) {
         assert(fabsf(host.shown.spring[i] - truck.spring[i]) < .00101f);
         assert(fabsf(host.shown.phase[i] - truck.phase[i]) < .00005f);
@@ -213,7 +236,7 @@ static void validation(void) {
     assert(!trail_send(&guest, p, &pose));
     pose.locks = truck.locks;
     Journey invalid[] = {{.region = -3001}, {.region = 3001}, {.job = JOB_COUNT}, {.stage = 4},
-                         {.stage = 254},    {.actor = 3},     {.awards = 32},     {.actions = 4}};
+                         {.stage = 254},    {.actor = 5},     {.awards = 32},     {.actions = 4}};
     for (size_t i = 0; i < sizeof invalid / sizeof *invalid; ++i) {
         pose.trip = invalid[i];
         assert(!trail_send(&guest, p, &pose));
@@ -543,6 +566,8 @@ static void contacts(void) {
     assert(trail_contact(&host, &contact));
     assert(fabsf(contact.x - 7.85f) < 1e-5f && fabsf(contact.z - .7f) < 1e-5f);
     pose.flags = NET_TOW;
+    pose.tow = 1;
+    pose.tow_id = room.id;
     pose.z = 1.f;
     assert(trail_send(&guest, last, &pose) && trail_receive(&host, last, sizeof last));
     assert(host.shown.flags == NET_TOW && host.shown.z < 1);

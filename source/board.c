@@ -109,7 +109,7 @@ void board_draw(const Board *b, const Trip *t, const Logbook *book, const Truck 
     button(6, 204, 220, 30, action, INK, GOLD);
     button(232, 204, 82, 30, "B  Back", RUST, PAPER);
 }
-int showroom(Vtx *v, const Board *b, const Truck *car, bool guest) {
+int showroom(Vtx *v, const Board *b, const Truck *car, int slot) {
     Truck t = {.x = car->x,
                .z = car->z,
                .y = world_height(car->x, car->z) + 4,
@@ -117,6 +117,7 @@ int showroom(Vtx *v, const Board *b, const Truck *car, bool guest) {
                .lights = true,
                .steer = .43f,
                .rig = car->rig,
+               .parts = car->parts,
                .kit = car->kit & ~KIT_CARGO};
     if (b->row < RIG_COUNT)
         t.rig = b->row;
@@ -124,7 +125,7 @@ int showroom(Vtx *v, const Board *b, const Truck *car, bool guest) {
         t.kit |= 1u << (b->row - RIG_COUNT);
     float x = t.x - world_origin_x(), z = t.z - world_origin_z(),
           y = t.y - .02f - lift_height(t.kit) - tyre_radius(t.kit) + .42f;
-    int n = truck_model(v, &t, guest, false);
+    int n = truck_model(v, &t, slot, false);
     for (int i = 0; i < 32; i++) {
         float a = i * .19634954f, aa = a + .19634954f;
         float rx = 3.9f * cosf(a), rz = 3.9f * sinf(a), sx = 3.9f * cosf(aa), sz = 3.9f * sinf(aa);

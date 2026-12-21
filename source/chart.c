@@ -192,13 +192,38 @@ void chart_draw(AtlasView view, bool big, const Bearing *b) {
         }
         C2D_DrawCircleSolid(x, y, .57f, 2, INK);
     }
-    if (b->other) {
-        float x = xat(b->other->x), y = yat(b->other->z);
-        constrain(&x, &y);
-        arrow(x, y, b->other->yaw, b->other->ping ? GOLD : b->guest ? RUST : hud_rgb(38, 116, 205));
-    }
+    // At driving zoom a whole convoy can fit under one arrow. Fan
+    // numbered dots out along their bearings and keep a line to each rig.
     float x = xat(b->car->x), y = yat(b->car->z);
-    if (inside(x, y, 9)) arrow(x, y, b->car->yaw, b->guest ? hud_rgb(38, 116, 205) : RUST);
+    float dot_x[NET_PLAYERS] = {x}, dot_y[NET_PLAYERS] = {y};
+    int dots = 1;
+    for (int i = 1; i <= NET_PLAYERS; i++) {
+        const NetPose *p = b->peers[i];
+        if (!p) continue;
+        float px = xat(p->x), py = yat(p->z);
+        constrain(&px, &py);
+        float sx = px, sy = py, angle = atan2f(py - y, px - x);
+        // Clamp candidates inside both map sizes, avoiding the scale legend.
+        for (int k = 0; k < 24; k++) {
+            bool free = !(sx < mx - half_w + 56 && sy > my + half_h - 32) &&
+                        (big || sx < mx + 36 || sy > my - half_h + 30);
+            for (int j = 0; j < dots && free; j++)
+                if (hypotf(sx - dot_x[j], sy - dot_y[j]) < (j ? 19 : 22)) free = false;
+            if (free) break;
+            float r = k < 12 ? 23 : 41, a = angle + k * .523599f;
+            sx = px + r * cosf(a);
+            sy = py + r * sinf(a);
+            constrain(&sx, &sy);
+        }
+        dot_x[dots] = sx;
+        dot_y[dots++] = sy;
+        if (sx != px || sy != py) C2D_DrawLine(px, py, INK, sx, sy, INK, 1.5f, .61f);
+        C2D_DrawCircleSolid(sx, sy, .64f, 9, p->ping ? GOLD : driver_ink(i));
+        C2D_DrawCircleSolid(sx, sy, .67f, 6.7f, INK);
+        char id[2] = {(char)('0' + i), 0};
+        label(sx - 6, sy - 7.5f, 12, .43f, p->ping ? GOLD : PAPER, id, true);
+    }
+    if (inside(x, y, 9)) arrow(x, y, b->car->yaw, b->self ? driver_ink(b->self) : RUST);
     int metres = big ? 20 * eye.stride : 100;
     char text[24];
     snprintf(text, sizeof text, "%d m", metres);

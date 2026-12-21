@@ -22,6 +22,7 @@
 #include "rig.h"
 #include "controls.h"
 #include "convoy.h"
+#include "rally.h"
 #include "save.h"
 #include "sound.h"
 #include "photos.h"
@@ -61,10 +62,16 @@ static Logbook book;
 static bool book_dirty, quit_warning, rescue_latched;
 static float retry_t;
 static DriveModes drive_modes;
-static NetPose peer;
+// Slots are stable UDS numbers. Keep smoothed display poses separate
+// from recent collision and trip inputs, including while a menu is open.
+static NetPose shown[NET_PLAYERS + 1], latest[NET_PLAYERS + 1];
+static const NetPose *peer[NET_PLAYERS + 1], *contact[NET_PLAYERS + 1];
+static int present, closest, calling, selection;
+static bool roster;
+static uint32_t selected_id;
 static Convoy link_state;
 static SaveData solo;
-static bool guest, present, meet, ping, honk, new_hw, diagnostics;
+static bool guest, meet, ping, honk, new_hw, diagnostics;
 static bool paused, photo_mode, cam_ready, by_camp, gallery;
 static u32 consumed_keys;
 static int gallery_kind;
@@ -122,12 +129,13 @@ static int axis(u32 held, u32 positive, u32 negative) {
 }
 
 static Driver driver(void) {
-    return (Driver){car.x,   car.z,     car.speed, !car.tipped && !car.airborne && !car.floating,
-                    car.kit, trip.input};
+    return (Driver){
+        car.x,   car.z,     hypotf(car.speed, car.slide), !car.tipped && !car.airborne && !car.floating,
+        car.kit, trip.input};
 }
 static void sync_kit(void) {
     car.rig = book.rig;
-    car.kit = book.kit | (has_cargo(&trip.state, guest ? 2 : 1) ? KIT_CARGO : 0);
+    car.kit = book.kit | (has_cargo(&trip.state, net_slot()) ? KIT_CARGO : 0);
 }
 static bool save_book(void) {
     if (!guest) trip_store(&trip, &book, world_seed());
@@ -190,23 +198,22 @@ static void check_sites(void) {
     }
 }
 static void expedition(float dt) {
-    NetPose p;
-    bool fresh = present && net_contact(&p);
+    const NetPose *host = contact[1];
     if (!meet && !paused && !photo_mode) check_sites();
     if (guest) {
-        if (fresh) {
-            if (trip_follow(&trip, p.trip)) {
+        if (host) {
+            if (trip_follow(&trip, host->trip)) {
                 toast_set(active_trip(&trip.state) ? jobs[trip.state.job]
                           : trip.state.job         ? "Expedition complete"
                                                    : "Free drive");
                 toast_t = 1.6f;
             }
-            award(p.trip.awards);
+            award(host->trip.awards);
         }
     } else if (active_trip(&trip.state)) {
         Driver leader = driver();
         if (paused || photo_mode) leader.upright = false;
-        if (trip_host(&trip, leader, fresh ? &p : NULL, net_partner_id() != 0, dt)) {
+        if (trip_host_group(&trip, leader, contact, net_members(), dt)) {
             book_dirty = true;
             if (!active_trip(&trip.state)) {
                 toast_set("Expedition complete.");
@@ -364,7 +371,12 @@ static void close_room(void) {
         book_dirty = true;
         sync_kit();
     }
-    present = meet = false;
+    if (roster) paused = false;
+    roster = meet = false;
+    memset(peer, 0, sizeof peer);
+    memset(contact, 0, sizeof contact);
+    present = closest = calling = selection = 0;
+    selected_id = link_state.id = 0;
     convoy_reset(&link_state);
 }
 static void convoy(bool host) {
@@ -379,7 +391,7 @@ static void convoy(bool host) {
             toast_set(net_status());
             return;
         }
-        toast_set("Room open. Choose Join on the other system.");
+        toast_set("P1 hosting. Up to three drivers can join.");
     } else {
         if (!save_game(false)) return;
         if (!net_join(&seed)) {
@@ -400,73 +412,152 @@ static void convoy(bool host) {
     }
     paused = false;
 }
-static void reset_truck(void) {
-    recover(&car);
-    if (present && hypotf(car.x - peer.x, car.z - peer.z) < 4.5f) {
-        car.z += car.z >= peer.z ? 6.f : -6.f;
-        recover(&car);
+static bool park_clear(Truck *next, int target) {
+    Site wreck;
+    if (trip.state.job == JOB_RESCUE) {
+        Journey j = trip.state;
+        j.stage = 0;
+        wreck = objective(&j);
     }
+    return rally_park(next, net_slot(), contact, target, trip.state.job == JOB_RESCUE ? &wreck : NULL);
+}
+static bool move_to_road(Truck next) {
+    if (net_active() && !park_clear(&next, 0)) {
+        world_warm(car.x, car.z);
+        toast_set("No clear spot. Try another camp.");
+        return false;
+    }
+    car = next;
     reset_view();
+    return true;
+}
+static void reset_truck(void) {
+    Truck next = car;
+    recover(&next);
+    if (!move_to_road(next)) return;
     consumed_keys |= hidKeysHeld() & (KEY_A | KEY_B | KEY_Y);
     toast_set("Recovered on the trail.");
 }
-static void regroup(void) {
-    float fx = sinf(peer.yaw), fz = cosf(peer.yaw);
-    world_warm(peer.x, peer.z);
-    /* Only spawn in clear space. Never park inside the host. */
-    static const float positions[][2] = {{-6, 0}, {-9, 0}, {-6, 4}, {-6, -4}, {6, 0}, {0, 6}, {0, -6}};
-    for (size_t i = 0; i < sizeof positions / sizeof positions[0]; i++) {
-        float u = positions[i][0], v = positions[i][1];
-        float x = peer.x + u * fx + v * fz, z = peer.z + u * fz - v * fx;
-        if (world_obstacle(x, z) || world_rock_lift(x, z) > .16f) continue;
-        park(&car, x, z, peer.yaw);
-        if (fabsf(car.grade) > .7f || fabsf(car.bank) > .56f) continue;
-        reset_view();
-        toast_set("Regrouped with the convoy.");
+static void regroup(int target) {
+    if (!contact[target]) {
+        toast_set("Truck out of contact.");
         return;
     }
-    car.z = peer.z;
-    car.x = peer.x;
-    reset_truck();
+    if (!park_clear(&car, target)) {
+        // A staging truck has no previous spot in this world. Leave
+        // cleanly if even the home road cannot take another driver.
+        if (meet && !park_clear(&car, 0)) {
+            close_room();
+            toast_set("No clear ground. Back in solo drive.");
+            return;
+        }
+        toast_set("No clear ground. Try Meet again.");
+        return;
+    }
+    reset_view();
+    char s[64];
+    snprintf(s, sizeof s, "Regrouped near P%d.", target);
+    toast_set(s);
 }
+
 static void network(float dt) {
     if (!net_active()) return;
     bool fixed = paused || photo_mode || meet;
-    if (fixed) {
-        link_state.towing = link_state.towed = link_state.hitch = link_state.tracked = false;
-        link_state.power = 0;
-    }
+    if (fixed) convoy_pause(&link_state);
     NetPose pose = convoy_pose(&link_state, &car, ping, fixed, meet);
     pose.day = (float)time_of_day;
     if (pose.day >= 1) pose.day = 0;
     pose.trip = trip.state;
     pose.trip.actions = trip.input;
-    uint32_t nonce = net_partner_id();
-    net_tick(dt, &pose);
-    if (!guest && nonce != net_partner_id()) {
-        trip_depart(&trip);
-        book_dirty = true;
-    }
+    uint32_t before[NET_PLAYERS + 1];
+    for (int i = 2; i <= NET_PLAYERS; i++)
+        before[i] = net_id(i);
+    net_tick(dt, &pose, trip.credits);
     if (!net_active()) {
         toast_set(net_status());
         close_room();
         return;
     }
-    bool old = present, was_ping = old && peer.ping;
-    present = net_remote(&peer);
-    if (present && guest) time_of_day = peer.day;
-    if (!present) link_state.towed = link_state.towing = link_state.tracked = false;
-    if (present && meet) {
-        regroup();
-        meet = false;
+    link_state.id = net_id(net_slot());
+    int horn = 0, joined = 0, lost = 0;
+    present = closest = 0;
+    float nearest = INFINITY;
+    for (int i = 1; i <= NET_PLAYERS; i++) {
+        if (!guest && i > 1 && before[i] != net_id(i)) {
+            trip_depart_slot(&trip, i);
+            book_dirty = true;
+        }
+        bool old = peer[i] && peer[i]->id == net_id(i), sounded = old && peer[i]->ping;
+        if (!old && calling == i) calling = 0;
+        if (peer[i] && !net_id(i)) lost = i;
+        peer[i] = net_remote(i, &shown[i]) ? &shown[i] : NULL;
+        contact[i] = net_contact(i, &latest[i]) ? &latest[i] : NULL;
+        if (!peer[i]) continue;
+        present++;
+        if (!old) joined = i;
+        if (peer[i]->ping && !sounded) horn = i;
+        float distance = hypotf(car.x - peer[i]->x, car.z - peer[i]->z);
+        if (contact[i] && distance < nearest) {
+            nearest = distance;
+            closest = i;
+        }
     }
-    if (present && peer.ping && !was_ping) {
+    if (guest && contact[1]) {
+        time_of_day = contact[1]->day;
+        if (meet) {
+            trip_follow(&trip, contact[1]->trip);
+            sync_kit();
+            regroup(1);
+            meet = false;
+            return;
+        }
+    }
+    char msg[64];
+    if (horn) {
         honk = true;
-        toast_set("Partner honked. Tap Meet to join them.");
-    } else if (!guest && present && !old)
-        toast_set("A second truck joined your drive.");
-    else if (old && !present)
-        toast_set("Truck out of contact.");
+        calling = horn;
+        snprintf(msg, sizeof msg, "P%d honked. Tap Meet to regroup.", horn);
+    } else if (lost)
+        snprintf(msg, sizeof msg, "P%d left the convoy.", lost);
+    else if (joined)
+        snprintf(msg, sizeof msg, "P%d joined the convoy.", joined);
+    else
+        return;
+    toast_set(msg);
+}
+
+static void select_peer(int i) {
+    selection = i;
+    selected_id = net_id(i);
+}
+static void meet_input(u32 down) {
+    int step = axis(down, KEY_DDOWN, KEY_DUP);
+    if ((down & (KEY_B | KEY_START)) || tap(6, 201, 116, 33) || !present) {
+        roster = paused = false;
+        return;
+    }
+    if (step) {
+        int i = selection;
+        for (int k = 0; k < NET_PLAYERS; k++) {
+            i = (i - 1 + step + NET_PLAYERS) % NET_PLAYERS + 1;
+            if (contact[i]) break;
+        }
+        select_peer(i);
+    }
+    int row = 0;
+    for (int i = 1; i <= NET_PLAYERS; i++) {
+        if (i == net_slot()) continue;
+        if (tap(6, 35 + 45 * row, 308, 42) && contact[i]) select_peer(i);
+        row++;
+    }
+    if ((down & KEY_A) || tap(128, 201, 186, 33)) {
+        if (!contact[selection] || !selected_id || selected_id != net_id(selection)) {
+            select_peer(closest);
+            return;
+        }
+        roster = paused = false;
+        regroup(selection);
+    }
 }
 static int camps(CabinRow rows[3]) {
     int n = 0;
@@ -533,8 +624,9 @@ static void drive(float dt, u32 down) {
         int k = (touch_y - CAMP_Y) / CAMP_H;
         if (k < camps(rows)) {
             TrailPoint road = world_trail(rows[k].z);
-            park(&car, road.x, rows[k].z, atanf(road.dx_dz));
-            reset_view();
+            Truck next = car;
+            park(&next, road.x, rows[k].z, atanf(road.dx_dz));
+            if (!move_to_road(next)) return;
             toast_set("Parked by the cabin.");
             autosave_t = 20;
             return;
@@ -542,12 +634,16 @@ static void drive(float dt, u32 down) {
     }
     if (tap(160, 204, 74, 32)) {
         ping = honk = true;
-        if (net_active()) toast_set("Honked. Your partner can tap Meet to join.");
+        if (net_active()) toast_set("Honked. Drivers can tap Meet to join you.");
     }
     if (tap(238, 204, 78, 32)) {
-        if (present) {
-            regroup();
+        if (present == 1 && closest) {
+            regroup(closest);
             return;
+        }
+        if (present) {
+            select_peer(contact[calling] ? calling : closest);
+            roster = true;
         }
         paused = true;
         toast_t = 0;
@@ -564,10 +660,10 @@ static void drive(float dt, u32 down) {
             /* Keep braking if A is released first. Ignore gas if B is released first. */
             consumed_keys |= held & (KEY_A | KEY_Y);
             if (guest)
-                toast_set("The host can rest to advance time for both.");
+                toast_set("The host can rest for the convoy.");
             else {
                 time_of_day = fmod(time_of_day + .25, 1);
-                toast_set(present ? "Both drivers rested at the cabin." : "Rested at the cabin.");
+                toast_set(present ? "The convoy rested at the cabin." : "Rested at the cabin.");
                 autosave_t = 20;
             }
         }
@@ -617,11 +713,10 @@ static void drive(float dt, u32 down) {
         if (trip.input & ACTION_PULL) controls = (Controls){.brake = true};
     }
     gas = controls.throttle;
-    NetPose contact;
-    bool fresh = present && net_contact(&contact);
+    if (buttons.y && !controls.winch && link_state.key_down) consumed_keys |= KEY_Y;
     float old_yaw = car.yaw, old_x = car.x, old_z = car.z;
     bool was_towing = link_state.towing, was_towed = link_state.towed;
-    DriveResult r = convoy_step(&link_state, &car, controls, fresh ? &contact : NULL, guest, dt);
+    DriveResult r = convoy_step_group(&link_state, &car, controls, contact, net_slot(), dt);
     if (!car.airborne && site_blocked(car.x, car.z) && !site_blocked(old_x, old_z)) {
         car.x = old_x;
         car.z = old_z;
@@ -840,8 +935,8 @@ void button(int x, int y, int w, int h, const char *s, u32 color, u32 ink) {
 }
 static void chart(void) {
     Bearing b = {.car = &car,
-                 .other = present ? &peer : NULL,
-                 .guest = guest,
+                 .peers = peer,
+                 .self = net_active() ? net_slot() : 0,
                  .path_x = trail_x,
                  .path_z = trail_z,
                  .points = trail_count};
@@ -931,8 +1026,7 @@ static void slot_input(u32 down) {
         mkdir("sdmc:/3ds/slowtrail", 0777);
         SaveData s = snapshot(&car, time_of_day);
         Logbook checkpoint = {0};
-        trip_store(&trip, &checkpoint, s.seed);
-        if (checkpoint.job == JOB_SUPPLY) checkpoint.stage = has_cargo(&trip.state, guest ? 2 : 1);
+        trip_store_slot(&trip, &checkpoint, s.seed, net_slot());
         if (checkpoint_save(slot_names[i], &s, &checkpoint)) {
             saved_trips[i] = checkpoint;
             occupied[i] = true;
@@ -1097,6 +1191,52 @@ static void viewfinder(void) {
     button(244, 204, 70, 30, "B   Back", RUST, PAPER);
 }
 
+static void meet_screen(void) {
+    char s[56];
+    C2D_DrawRectSolid(0, 0, .12f, 320, 29, INK);
+    label(10, 5, 180, .55f, PAPER, "Meet a driver", false);
+    snprintf(s, sizeof s, "You   P%d", net_slot());
+    label(225, 6, 86, .47f, GOLD, s, true);
+    int row = 0;
+    for (int i = 1; i <= NET_PLAYERS; i++) {
+        if (i == net_slot()) continue;
+        const NetPose *p = peer[i];
+        int y = 35 + 45 * row++;
+        bool focus = selection == i && p && selected_id == p->id;
+        u32 color = focus ? PAPER : INK;
+        C2D_DrawRectSolid(6, y, .31f, 308, 41, focus ? INK : HAZE);
+        C2D_DrawRectSolid(6, y, .33f, 6, 41, p ? driver_ink(i) : PAPER);
+        snprintf(s, sizeof s, "P%d", i);
+        label(15, y + 10, 40, .53f, color, s, true);
+        label(58, y + 10, 99, .51f, color,
+              p           ? parts[p->rig]
+              : net_id(i) ? "Syncing"
+                          : "Open seat",
+              false);
+        if (!p) continue;
+        const char *state = !contact[i]            ? "Signal lost"
+                            : p->ping              ? "Honk"
+                            : p->flags & NET_WRECK ? "Rolled"
+                            : p->flags & NET_FIXED ? "Paused"
+                            : (p->kit & KIT_CARGO) ? "Cargo"
+                            : p->tow               ? "Winching"
+                            : i == 1               ? "Host"
+                                                   : "Driving";
+        label(157, y + 12, 77, .43f, focus ? GOLD : INK, state, true);
+        float d = hypotf(car.x - p->x, car.z - p->z);
+        if (d >= 1000)
+            snprintf(s, sizeof s, "%.1f km", d / 1000);
+        else
+            snprintf(s, sizeof s, "%.0f m", d);
+        label(236, y + 10, 72, .48f, color, s, true);
+    }
+    bool ready = contact[selection] && net_id(selection) == selected_id;
+    label(6, 175, 308, .425f, INK, "Tap a row or use Up / Down to choose a truck", true);
+    button(6, 201, 116, 33, "B   Back", INK, PAPER);
+    snprintf(s, sizeof s, "A   Meet P%d", selection);
+    button(128, 201, 186, 33, ready ? s : "Choose driver", ready ? RUST : HAZE, ready ? PAPER : INK);
+}
+
 static void dashboard(void) {
     char s[96];
     C2D_DrawRectSolid(0, 0, .12f, 320, 24, INK);
@@ -1110,11 +1250,11 @@ static void dashboard(void) {
              net_active() ? net_status() : "Solo");
     label(126, 5, 191, .43f, GOLD, s, true);
     if (paused) {
-        draw_text(9, 30, .59f, INK, "Local play");
+        draw_text(9, 30, .59f, INK, "Local play    /    1 to 4 drivers");
         label(10, 52, 302, .43f, toast_t > 0 ? RUST : INK,
               toast_t > 0    ? toast
-              : net_active() ? "Leave to return to solo. Each system needs a copy."
-                             : "Host here, then choose Join on the second system.",
+              : net_active() ? "Tap Meet when driving to regroup."
+                             : "Host here. Up to three other systems can join.",
               false);
         if (net_active())
             button(8, 73, 304, 33, "Y    Leave convoy", RUST, PAPER);
@@ -1163,11 +1303,13 @@ static void dashboard(void) {
     snprintf(s, sizeof s, "%s  %s", gear, terrain[car.surface]);
     label(CAMP_X, 50, 70, .44f, RUST, s, false);
     float rut = fmaxf(fmaxf(car.sink[0], car.sink[1]), fmaxf(car.sink[2], car.sink[3]));
-    if (present)
-        snprintf(s, sizeof s, "Peer %.0f m", hypotf(car.x - peer.x, car.z - peer.z));
-    else if (rut > .015f)
+    if (rut > .015f)
         snprintf(s, sizeof s, "Sink %.0f cm", 100 * rut);
-    else
+    else if (closest) {
+        int id = contact[link_state.candidate] ? link_state.candidate : closest;
+        snprintf(s, sizeof s, "P%d   %.0f m", id,
+                 hypotf(car.x - contact[id]->x, car.z - contact[id]->z));
+    } else
         snprintf(s, sizeof s, "%dm  %.1fkm", (int)car.y, car.distance / 1000.f);
     label(CAMP_X, 67, 71, .39f, INK, s, false);
     C2D_DrawRectSolid(271, 27, 0, 44, 56, INK);
@@ -1210,7 +1352,7 @@ static void dashboard(void) {
         hint = "Faint track to the ridge   /   Try low range";
     if (car.rock > .06f && !car.low) hint = "Rocks   /   Down for low, Select for crawl";
     if (by_camp && fabsf(car.speed) < .25f)
-        hint = guest ? "Cabin   /   Host can rest for both" : "Cabin   /   B + A to rest";
+        hint = guest ? "Cabin   /   Host can rest for all" : "Cabin   /   B + A to rest";
     if (car.floating) hint = "Floating   /   A or B to paddle, steer with Pad";
     if (car.grime > .2f && car.depth < .08f)
         hint = car.coat == 2 ? "Sand on the paint. A river washes it off."
@@ -1231,15 +1373,10 @@ static void dashboard(void) {
         hint = angle;
     }
     if (car.tipped) hint = "Rolled over. Press X to recover.";
-    if (present && hypotf(car.x - peer.x, car.z - peer.z) < winch_range(car.kit) && !car.tipped &&
-        !car.winching)
-        hint = peer.flags & NET_FIXED ? "Partner paused" : "Hold Y to winch your partner toward you";
-    if (link_state.towing) hint = "Winching partner    /    Release Y to unhook";
-    if (link_state.towed) hint = "Partner pulling you    /    B holds brakes";
     if (!car.tipped && !link_state.towing && !link_state.towed && !car.winching) {
         Site target;
         if (active_trip(&trip.state)) {
-            trip_hint(&trip.state, driver(), guest ? 2 : 1, s, sizeof s);
+            trip_hint(&trip.state, driver(), net_slot(), s, sizeof s);
             hint = s;
         } else if (route_pin(&target)) {
             const char *name =
@@ -1275,6 +1412,20 @@ static void dashboard(void) {
     if (rut > .13f && fabsf(car.speed) < .5f && !car.tipped && !car.winching)
         hint = drive_modes.crawl ? "Bogged. Reverse out or hold Y to winch."
                                  : "Spinning. Brake, Down, Select, then hold A.";
+    int target = link_state.candidate;
+    if (link_state.towing || link_state.towed) {
+        if (link_state.towing)
+            snprintf(s, sizeof s, "Winching P%d    /    Release Y to unhook", link_state.target);
+        else
+            snprintf(s, sizeof s, "P%d pulling you    /    B holds brakes", link_state.puller);
+        hint = s;
+    } else if (contact[target] && !car.winching && !car.tipped &&
+               !(rescue_job() && can_pull(objective(&trip.state), driver())) &&
+               (!active_trip(&trip.state) || (contact[target]->flags & NET_WRECK))) {
+        snprintf(s, sizeof s, "Hold Y to winch P%d    /    %.0f m", target,
+                 hypotf(car.x - contact[target]->x, car.z - contact[target]->z));
+        hint = s;
+    }
     label(7, 180, 306, .46f, INK, toast_t > 0 ? toast : hint, false);
     button(4, 204, 74, 30, "Camera", INK, PAPER);
     button(82, 204, 74, 30, car.lights ? "Lights on" : "Lights", car.lights ? GOLD : INK,
@@ -1479,7 +1630,7 @@ static void render(float dt) {
     submit(models, n);
     C3D_DepthTest(true, GPU_GREATER, GPU_WRITE_ALL);
     if (garage) {
-        n = showroom(models + SKY_CAP, &board, &car, guest);
+        n = showroom(models + SKY_CAP, &board, &car, net_active() ? net_slot() : 0);
         submit(models + SKY_CAP, n);
     } else if (gallery) {
         C3D_FVUnifSet(GPU_VERTEX_SHADER, u_tint, 1, 1, 1, 1);
@@ -1497,7 +1648,7 @@ static void render(float dt) {
         headlights(ox, oz, tg);
         world_draw(cam_x, cam_z, sinf(heading), cosf(heading), far_plane, anim_t, submit);
         Vtx *truck = models + SKY_CAP;
-        Vtx *scenery = truck + 3 * MODEL_CAP;
+        Vtx *scenery = truck + (NET_PLAYERS + 1) * MODEL_CAP;
         Vtx *tracks = scenery + SITE_CAP + WEATHER_CAP;
         int pieces = ruts_draw(tracks, ox, oz);
         if (pieces) submit(tracks, pieces);
@@ -1520,14 +1671,14 @@ static void render(float dt) {
                                .rig = RIG_SCOUT,
                                .roll = roll,
                                .y = world_height(w.x, w.z) + .16f * sinf(2 * roll)};
-                Vtx *vehicle = truck + 2 * MODEL_CAP;
-                n = truck_model(vehicle, &wreck, true, !complete);
+                Vtx *vehicle = truck + NET_PLAYERS * MODEL_CAP;
+                n = truck_model(vehicle, &wreck, 2, !complete);
                 if (!complete && location.actor && location.progress) {
-                    if (location.actor == (guest ? 2 : 1))
+                    if (location.actor == net_slot())
                         n = tow_model(vehicle, n, &car, &wreck);
-                    else if (present) {
+                    else if (peer[location.actor]) {
                         Truck partner;
-                        convoy_truck(&partner, &peer);
+                        convoy_truck(&partner, peer[location.actor]);
                         n = tow_model(vehicle, n, &partner, &wreck);
                     }
                 }
@@ -1536,19 +1687,40 @@ static void render(float dt) {
             }
         }
         if (!photo_mode) {
-            n = truck_model(truck, &car, guest, ping);
+            n = truck_model(truck, &car, net_active() ? net_slot() : 0, ping);
             n = spray(truck, n);
             submit(truck, n);
         }
-        if (present && hypotf(peer.x - car.x, peer.z - car.z) < 125) {
+        // Pack the three possible peer meshes contiguously. Submit once,
+        // and use the same triangles for occlusion in the viewfinder.
+        Vtx *fleet = truck + MODEL_CAP;
+        int used = 0;
+        for (int i = 1; i <= NET_PLAYERS; i++) {
+            if (!peer[i] || hypotf(peer[i]->x - car.x, peer[i]->z - car.z) >= 125) continue;
             Truck other;
-            convoy_truck(&other, &peer);
-            truck += MODEL_CAP;
-            n = truck_model(truck, &other, !guest, peer.ping);
-            if (photo_mode) world_photo_peer(truck, n);
-            if (!photo_mode && (link_state.towing || link_state.towed))
-                n = tow_model(truck, n, &car, &other);
-            submit(truck, n);
+            convoy_truck(&other, peer[i]);
+            n = truck_model(fleet + used, &other, i, peer[i]->ping);
+            if (!photo_mode) {
+                // The receive tick between physics and drawing can replace
+                // a driver or warp a truck. Never draw a stale cable.
+                int j = link_state.line[i], self = net_slot();
+                bool pulling = link_state.line[self] == i && contact[i] &&
+                               peer[i]->id == link_state.target_id &&
+                               peer[i]->warp == link_state.target_warp;
+                bool attached = j && contact[i] && peer[i]->tow == j && peer[i]->tow_id == net_id(j);
+                if (pulling || (attached && j == self && peer[i]->tow_warp == link_state.warp))
+                    n = tow_model(fleet + used, n, &car, &other);
+                else if (attached && contact[j] && peer[j] && peer[i]->tow_warp == peer[j]->warp) {
+                    Truck target;
+                    convoy_truck(&target, peer[j]);
+                    n = tow_model(fleet + used, n, &other, &target);
+                }
+            }
+            used += n;
+        }
+        if (used) {
+            if (photo_mode) world_photo_peer(fleet, used);
+            submit(fleet, used);
         }
         C3D_BoolUnifSet(GPU_VERTEX_SHADER, u_lamps_on, false);
         C3D_FVUnifSet(GPU_VERTEX_SHADER, u_tint, 1, 1, 1, 1);
@@ -1584,7 +1756,9 @@ static void render(float dt) {
     }
     C2D_TargetClear(target_bot, PAPER);
     C2D_SceneBegin(target_bot);
-    if (board.open)
+    if (roster)
+        meet_screen();
+    else if (board.open)
         board_draw(&board, &trip, &book, &car, guest, time_of_day, toast_t > 0 ? toast : NULL);
     else if (slots_open)
         slot_screen();
@@ -1618,7 +1792,8 @@ static void scene_init(void) {
     u_lamp_color = shaderInstanceGetUniformLocation(program.vertexShader, "lampColor");
     Mtx_PerspTilt(&projection, C3D_AngleFromDegrees(52.0f), C3D_AspectRatioTop, 0.27f, 2600.0f, false);
     text_buf = C2D_TextBufNew(2048);
-    models = linearAlloc((SKY_CAP + 3 * MODEL_CAP + WEATHER_CAP + SITE_CAP + RUTS_CAP) * sizeof(Vtx));
+    models = linearAlloc((SKY_CAP + (NET_PLAYERS + 1) * MODEL_CAP + WEATHER_CAP + SITE_CAP + RUTS_CAP) *
+                         sizeof(Vtx));
     if (!models || !text_buf) svcBreak(USERBREAK_PANIC);
 }
 static void camera(void) {
@@ -1662,7 +1837,9 @@ static bool update(float dt) {
     retry_t -= dt;
     car.wetness = weather.wetness;
     car.snow = weather.snow;
-    if (map_open)
+    if (roster)
+        meet_input(down);
+    else if (map_open)
         map_input(down, dt);
     else if (board.open)
         handle_board(down, dt);
@@ -1704,7 +1881,7 @@ static bool update(float dt) {
             diagnostics = !diagnostics;
         else if ((down & KEY_Y) || tap(8, 73, net_active() ? 304 : 149, 33))
             convoy(true);
-        else if ((down & KEY_R) || tap(163, 73, 149, 33))
+        else if (!net_active() && ((down & KEY_R) || tap(163, 73, 149, 33)))
             convoy(false);
         else if ((down & KEY_DRIGHT) || tap(101, 172, 119, 24))
             open_album();
@@ -1765,7 +1942,7 @@ static bool update(float dt) {
         }
         if (guide_pin.line >= 0) choice = guide_pin.line;
         toast_t = 0;
-    } else if (tap(4, 204, 74, 30))
+    } else if (!meet && tap(4, 204, 74, 30))
         camera();
     else if (!meet) {
         drive(dt, down);
@@ -1804,7 +1981,7 @@ static void loading(const char *stage) {
     C2D_DrawTriangle(150, 96, GOLD, 184, 49, GOLD, 220, 96, GOLD, .44f);
     C2D_DrawTriangle(186, 96, PAPER, 217, 61, PAPER, 251, 96, PAPER, .45f);
     label(0, 110, 400, .95f, PAPER, "SLOW TRAIL", true);
-    label(0, 149, 400, .48f, GOLD, "ROCK TRAILS   /   5.1", true);
+    label(0, 149, 400, .48f, GOLD, "FOUR-PLAYER CONVOY   /   6.0", true);
     C2D_TargetClear(target_bot, PAPER);
     C2D_SceneBegin(target_bot);
     label(0, 103, 320, .56f, INK, stage, true);

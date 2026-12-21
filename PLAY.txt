@@ -1,4 +1,4 @@
-SLOW TRAIL   /   EXPEDITIONS
+SLOW TRAIL   /   CONVOY 6.0
 New Nintendo 3DS, New Nintendo 3DS XL and New Nintendo 2DS XL
 
 INSTALL OR UPDATE
@@ -6,7 +6,7 @@ Back up /3ds/slowtrail/ on your SD card before updating. Extract the ZIP
 and merge its 3ds folder into the card root. Check that this file exists.
     /3ds/slow-trail/slow-trail.3dsx
 Open Slow Trail in the Homebrew Launcher. For local play, install the
-same build on both systems. Older wireless versions cannot join.
+same build on every system. Older wireless versions cannot join.
 If you installed from the master QR, scan it again to download updates.
 Restarting the game only opens the copy already on the SD card.
 
@@ -24,7 +24,7 @@ Tap AUTO by the speed   Lock rear, then both axles, then back to AUTO
 Tap Trips / Start, Left  Expeditions, Garage and Atlas
 Tap Map +               Explore or pin a rock trail in Free drive
 Tap Lights              Toggle headlights
-Tap Horn / Honk         Sound the horn. Your partner hears it too
+Tap Horn / Honk         Sound the horn. Every driver hears it
 
 L / R                   Orbit the truck
 C Stick                 Rotate left/right or look up/down
@@ -46,9 +46,9 @@ Roadside rescue  Park 4 to 23 m away, release the pedals and hold Y.
                  The wreck takes priority. Release Y before retargeting.
 Survey           Cross the bridge, visit the falls, cave and wild camp.
 Portrait         Save a photo of a rare or legendary animal.
-Summit convoy    Park by the lookout. Both trucks must be there together.
+Summit convoy    Park by the lookout. Everyone must park together.
 
-Both drivers earn a badge for each different trip. Gear stays with your
+All drivers earn a badge for each different trip. Gear stays with your
 handheld. In Garage use Left/Right to rotate the preview. Park to equip.
 1 badge   Scout       Quicker steering, lighter body
 2 badges  37 in tires Better loose grip, 5 cm more clearance
@@ -124,33 +124,37 @@ High slopes still climb as steep hills. Wide rock slabs sit off those
 tracks and can be crawled like other stones. A smaller watchtower
 stands on the canyon rim.
 
-DRIVE TOGETHER
-1. Enable local wireless on both systems. Only one driver should host.
-2. The host presses Start then Y. The guest presses Start then R.
-   You can also tap Local, then Host or Join. Retry Join if needed.
-   The first compatible open room is selected. No Download Play.
-3. The guest starts near the host. Tap Honk to call
-   your partner. Tap Meet to move your own truck near theirs.
-4. Press Start then Y to leave. The host keeps driving progress. Guests
-   return to their own solo trip when leaving or losing the connection.
+DRIVE TOGETHER   /   2 TO 4
+1. Enable local wireless. Install version 6.0 on every system.
+2. One driver presses Start then Y to host. Up to three others press
+   Start then R to join. You can also tap Local, then Host or Join.
+   Join tries the first compatible open room. Retry if needed.
+3. Check the count at the top of the dashboard. Match map numbers
+   to trucks. P1 orange, P2 blue, P3 green, P4 purple.
+4. Tap Honk to call everyone. Tap Meet to move near another truck.
+   With several drivers, tap a row or use Up/Down, then A to confirm
+   or B to cancel. Look for distance and status beside each rig.
+5. Press Start then Y to leave. The host keeps driving progress. Guests
+   return to their own solo trips on leaving or losing the connection.
+   The host leaving ends the room.
 
-RESCUE A PARTNER
+RESCUE A DRIVER
 Trucks can bump and push each other. Line up for a slow push with the
-stuck driver off the brakes. For a pull, both drivers must be in Drive.
-The rescuer parks upright on firm ground within 23 m, lets go of both
-pedals and holds Y. An available partner takes priority over a tree.
-The rescuer stays put and reels in the other truck. The stuck driver
-should release A and B. A gentle pull can right a wreck on level ground.
-Release Y to disconnect. Press it again to pick a new target. If both
-drivers pull, the host wins. Pausing, opening Camera, losing contact
+stuck driver off the brakes. To pull, park upright on firm ground within
+23 m, or 32 m with the rack. Release both pedals and hold Y. The closest
+available truck takes priority over a tree. The rescuer stays put and
+reels in the other truck. The stuck driver should release A and B.
+A gentle pull can right a wreck on level ground. Two pairs can pull at
+once. If drivers compete for one hitch the lower player number wins.
+Release Y before picking a new target. Pausing, Camera, losing contact
 or moving too far apart breaks the tow. Press X to reset instead.
 
 CAMPS AND DAYLIGHT
 Drive within 13 m of a cabin to discover it. Tap one of the three
 nearest listed camps to return. Stop at a cabin, hold B and tap A
 to rest for a quarter of a day. A full day and night take 15 minutes
-of driving. The host controls the clock and can rest for both trucks.
-Time stops while the host pauses or takes photos. The guest can still
+of driving. The host controls the clock and can rest for everyone.
+Time stops while the host pauses or takes photos. Guests can still
 drive. A paused truck stays in place.
 
 PHOTOGRAPH WILDLIFE
@@ -188,7 +192,7 @@ Start then D-pad Down opens three separate checkpoint slots.
   A                     Save. Press A again to replace an occupied slot
   X twice               Load a checkpoint in solo play
   B                     Cancel a confirmation or go back
-Both drivers can save checkpoints. Leave local play before loading.
+All drivers can save checkpoints. Leave local play before loading.
 Loading parks the truck with its saved gear, drag brake, lights, camps
 and time. New checkpoints include trip stage and any cargo you carry.
 Old checkpoints load in free drive. Save your current trip to a slot

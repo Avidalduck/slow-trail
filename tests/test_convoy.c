@@ -23,6 +23,7 @@ static const Controls gas = {.throttle = 1}, winch = {.winch = true}, coast = {0
 static void start(Driver *d, bool guest, float x, float z, float yaw) {
     *d = (Driver){0};
     trail_start(&d->link, (TrailRoom){world_seed(), 51}, guest ? 27 : 0);
+    d->hitch.id = guest ? d->link.guest : d->link.room.id;
     d->truck.drag = true;
     park(&d->truck, x, z, yaw);
     assert(!world_obstacle(x, z));
@@ -81,14 +82,21 @@ static void check_mesh(const Truck *sent, const NetPose *target) {
     Truck peer;
     convoy_truck(&peer, target);
     assert(peer.rig == sent->rig && peer.kit == sent->kit && peer.locks == sent->locks);
+    assert(peer.parts == sent->parts && peer.brake == sent->brake && peer.lights == sent->lights);
     for (int i = 0; i < 4; ++i)
         assert(fabsf(remainderf(peer.phase[i] - sent->phase[i], 2 * pi)) < .000051f);
-    int n = truck_model(local, sent, false, false);
-    assert(n > 0 && truck_model(remote, &peer, true, false) == n);
-    for (int i = 0; i < n; i++) {
-        float dx = local[i].x - remote[i].x, dy = local[i].y - remote[i].y,
-              dz = local[i].z - remote[i].z;
-        assert(dx * dx + dy * dy + dz * dz < .002f * .002f);
+    for (int slot = 1; slot <= NET_PLAYERS; ++slot) {
+        int n = truck_model(local, sent, slot, false);
+        assert(n > 0 && truck_model(remote, &peer, slot, false) == n);
+        for (int i = 0; i < n; i++) {
+            float dx = local[i].x - remote[i].x, dy = local[i].y - remote[i].y,
+                  dz = local[i].z - remote[i].z;
+            assert(dx * dx + dy * dy + dz * dz < .002f * .002f);
+            /* Dirt is local. Paint, lamps and accessories travel with the truck. */
+            if (sent->grime <= .02f)
+                assert(local[i].r == remote[i].r && local[i].g == remote[i].g &&
+                       local[i].b == remote[i].b);
+        }
     }
 }
 
@@ -111,6 +119,8 @@ static void equipment(void) {
         t->rig = rig;
         for (int kit = 0; kit < 16; kit++) {
             t->kit = kit;
+            t->parts = kit & 7;
+            t->brake = kit & KIT_CARGO;
             t->steer = kit & KIT_TYRES ? .01f : -.74623f;
             for (int locks = 0; locks <= 2; locks++) {
                 t->locks = locks;
@@ -123,6 +133,31 @@ static void equipment(void) {
             }
         }
     }
+}
+
+/* A packed mesh can start immediately after another player's last
+ * vertex. Allow space for the whole cable or for foam and droplets. */
+static void full_mesh(void) {
+    static Vtx v[MODEL_CAP + 1];
+    v[MODEL_CAP].x = 45678;
+    Truck far = {.z = 20};
+    for (int i = 1; i <= NET_PLAYERS; i++)
+        for (int r = 0; r < RIG_COUNT; r++)
+            for (int p = 0; p < 8; p++) {
+                Truck t = {.rig = r,
+                           .parts = p,
+                           .kit = 15,
+                           .brake = true,
+                           .lights = true,
+                           .locks = 2,
+                           .grime = 1,
+                           .coat = 1};
+                park(&t, 0, 0, 0);
+                int n = truck_model(v, &t, i, true);
+                assert(n + 6 + 18 * 6 + 30 * 3 <= MODEL_CAP);
+                assert(tow_model(v, n, &t, &far) == n + 8 * 2 * 6);
+                assert(v[MODEL_CAP].x == 45678);
+            }
 }
 
 /* Watch a parked steering change, then drive one side over a rock. Check
@@ -166,7 +201,7 @@ static void wheels(float x, float z, int direction) {
 static void cable(const Truck *a, const Truck *b) {
     static Vtx v[MODEL_CAP + 1];
     v[MODEL_CAP].x = 12345;
-    int start = truck_model(v, b, true, false);
+    int start = truck_model(v, b, 2, false);
     int end = tow_model(v, start, a, b);
     assert(end > start && end % 3 == 0 && end < MODEL_CAP && v[MODEL_CAP].x == 12345);
     float near_a = 100, near_b = 100;
@@ -270,6 +305,7 @@ int main(void) {
     world_init(71, true);
     world_warm(0, 0);
     equipment();
+    full_mesh();
     for (int hz = 15; hz <= 60; hz *= 2)
         for (int guest = 0; guest < 2; guest++)
             for (int type = REAR; type <= MISS; type++)

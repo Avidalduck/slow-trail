@@ -44,18 +44,17 @@ static int wheel(Vtx *v, int n, float x, float y, float z, float spin, bool spar
     return n;
 }
 
-int truck_model(Vtx *v, const Truck *t, bool blue, bool ping) {
+int truck_model(Vtx *v, const Truck *t, int slot, bool ping) {
     int n = 0;
     bool pickup = t->rig == RIG_PICKUP, scout = t->rig == RIG_SCOUT;
-    unsigned paint = blue ? (pickup  ? 0x2456a0
-                             : scout ? 0x358e78
-                                     : 0x227f9c)
-                          : (pickup  ? 0xa52e28
-                             : scout ? 0xe9a231
-                                     : 0xd55526);
-    if (!blue && (t->parts & PART_PAINT)) paint = 0xd8b56a;
+    unsigned paint = slot ? player_paint(slot) : pickup ? 0xa52e28 : scout ? 0xe9a231 : 0xd55526;
     unsigned glass = 0x223e49, steel = 0x343943, trim = 0xffe6ae;
     unsigned roof = scout ? 0x57553f : (pickup ? paint : trim);
+    // Preserve the slot colour on the roof when wearing desert paint.
+    if (t->parts & PART_PAINT) {
+        if (slot) roof = paint;
+        paint = 0xd8b56a;
+    }
     float back = pickup ? -.39f : scout ? -.68f : -1.45f;
     float length = (.59f - back) * .5f, centre = .59f - length;
     n = box(v, n, 0, .49f, 0, .66f, .14f, 1.42f, steel);

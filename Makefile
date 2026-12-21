@@ -18,7 +18,7 @@ APP_ICON := $(TOPDIR)/art/icon.png
 include $(DEVKITARM)/3ds_rules
 
 APP_TITLE		:=	Slow Trail
-APP_DESCRIPTION	:=	Rock Trails 5.1 - two-player local drives
+APP_DESCRIPTION	:=	Convoy 6.0 - local play for up to four
 APP_AUTHOR		:=	Slow Trail
 
 TARGET		:=	slow-trail
@@ -111,9 +111,9 @@ else
 $(OUTPUT).3dsx	:	$(OUTPUT).elf $(_3DSXDEPS)
 
 $(OFILES_SOURCES) : $(HFILES)
-# Keep simulation and streamed geometry at -O2. Compact menus and SD I/O
+# Keep driving and streamed geometry at -O2. Compact menus, networking and SD I/O
 # leave space for the procedural material and map code in the install ZIP.
-main.o board.o chart.o atlas.o survey.o ruts.o save.o album.o photos.o net.o sound.o : CFLAGS += -Os
+main.o board.o chart.o atlas.o survey.o ruts.o save.o album.o photos.o net.o net_protocol.o trip.o convoy.o rally.o sound.o : CFLAGS += -Os
 
 $(OUTPUT).elf	:	$(OFILES)
 

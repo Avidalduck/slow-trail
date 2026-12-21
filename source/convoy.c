@@ -1,9 +1,17 @@
 #include "convoy.h"
 #include "world.h"
 #include <math.h>
+#include <stddef.h>
 
 void convoy_reset(Convoy *c) {
-    *c = (Convoy){.warp = c->warp + 1, .release = .35f};
+    /* Reject old cables even if every packet announcing the move is lost.
+     * A held Y must not transfer to a different truck or a tree. */
+    *c = (Convoy){.id = c->id, .warp = c->warp + 1, .key_down = c->key_down, .hitch = c->key_down};
+}
+
+void convoy_pause(Convoy *c) {
+    if (!c->paused) convoy_reset(c);
+    c->paused = true;
 }
 
 NetPose convoy_pose(const Convoy *c, const Truck *t, bool ping, bool fixed, bool staging) {
@@ -11,7 +19,8 @@ NetPose convoy_pose(const Convoy *c, const Truck *t, bool ping, bool fixed, bool
     if (t->tipped) flags |= NET_WRECK;
     if (t->airborne || t->floating) flags |= NET_UNGROUNDED;
     if (t->lights) flags |= NET_LIGHTS;
-    if (c->towing && !staging && !fixed) flags |= NET_TOW;
+    bool tow = c->towing && !staging && !fixed;
+    if (tow) flags |= NET_TOW;
     NetPose p = {.x = t->x,
                  .y = t->y,
                  .z = t->z,
@@ -23,10 +32,16 @@ NetPose convoy_pose(const Convoy *c, const Truck *t, bool ping, bool fixed, bool
                  .slide = fixed ? 0 : t->slide,
                  .flags = flags,
                  .warp = c->warp,
+                 .id = c->id,
+                 .tow = tow ? c->target : 0,
+                 .tow_id = tow ? c->target_id : 0,
+                 .tow_warp = tow ? c->target_warp : 0,
                  .steer = t->steer,
                  .spin = t->spin,
                  .rig = t->rig,
                  .kit = t->kit,
+                 .parts = t->parts,
+                 .brake = t->brake,
                  .locks = t->locks};
     for (int i = 0; i < 4; ++i) {
         p.spring[i] = t->spring[i];
@@ -50,6 +65,8 @@ void convoy_truck(Truck *out, const NetPose *p) {
                    .spin = p->spin,
                    .rig = p->rig,
                    .kit = p->kit,
+                   .parts = p->parts,
+                   .brake = p->brake,
                    .locks = p->locks,
                    .lights = (p->flags & NET_LIGHTS) != 0,
                    .tipped = (p->flags & NET_WRECK) != 0};
@@ -83,8 +100,8 @@ static float bound(float x, float limit) {
 
 /* Sweep relative translation on all four separating axes. A side impact
  * keeps tangent velocity. Crossing at different heights is allowed. */
-static void bump(Convoy *c, Truck *t, const NetPose *p, const NetPose *last, Vec start, float start_y,
-                 bool guest) {
+static void bump(ConvoyContact *last, Truck *t, const NetPose *p, Vec start, float start_y,
+                 bool higher_slot) {
     Vec end = {t->x - p->x, t->z - p->z};
     start.x -= last->x;
     start.z -= last->z;
@@ -100,10 +117,10 @@ static void bump(Convoy *c, Truck *t, const NetPose *p, const NetPose *last, Vec
         Vec axis = axes[i];
         float reach = extent(axis, f) + extent(axis, g) + .055f;
         float a = dot(start, axis), b = dot(end, axis), speed = b - a;
-        float overlap = reach - fabsf(b);
+        float overlap = reach - fabsf(a);
         if (overlap < depth) {
             depth = overlap;
-            near = scale(axis, b < 0 || (b == 0 && guest) ? -1 : 1);
+            near = scale(axis, a < 0 || (a == 0 && higher_slot) ? -1 : 1);
         }
         if (fabsf(speed) < .00001f) {
             if (overlap < 0) return;
@@ -118,7 +135,10 @@ static void bump(Convoy *c, Truck *t, const NetPose *p, const NetPose *last, Vec
         if (enter > exit) return;
     }
     if (enter == 0) {
-        if (depth < 0) return;
+        /* Already touching at the start. Use that face unless the pair
+         * has separated. A delayed rear hit can otherwise push a truck
+         * sideways when the next sample lands inside its bumper. */
+        if (exit < 1) return;
         normal = near;
     }
     /* Close to an end-on corner the overlap depth on both axes is
@@ -148,12 +168,16 @@ static void bump(Convoy *c, Truck *t, const NetPose *p, const NetPose *last, Vec
     /* At 15 Hz several consecutive frames may report the pre-impact
      * velocity. Only pass along one fast impulse until the pair parts.
      * Preserve steady pedal pressure to push a stationary truck. */
-    bool first = c->tension <= .22f;
+    bool first = last->tension <= .22f;
     bool stale = !first && incoming > 1.85f;
     if (stale) incoming = 1.85f;
     float closing = incoming - own;
     if (closing > 0) {
         float impulse = closing * ((p->flags & NET_FIXED) ? 1.06f : .59f);
+        /* Allow a full stop, but cap the extra kick from a moving truck.
+         * Two parked trucks struck from opposite ends can otherwise pass
+         * through one another before the relay reports either impact. */
+        if (!(p->flags & NET_FIXED)) impulse = fminf(impulse, fmaxf(0, -own) + 10.f);
         t->speed += impulse * longitudinal;
         t->slide += impulse * lateral;
         if (first) {
@@ -167,7 +191,10 @@ static void bump(Convoy *c, Truck *t, const NetPose *p, const NetPose *last, Vec
         float shift = enter > 0 || (p->flags & NET_FIXED) ? push : .60f * push;
         if (incoming > 0 && !(p->flags & NET_FIXED)) {
             float local = fmaxf(0, -own);
-            shift = fminf(shift, .15f + push * local / (local + incoming));
+            /* When both trucks approach, allow half a 15 Hz sample of
+             * correction for motion still in flight. */
+            float margin = .15f + fminf(local, incoming) / 30.f;
+            shift = fminf(shift, margin + push * local / (local + incoming));
             if (stale) shift = fminf(shift, .15f);
         }
         float x = t->x + normal.x * shift, z = t->z + normal.z * shift;
@@ -176,7 +203,7 @@ static void bump(Convoy *c, Truck *t, const NetPose *p, const NetPose *last, Vec
             t->z = z;
         }
     }
-    c->touching = true;
+    last->touching = true;
 }
 
 /* The driver holding Y plants their wheels and reels in the other hitch.
@@ -203,69 +230,142 @@ static void reel(Truck *t, const NetPose *p, float dt) {
     }
 }
 
-DriveResult convoy_step(Convoy *c, Truck *t, Controls pad, const NetPose *p, bool guest, float dt) {
+static float distance2(const NetPose *a, const NetPose *b) {
+    float x = a->x - b->x, y = a->y - b->y, z = a->z - b->z;
+    return x * x + y * y + z * z;
+}
+
+/* Resolve the complete set of claims in slot order. For simultaneous
+ * claims the lowest puller number wins. Each endpoint can be used once,
+ * including when a driver tries to tow the truck already pulling them. */
+static void winches(Convoy *c, Controls *pad, const NetPose *fleet[], int self) {
+    bool busy[NET_PLAYERS + 1] = {0};
+    c->puller = c->candidate = 0;
+    for (int i = 1; i <= NET_PLAYERS; ++i) {
+        c->line[i] = 0;
+        const NetPose *a = fleet[i];
+        if (!a || busy[i] || !(a->flags & NET_TOW) ||
+            (a->flags & (NET_FIXED | NET_WRECK | NET_UNGROUNDED)) || (i == self && !pad->winch))
+            continue;
+        int j = a->tow;
+        if (j < 1 || j > NET_PLAYERS || j == i || busy[j]) continue;
+        const NetPose *b = fleet[j];
+        if (!b || (b->flags & NET_FIXED) || b->id != a->tow_id || b->warp != a->tow_warp) continue;
+        float reach = winch_range(a->kit) + 2.f;
+        if (distance2(a, b) > reach * reach) continue;
+        busy[i] = busy[j] = true;
+        c->line[i] = j;
+        if (j == self) c->puller = i;
+    }
+
+    /* Preview and latch the nearest available truck. An exact tie goes
+     * to the lower slot. While Y stays down we only validate that latch. */
+    const NetPose *local = fleet[self];
+    if (!busy[self] && (!c->key_down || !pad->winch) && !(local->flags & (NET_WRECK | NET_UNGROUNDED))) {
+        float reach = winch_range(local->kit), best = reach * reach;
+        for (int j = 1; j <= NET_PLAYERS; ++j) {
+            const NetPose *p = fleet[j];
+            if (j == self || busy[j] || !p || (p->flags & NET_FIXED)) continue;
+            float d = distance2(local, p);
+            if (d < best || (d == best && !c->candidate)) {
+                best = d;
+                c->candidate = j;
+            }
+        }
+        if (pad->winch) c->line[self] = c->candidate;
+    }
+
+    c->target = c->line[self];
+    c->towing = c->target != 0;
+    c->towed = c->puller != 0;
+    c->target_id = c->towing ? fleet[c->target]->id : 0;
+    c->target_warp = c->towing ? fleet[c->target]->warp : 0;
+    c->key_down = pad->winch;
+    c->hitch = pad->winch && (c->hitch || c->towing || c->towed);
+    if (c->hitch) pad->winch = false;
+    if (c->towing) {
+        pad->brake = true;
+        pad->throttle = 0;
+    }
+}
+
+DriveResult convoy_step_group(Convoy *c, Truck *t, Controls pad, const NetPose *peers[NET_PLAYERS + 1],
+                              int self, float dt) {
     if (!isfinite(dt) || dt <= 0) return NORMAL;
     dt = fminf(dt, .1f);
-    c->release = fmaxf(0, c->release - dt);
-    bool warp = p && c->tracked && c->previous.warp != p->warp;
-    bool eligible = p && !(p->flags & (NET_FIXED | NET_STAGING)) && !warp;
-    float dist2 = 0, reach = winch_range(t->kit);
-    if (eligible) {
-        float dx = t->x - p->x, dy = t->y - p->y, dz = t->z - p->z;
-        dist2 = dx * dx + dy * dy + dz * dz;
-        float max_range = fmaxf(reach, winch_range(p->kit)) + 2;
-        eligible = dist2 <= max_range * max_range;
+    if (self < 1 || self > NET_PLAYERS) {
+        self = 1;
+        peers = NULL;
     }
-    /* Latch at the button edge. A lost partner must never silently
-     * retarget the held winch to a roadside tree. Host wins simultaneous Y. */
-    if (!pad.winch) c->hitch = false;
-    if (pad.winch && !c->key_down) {
-        c->hitch = eligible && dist2 <= reach * reach && !t->tipped && !t->airborne;
-        c->towing = c->hitch;
+    NetPose local = convoy_pose(c, t, false, false, false);
+    const NetPose *fleet[NET_PLAYERS + 1] = {0};
+    fleet[self] = &local;
+    c->paused = c->touching = false;
+    uint8_t tracked = 0;
+    for (int i = 1; i <= NET_PLAYERS; ++i) {
+        const NetPose *p = peers ? peers[i] : NULL;
+        if (i == self || !p || (p->flags & NET_STAGING)) continue;
+        fleet[i] = p;
+        ConvoyContact *last = &c->previous[i];
+        /* Never sweep from a previous occupant, a stale sample or the
+         * other end of a fast-travel jump. Reset that pair's impulse too. */
+        if (!(c->tracked & (1u << i)) || last->id != p->id || last->warp != p->warp)
+            *last = (ConvoyContact){.x = p->x, .y = p->y, .z = p->z, .id = p->id, .warp = p->warp};
+        tracked |= 1u << i;
+        c->touching |= last->touching;
     }
-    c->key_down = pad.winch;
-    if (!eligible || dist2 > (reach + 2) * (reach + 2) || !c->hitch || t->tipped || t->airborne ||
-        (guest && (p->flags & NET_TOW)))
-        c->towing = false;
-    if (c->hitch) pad.winch = false;
-    if (c->towing) {
-        pad.brake = true;
-        pad.throttle = 0;
-    }
-    float partner_range = eligible ? winch_range(p->kit) + 2 : 0;
-    c->towed = eligible && dist2 <= partner_range * partner_range && !c->towing && !c->release &&
-               (p->flags & NET_TOW);
-    if (c->towed) pad.winch = false;
+    c->tracked = tracked;
+    winches(c, &pad, fleet, self);
     c->power = pad.throttle > 0 ? NET_GAS : pad.throttle < 0 ? NET_REVERSE : 0;
     t->towed = c->towed || c->touching;
     c->touching = false;
-    Vec start = {t->x, t->z};
-    float y = t->y;
+
+    /* Integrate the local truck for exactly dt, regardless of headcount.
+     * Feed a single cable into the ordinary 60 Hz recovery substeps. */
     DriveResult result = NORMAL;
     if (c->towed && !pad.brake && !t->airborne) {
         int n = (int)ceilf(60 * dt);
         for (int i = 0; i < n; i++) {
-            if (!t->airborne) reel(t, p, dt / n);
+            if (!t->airborne) reel(t, fleet[c->puller], dt / n);
             DriveResult r = drive_step(t, pad, dt / n);
             if (r != NORMAL) result = r;
         }
     } else
         result = drive_step(t, pad, dt);
-    if (p && !(p->flags & NET_STAGING)) {
-        /* Peer coordinates represent the start of this tick. Advance both
-         * trucks to the same time, plus one 60 Hz frame for radio latency. */
+
+    for (int i = 1; i <= NET_PLAYERS; ++i) {
+        const NetPose *p = fleet[i];
+        if (!p || i == self) continue;
+        /* The contact pose already covers the age of the last sample.
+         * Allow a tick for integration, a little radio latency and one
+         * extra frame when the host relays between guests. */
         NetPose predicted = *p;
         Vec f = forward(p->yaw), l = side(f);
-        float ahead = fminf(.08f, dt + .0167f);
+        float relay = self > 1 && i > 1 ? dt : 0;
+        float ahead = fminf(.15f, dt + .0167f + relay);
+        /* A fast truck climbing a grade can look low enough to pass
+         * underneath us. Limit the estimate near crests and jumps. */
+        if (!(p->flags & NET_WRECK)) {
+            float rise = p->speed * sinf(p->pitch) + p->slide * sinf(p->roll);
+            predicted.y += bound(ahead * rise, 1.5f);
+        }
         predicted.x += ahead * (p->speed * f.x + p->slide * l.x);
         predicted.z += ahead * (p->speed * f.z + p->slide * l.z);
-        const NetPose *last = (!c->tracked || warp) ? p : &c->previous;
-        bump(c, t, &predicted, last, start, y, guest);
-        c->previous = predicted;
-        c->tracked = true;
-    } else
-        c->tracked = false;
-    if (c->touching) c->tension = .4f;
-    c->tension = fmaxf(0, c->tension - dt);
+        ConvoyContact *last = &c->previous[i];
+        last->touching = false;
+        bump(last, t, &predicted, (Vec){local.x, local.z}, local.y, self > i);
+        last->x = predicted.x;
+        last->y = predicted.y;
+        last->z = predicted.z;
+        if (last->touching) last->tension = .4f;
+        last->tension = fmaxf(0, last->tension - dt);
+        c->touching |= last->touching;
+    }
     return result;
+}
+
+DriveResult convoy_step(Convoy *c, Truck *t, Controls pad, const NetPose *p, bool guest, float dt) {
+    const NetPose *peers[NET_PLAYERS + 1] = {0};
+    peers[guest ? 1 : 2] = p;
+    return convoy_step_group(c, t, pad, peers, guest ? 2 : 1, dt);
 }

@@ -10,7 +10,7 @@ WORLD := source/world.c $(TERRAIN)
 DRIVE := source/drive.c $(WORLD)
 NET := source/net_protocol.c
 BINS := test_shared test_expedition_drive test_weather test_landmarks test_trip test_axles test_surface test_crawl test_convoy test_sound test_ride test_drops test_controls test_rocks terrain_test route_drive_test test_net test_game test_save test_guide test_photos
-BINS += test_mesas test_talus test_lines test_survey test_atlas test_mud test_ruts test_grounding test_parts
+BINS += test_rally test_fleet test_mesas test_talus test_lines test_survey test_atlas test_mud test_ruts test_grounding test_parts
 ifneq ($(wildcard $(DEVKITPRO)/libctru/include/3ds/services/uds.h),)
 BINS += test_uds
 else
@@ -44,9 +44,12 @@ $(OUT)/test_game: $(DRIVE) source/model.c
 $(OUT)/test_save: $(WORLD) source/save.c
 $(OUT)/test_guide: $(WORLD) source/save.c source/photos.c
 $(OUT)/test_photos: source/photos.c
+$(OUT)/test_rally: $(DRIVE) source/landmarks.c source/rally.c
+$(OUT)/test_fleet: $(DRIVE) $(NET) source/convoy.c
 $(OUT)/test_convoy: $(DRIVE) $(NET) source/convoy.c source/model.c
 $(OUT)/test_net: $(NET)
 $(OUT)/test_uds: $(NET) source/net.c tests/mock/3ds.h
+$(OUT)/test_uds: EXCLUDE := source/net.c
 $(OUT)/test_uds: FLAGS += -Itests/mock -isystem "$(DEVKITPRO)/libctru/include"
 $(OUT)/%: tests/%.c $(wildcard source/*.h) tests/Makefile
 	@mkdir -p $(OUT)

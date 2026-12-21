@@ -6,8 +6,8 @@
 
 typedef struct {
     const Truck *car;
-    const NetPose *other;
-    bool guest;
+    const NetPose *const *peers;
+    int self;
     const float *path_x, *path_z;
     int points;
     Site target;

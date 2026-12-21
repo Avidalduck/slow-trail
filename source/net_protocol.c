@@ -1,5 +1,6 @@
 #include "net_protocol.h"
 #include "rig.h"
+#include "terrain.h"
 
 #include <float.h>
 #include <math.h>
@@ -24,7 +25,8 @@ enum {
 // speed in 1/128 m/s units, flags, warp counter, binary32 day, signed
 // steering, spin, four 2 mm spring positions (110 = neutral), four signed
 // angle offsets, rig/locks (low/high nibble), kit, journey (16-bit serial
-// and signed region, then job, stage, actor, progress, awards, actions), CRC.
+// and signed region, then job, stage, actor, progress, awards, actions),
+// hitch target ID, slot and warp, accessories, brake lamps, CRC.
 static void put16(uint8_t *dst, uint16_t value) {
     dst[0] = (uint8_t)value;
     dst[1] = (uint8_t)(value >> 8);
@@ -141,7 +143,10 @@ static bool sane(const NetPose *pose) {
     const Journey *j = &pose->trip;
     if (pose->rig >= RIG_COUNT || (pose->kit & ~ALL_KIT) || pose->locks > 2 || j->region < -3000 ||
         j->region > 3000 || j->job >= JOB_COUNT || (j->stage > 3 && j->stage != JOB_DONE) ||
-        j->actor > 2 || j->awards > 31 || (j->actions & ~(ACTION_PULL | ACTION_PHOTO)))
+        j->actor > NET_PLAYERS || j->awards > 31 || (j->actions & ~(ACTION_PULL | ACTION_PHOTO)))
+        return false;
+    if (pose->parts & ~(PART_LIGHT | PART_PAINT | PART_SNORKEL)) return false;
+    if ((pose->flags & NET_TOW) && (!pose->tow || pose->tow > NET_PLAYERS || !pose->tow_id))
         return false;
     // Allow a little headroom around the physical stops (-205 to +265 mm).
     for (int i = 0; i < 4; ++i)
@@ -158,6 +163,7 @@ static bool sane(const NetPose *pose) {
 static void stop_motion(NetPose *pose) {
     pose->speed = pose->slide = 0;
     pose->flags &= ~MOTION_FLAGS;
+    pose->tow_id = pose->tow = pose->tow_warp = 0;
 }
 
 bool trail_contact(const TrailLink *link, NetPose *out) {
@@ -230,20 +236,21 @@ bool trail_expired(const TrailLink *link) {
     return !link->host && link->age >= 5.0f;
 }
 
-bool trail_send(TrailLink *link, uint8_t *dst, const NetPose *local) {
+static bool encode(TrailLink *link, uint8_t *dst, const NetPose *local) {
     if (local->ping) link->ping_left = 0.8f;
-    if ((link->host && !link->visible) || !sane(local)) return false;
+    if (!sane(local)) return false;
     NetPose pose = *local;
     if (pose.flags & (NET_FIXED | NET_STAGING)) stop_motion(&pose);
     // Send both edges of an action immediately. Continuous motion and
     // progress still update at the normal snapshot rate.
     const Journey *j = &pose.trip, *last = &link->sent_trip;
     if (link->send_in > 0.0f && pose.flags == link->sent_flags && pose.warp == link->sent_warp &&
-        j->serial == last->serial && j->stage == last->stage && j->actions == last->actions &&
-        j->awards == last->awards)
+        pose.tow == link->sent_tow && j->serial == last->serial && j->stage == last->stage &&
+        j->actions == last->actions && j->awards == last->awards)
         return false;
     link->sent_flags = pose.flags;
     link->sent_warp = pose.warp;
+    link->sent_tow = pose.tow;
     link->sent_trip = *j;
 
     link->send_in = fminf(link->send_in, 0.f) + interval;
@@ -280,13 +287,22 @@ bool trail_send(TrailLink *link, uint8_t *dst, const NetPose *local) {
     dst[77] = j->progress;
     dst[78] = j->awards;
     dst[79] = j->actions;
-    put32(dst + 80, crc32(dst, 80));
+    put32(dst + 80, pose.flags & NET_TOW ? pose.tow_id : 0);
+    dst[84] = pose.flags & NET_TOW ? pose.tow : 0;
+    dst[85] = pose.flags & NET_TOW ? pose.tow_warp : 0;
+    dst[86] = pose.parts;
+    dst[87] = pose.brake;
+    put32(dst + 88, crc32(dst, 88));
     return true;
+}
+
+bool trail_send(TrailLink *link, uint8_t *dst, const NetPose *local) {
+    return (!link->host || link->visible) && encode(link, dst, local);
 }
 
 bool trail_receive(TrailLink *link, const uint8_t *data, size_t size) {
     if (size != TRAIL_PACKET_SIZE || !valid(data, size) || get32(data + 4) != link->room.seed ||
-        get32(data + 8) != link->room.id || data[18] != !link->host || data[19] > 1)
+        get32(data + 8) != link->room.id || data[18] != !link->host || data[19] > 1 || data[87] > 1)
         return false;
 
     uint32_t guest = get32(data + 12);
@@ -316,6 +332,12 @@ bool trail_receive(TrailLink *link, const uint8_t *data, size_t size) {
                     .rig = data[68] & 15,
                     .locks = data[68] >> 4,
                     .kit = data[69],
+                    .id = link->host ? guest : link->room.id,
+                    .tow_id = get32(data + 80),
+                    .tow = data[84],
+                    .tow_warp = data[85],
+                    .parts = data[86],
+                    .brake = data[87],
                     .trip = {.serial = get16(data + 70),
                              .region = signed16(data + 72),
                              .job = data[74],
@@ -329,6 +351,7 @@ bool trail_receive(TrailLink *link, const uint8_t *data, size_t size) {
         pose.phase[i] = read_angle(data + 60 + 2 * i);
     }
     if (!sane(&pose) || !within(pose.yaw, pi)) return false;
+    if (!(pose.flags & NET_TOW) && (pose.tow || pose.tow_warp || pose.tow_id)) return false;
     if (pose.flags & (NET_FIXED | NET_STAGING)) stop_motion(&pose);
 
     // Respawns and fast travel should never drag a truck across the map.
@@ -351,6 +374,11 @@ bool trail_receive(TrailLink *link, const uint8_t *data, size_t size) {
     link->shown.ping = pose.ping;
     link->shown.flags = pose.flags;
     link->shown.locks = pose.locks;
+    link->shown.parts = pose.parts;
+    link->shown.brake = pose.brake;
+    link->shown.tow = pose.tow;
+    link->shown.tow_id = pose.tow_id;
+    link->shown.tow_warp = pose.tow_warp;
     link->shown.trip = pose.trip;
     // Keep the clock exact through midnight and skips after a cabin rest.
     link->shown.day = pose.day;
@@ -361,5 +389,96 @@ bool trail_receive(TrailLink *link, const uint8_t *data, size_t size) {
     link->received_once = true;
     link->visible = true;
     link->age = 0.0f;
+    return true;
+}
+
+/* Slots 2..4 have independent sequence spaces. Preserve the original guest
+ * bytes when forwarding, including sequence, identity and warp. Otherwise
+ * the host could keep a silent guest moving forever by rebroadcasting it. */
+enum { CREDIT = NET_PLAYERS * TRAIL_PACKET_SIZE, AGE = CREDIT + NET_PLAYERS - 1 };
+
+void trail_group_start(TrailGroup *g, TrailRoom room, int self, uint32_t id) {
+    memset(g, 0, sizeof *g);
+    g->self = self;
+    for (int i = 1; i <= NET_PLAYERS; ++i) {
+        // A broadcast identifies the host by the room ID. Its guest-specific
+        // echo is the original packet at the receiving console's seat.
+        trail_start(&g->slot[i], room, i == 1 && self != 1 ? room.id : 0);
+    }
+    if (self == 1)
+        g->slot[1].guest = room.id;
+    else
+        trail_start(&g->slot[self], room, id);
+}
+
+void trail_group_leave(TrailGroup *g, int slot) {
+    if (slot < 2 || slot > NET_PLAYERS || slot == g->self) return;
+    if (g->slot[slot].guest) {
+        trail_guest_left(&g->slot[slot]);
+        memset(g->latest[slot], 0, TRAIL_PACKET_SIZE);
+        g->slot[1].send_in = 0;
+    }
+}
+
+void trail_group_step(TrailGroup *g, float dt) {
+    for (int i = 1; i <= NET_PLAYERS; i++)
+        trail_step(&g->slot[i], dt);
+}
+
+size_t trail_group_send(TrailGroup *g, uint8_t *data, const NetPose *local, const uint8_t *credits) {
+    TrailLink *tx = &g->slot[g->self];
+    if (!encode(tx, data, local)) return 0;
+    if (g->self != 1) return TRAIL_PACKET_SIZE;
+    for (int i = 2; i <= NET_PLAYERS; i++) {
+        memcpy(data + (i - 1) * TRAIL_PACKET_SIZE, g->latest[i], TRAIL_PACKET_SIZE);
+        data[CREDIT + i - 2] = credits ? credits[i] : 0;
+        data[AGE + i - 2] = (uint8_t)fminf(255, ceilf(g->slot[i].age * 100));
+    }
+    data[AGE + 3] = data[AGE + 4] = 0;
+    put32(data + TRAIL_FRAME_SIZE - 4, crc32(data, TRAIL_FRAME_SIZE - 4));
+    return TRAIL_FRAME_SIZE;
+}
+
+bool trail_group_receive(TrailGroup *g, int source, const uint8_t *data, size_t size) {
+    TrailLink *host = &g->slot[1];
+    if (g->self == 1) {
+        if (source < 2 || source > NET_PLAYERS) return false;
+        TrailLink *p = &g->slot[source];
+        uint8_t flags = p->target.flags, warp = p->target.warp;
+        uint32_t prev = p->guest;
+        if (!trail_receive(p, data, size)) return false;
+        if (p->guest != prev || p->target.warp != warp ||
+            ((flags ^ p->target.flags) & (NET_FIXED | NET_TOW | NET_STAGING)))
+            host->send_in = 0;
+        memcpy(g->latest[source], data, size);
+        return true;
+    }
+    if (source != 1 || size != TRAIL_FRAME_SIZE || !valid(data, size)) return false;
+    const uint8_t *echo = data + (g->self - 1) * TRAIL_PACKET_SIZE;
+    uint8_t awards = data[CREDIT + g->self - 2];
+    if (get32(echo + 12) != g->slot[g->self].guest || data[AGE + g->self - 2] >= 150 || awards > 31)
+        return false;
+    if (!trail_receive(host, data, TRAIL_PACKET_SIZE)) return false;
+    host->shown.trip.awards = host->target.trip.awards = awards;
+    for (int i = 2; i <= NET_PLAYERS; i++) {
+        if (i == g->self) continue;
+        TrailLink *p = &g->slot[i];
+        const uint8_t *packet = data + (i - 1) * TRAIL_PACKET_SIZE;
+        uint32_t id = get32(packet + 12);
+        if (p->guest != id) trail_group_leave(g, i);
+        if (!id) continue;
+        float age = .01f * data[AGE + i - 2];
+        // Never reset age for a repeated packet. A newly visible peer
+        // after packet loss may already be too stale for contact.
+        if (age >= 1.5f) {
+            p->visible = false;
+            continue;
+        }
+        if (trail_receive(p, packet, TRAIL_PACKET_SIZE)) p->age = age;
+        if (p->age > contact_limit) {
+            stop_motion(&p->shown);
+            p->shown.trip.actions = 0;
+        }
+    }
     return true;
 }

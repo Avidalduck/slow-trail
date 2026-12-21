@@ -1,8 +1,13 @@
 #pragma once
 #include <3ds.h>
 #include <citro2d.h>
+#include "rig.h"
 static inline u32 hud_rgb(u8 r, u8 g, u8 b) {
     return C2D_Color32(r, g, b, 255);
+}
+static inline u32 driver_ink(int slot) {
+    unsigned c = player_paint(slot);
+    return hud_rgb(c >> 16, c >> 8, c);
 }
 #define INK hud_rgb(25, 49, 47)
 #define PAPER hud_rgb(248, 237, 208)

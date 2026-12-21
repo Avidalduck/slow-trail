@@ -10,6 +10,8 @@ typedef struct {
     Journey state;
     float held;
     uint8_t input;
+    // Host only. Each guest's badges persist across jobs until that guest leaves.
+    uint8_t credits[NET_PLAYERS + 1];
 } Trip;
 typedef struct {
     float x, z, speed;
@@ -25,11 +27,16 @@ int cost(int item);
 bool fit(Logbook *book, int item);
 void trip_start(Trip *trip, int job, float z);
 void trip_store(const Trip *trip, Logbook *book, uint32_t seed);
+void trip_store_slot(const Trip *trip, Logbook *book, uint32_t seed, int slot);
 void trip_resume(Trip *trip, const Logbook *book, uint32_t seed);
+void trip_depart_slot(Trip *trip, int slot);
 void trip_depart(Trip *trip);
 bool trip_follow(Trip *trip, Journey update);
 bool trip_tick(Trip *trip, Driver lead, const Driver *peer, float dt);
 bool trip_host(Trip *t, Driver lead, const NetPose *peer, bool paired, float dt);
+// A member's bit (1u << slot) survives a radio gap, even while peers[slot] is NULL.
+bool trip_host_group(Trip *t, Driver lead, const NetPose *peers[NET_PLAYERS + 1], unsigned members,
+                     float dt);
 Site objective(const Journey *j);
 bool can_pull(Site wreck, Driver d);
 bool has_cargo(const Journey *j, int who);
