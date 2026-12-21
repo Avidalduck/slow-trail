@@ -18,6 +18,8 @@ $(OUT)/test_tumble: $(WORLD)
 $(OUT)/test_tumble: EXCLUDE := source/world.c
 $(OUT)/test_format: source/format.c
 BINS += test_achievements test_recovery test_photoworker test_biomes
+BINS += test_rim
+$(OUT)/test_rim: $(DRIVE) source/landmarks.c source/weather.c
 $(OUT)/test_photoworker: EXCLUDE := source/photoworker.c
 $(OUT)/test_photoworker: $(DRIVE) $(NET) source/profiles.c source/photoworker.c source/save.c source/photos.c tests/mock/worker/3ds.h
 $(OUT)/test_photoworker: FLAGS += -Itests/mock/worker -pthread

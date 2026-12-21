@@ -46,6 +46,14 @@ float world_height(float x, float z) {
     (void)z;
     return ground;
 }
+float world_rim_x(float z) {
+    return world_trail(z).x;
+}
+bool world_spring_bank(float x, float z) {
+    (void)x;
+    (void)z;
+    return false;
+}
 float world_river_x(float z) {
     (void)z;
     return 5000;

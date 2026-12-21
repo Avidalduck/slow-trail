@@ -413,11 +413,17 @@ static void restore(const SaveData *s) {
     sync_kit();
     world_warm(s->x, s->z);
     park_on_layer(&car, s->x, s->z, s->yaw, save_under_bridge(s));
-    // Older worlds could park in what is now a column or a wall.
-    if ((!save_under_bridge(s) && formations_solid(car.x, car.z)) ||
-        formations_wall(car.x, car.z, car.y, sinf(car.yaw), cosf(car.yaw))) {
-        toast_set(recover(&car) ? "New terrain here. Moved to the nearest trail."
-                                : "Trail blocked. Try a camp.");
+    /* Look for ground within the same 5 m as Reset before using the
+     * legacy trail fallback. Save migration must not move an otherwise
+     * valid parked truck just because the ground underneath changed. */
+    if ((!save_under_bridge(s) && world_obstacle(car.x, car.z)) ||
+        formations_wall(car.x, car.z, car.y, sinf(car.yaw), cosf(car.yaw)) ||
+        fabsf(car.bank) > 1.2f || fabsf(car.grade) > 1.45f) {
+        if (right_truck(&car, 0, NULL, NULL))
+            toast_set("New terrain here. Parked nearby.");
+        else
+            toast_set(recover(&car) ? "New terrain here. Moved to the nearest trail."
+                                    : "Trail blocked. Try a camp.");
     }
     car.parts = saved_parts;
     time_of_day = s->time_of_day;
@@ -925,6 +931,21 @@ static void sky_and_tint(float *sr, float *sg, float *sb, float *tr, float *tg, 
     if (wrapped >= 1.0f) wrapped = 0.99f;
     blend_keys(wrapped, times, sky, 5, sr, sg, sb);
     blend_keys(wrapped, times, tint, 5, tr, tg, tb);
+    /* Haze is the sky horizon too. Preserve the cool zenith and leave
+     * the night lamps alone while the canyon scatters warm sunset light. */
+    float day = clampf((*tg - .2f) * 1.6f, 0, 1);
+    if (biome_world() == BIOME_REDROCK) {
+        float dusk = clampf((.93f - *tg) * 3, 0, 1);
+        *sr += (.31f + dusk * .17f) * day * (1 - *sr);
+        *sg += (.11f - dusk * .12f) * day;
+        *sb -= .05f * day;
+        *tr *= 1 - .04f * day;
+        *tb += .06f * day;
+    } else {
+        *sr += (.26f + (biome_world() == BIOME_FROST ? .22f : 0)) * day * (1 - *sr);
+        *sg += .21f * day * (1 - *sg);
+        *sb += .21f * day * (1 - *sb);
+    }
     /* Hold night, then blend the last stretch back toward dawn. */
     if (time_of_day > 0.94f) {
         float u = (time_of_day - 0.94f) / 0.06f;
@@ -1496,6 +1517,12 @@ static void dashboard(void) {
             world_nearest_crate(car.x, car.z, 3.4f, car.parts, &ox, &oz, &item))
             hint = "Crate. Stop and press A.";
     }
+    float rim = world_rim_x(car.z);
+    float delta = rim - world_trail(car.z).x;
+    if (delta > .5f && delta < 24 && fabsf(car.x - rim + .5f * delta) < 14)
+        hint = "Turquoise fork   /   Take the rim in low range";
+    if (delta >= 24 && fabsf(car.x - rim) < 4 && !car.low)
+        hint = "Rim trail   /   Down for low, Select for crawl";
     char angle[64];
     if (raised_view && tilt_hint > 0) {
         snprintf(angle, sizeof angle, "View  %+.0f deg    /    L + R to center", elevation * 57.29578f);
@@ -1736,6 +1763,14 @@ static void render(float dt) {
             orbit_boom(cam_dist, y - anchor, elevation, &span, &rise);
             y = anchor + rise;
         } else {
+            /* Reveal the downhill shoulder above the valley. A manual
+             * orbit or a close tyre inspection still takes priority. */
+            float ridge = clampf((car.y - 58) / 70, 0, 1) * (1 - inspect);
+            float gap = fabsf(car.x - world_rim_x(car.z));
+            if (gap < 14 && fabsf(car.x - world_trail(car.z).x) > 18)
+                ridge = fmaxf(ridge, (1 - inspect) * clampf((14 - gap) / 8, 0, 1));
+            y += 1.92f * ridge;
+            ty -= .47f * ridge;
             elevation = boom_angle(atan2f(y - anchor, span), 0);
         }
         float x = car.x - fx * span, z = car.z - fz * span;
@@ -1819,7 +1854,7 @@ static void render(float dt) {
         float far_plane =
             1.f / ((new_hw ? 1.f / 1800 : 1.f / 900) + weather.fog * .014f + weather.cloud * .002f);
         C3D_FVUnifSet(GPU_VERTEX_SHADER, u_tint, tr, tg, tb, 1);
-        C3D_FVUnifSet(GPU_VERTEX_SHADER, u_fog_range, 18, 1.f / (far_plane - 18), 0, 0);
+        C3D_FVUnifSet(GPU_VERTEX_SHADER, u_fog_range, 18, 1.f / (far_plane - 18), .82f, 0);
         headlights(ox, oz, tg);
         world_draw(cam_x, cam_z, sinf(heading), cosf(heading), far_plane, anim_t, submit);
         Vtx *truck = models + SKY_CAP;
@@ -2224,7 +2259,7 @@ static void loading(const char *stage) {
     C2D_DrawTriangle(150, 96, GOLD, 184, 49, GOLD, 220, 96, GOLD, .44f);
     C2D_DrawTriangle(186, 96, PAPER, 217, 61, PAPER, 251, 96, PAPER, .45f);
     label(0, 110, 400, .95f, PAPER, "SLOW TRAIL", true);
-    label(0, 149, 400, .48f, GOLD, "THREE WORLDS   /   8.0", true);
+    label(0, 149, 400, .48f, GOLD, "HIGH COUNTRY   /   9.0", true);
     C2D_TargetClear(target_bot, PAPER);
     C2D_SceneBegin(target_bot);
     label(0, 103, 320, .56f, INK, stage, true);

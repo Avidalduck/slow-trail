@@ -81,7 +81,7 @@ bool world_crawl_clear(float x, float z) {
  * square plus a tyre's reach. The coarse rings need no contact data. */
 typedef struct {
     float x, z, peak, gx, gz;
-    float w, depth, shear, cut, cap, crown, flank;
+    float w, depth, shear, cut, bevel, cap, crown, flank;
     float reach;
 } Block;
 typedef struct {
@@ -104,9 +104,9 @@ static void index_block(Chunk *s, Block b) {
     a->stone[s->blocks++] = b;
 }
 
-/* A tilted slab with two opposing corners removed. In the slab's
- * sheared coordinates the rim is |u|, |v| <= 1 and |u + v| <= 1+cut.
- * The two slopes meet on a smaller copy of that same hexagon. */
+/* Slab edges in sheared coordinates are |u|, |v| <= 1, |u + v| <= 1+cut
+ * and |u - v| <= 1+bevel. A bevel of one leaves the second pair of
+ * corners intact on small, sharply broken fragments. */
 static float block_drop(const Block *b, float d) {
     return d * b->crown + (d > b->cap ? (d - b->cap) * b->flank : 0);
 }
@@ -120,14 +120,15 @@ static int rock_facet(int n, Corner a, Corner b, Corner c, Color tint, int feet)
     float l = .57f * x + .78f * y - .28f * z;
     if (y < 0) l = -l;
     float sun = l > 0 ? l / sqrtf(x * x + y * y + z * z) : 0;
-    Color f = shade(tint, .55f + .63f * sun);
+    Color f = shade(tint, .52f + .55f * sun);
+    f.b += .078f * (1 - sun);
     int first = n;
     n = mesh_tri(scratch, n, SCRATCH_MAX, a.x, a.y, a.z, b.x, b.y, b.z, c.x, c.y, c.z, f.r, f.g, f.b, 1);
     /* The crease at the foot is in shadow even on a sunlit face. */
     for (int p = first; p < first + feet; ++p) {
-        scratch[p].r *= .63f;
-        scratch[p].g *= .66f;
-        scratch[p].b *= .72f;
+        scratch[p].r *= .50f;
+        scratch[p].g *= .53f;
+        scratch[p].b *= .62f;
     }
     return n;
 }
@@ -139,7 +140,9 @@ enum RockSize { TREAD, BOULDER, SLAB, CHIP };
 static int garden_block(Chunk *s, int n, int level, bool red, enum RockSize size, uint32_t key, float x,
                         float z, float w, float d, float h) {
     bool cap = !level ? (size != CHIP && h > .24f) : level == 1 && h > 1.5f;
-    if (n + (cap ? 54 : 18) >= GARDEN_LIMIT || s->blocks >= 32) return n;
+    bool worn = cap && (size == SLAB || size == BOULDER);
+    int sides = worn ? 8 : 6;
+    if (n + sides * (cap ? 9 : 3) >= GARDEN_LIMIT || s->blocks >= 32) return n;
     TrailPoint path = nearest_trail(x, z);
     float dx = x - path.x;
     if (dx * dx < 55 * (1 + path.dx_dz * path.dx_dz) || world_reserved(x, z)) return n;
@@ -154,15 +157,16 @@ static int garden_block(Chunk *s, int n, int level, bool red, enum RockSize size
         reach = 3.25f;
     }
     float cut = .03f + .045f * ((key >> 4) & 15);
+    float bevel = worn ? .27f + .037f * ((key >> 18) & 15) : 1;
     float shelf = .33f + .036f * ((key >> 8) & 7);
     if (size == SLAB) {
         cut = .36f + .03f * ((key >> 4) & 15);
-        shelf += .13f;
+        shelf += .18f;
     }
     if (key & 2048) w = -w;
-    float u[] = {-1, -cut, 1, 1, cut, -1};
-    float v[] = {-cut, -1, -1, cut, 1, 1};
-    Corner rim[6], ledge[6];
+    float u[] = {-1, -cut, bevel, 1, 1, cut, -bevel, -1};
+    float v[] = {-cut, -1, -1, -bevel, cut, 1, 1, bevel};
+    Corner rim[8], ledge[8];
     /* Fit the inclination to the substrate, then sink the outside edge.
      * Only the crown protrudes on the uphill side of a tilted block. */
     float gx = (world_height(x + w, z) - world_height(x - w, z)) * .5f / w;
@@ -174,29 +178,34 @@ static int garden_block(Chunk *s, int n, int level, bool red, enum RockSize size
      * candidates whose flanks would stretch down an entire wall. */
     if (gx * gx + gz * gz > 1.44f) return n;
     float sink = level ? .25f * level : .08f;
-    for (int i = 0; i < 6; ++i) {
-        float b = d * v[i], a = w * u[i] + shear * b;
+    for (int i = 0; i < sides; ++i) {
+        int j = i + (!worn && i > 2);
+        float b = d * v[j], a = w * u[j] + shear * b;
         rim[i] = (Corner){a, gx * a + gz * b, b};
         if (!level) sink = fmaxf(sink, base + rim[i].y - world_height(x + a, z + b) + .06f);
     }
     if (sink > 1.55f) return n;
     float crown = cap ? h * .22f : h + sink;
-    Block stone = {
-        x, z, base + h, gx, gz, w, d, shear, cut, shelf, crown, (h + sink - crown) / (1 - shelf), reach};
+    Block stone = {x, z, base + h, gx, gz, w, d, shear, cut, bevel, shelf, crown,
+                   (h + sink - crown) / (1 - shelf), reach};
     if (!level) index_block(s, stone);
     if (biome_world() >= 0) red = biome_world() == BIOME_REDROCK;
-    Color tint = red ? mix((Color){.55f, .25f, .18f}, (Color){.92f, .58f, .33f}, (key >> 24) / 255.f)
-                     : mix((Color){.35f, .38f, .43f}, (Color){.73f, .69f, .60f}, (key >> 24) / 255.f);
-    Color top = mix(tint, red ? (Color){1, .71f, .44f} : (Color){.81f, .84f, .86f}, .24f);
-    if (biome_world() == BIOME_FROST) top = (Color){.86f, .92f, .99f};
+    float grain = (key >> 24) / 255.f;
+    Color tint = red ? mix((Color){.54f, .18f, .14f}, (Color){.89f, .43f, .23f}, grain)
+                     : mix((Color){.32f, .36f, .45f}, (Color){.68f, .60f, .49f}, grain);
+    Color top = mix(tint, red ? (Color){.96f, .65f, .41f} : (Color){.81f, .81f, .79f}, .49f);
+    if (biome_world() == BIOME_FROST) {
+        tint = mix((Color){.19f, .39f, .62f}, (Color){.53f, .72f, .85f}, grain);
+        top = (Color){.85f, .89f, .93f};
+    }
     Corner summit = {x, base + h, z};
-    for (int i = 0; i < 6; ++i) {
+    for (int i = 0; i < sides; ++i) {
         Corner a = rim[i];
         rim[i] = (Corner){x + a.x, base + a.y - sink, z + a.z};
         if (cap) ledge[i] = (Corner){x + a.x * shelf, summit.y + (a.y - crown) * shelf, z + a.z * shelf};
     }
-    for (int i = 0; i < 6; ++i) {
-        int j = (i + 1) % 6;
+    for (int i = 0; i < sides; ++i) {
+        int j = i + 1 == sides ? 0 : i + 1;
         if (cap) {
             n = rock_facet(n, rim[i], rim[j], ledge[i], tint, 2);
             n = rock_facet(n, rim[j], ledge[j], ledge[i], tint, 1);
@@ -344,20 +353,23 @@ static float block_contact(const Block *b, float x, float z, float radius, float
     float reach = b->reach + (radius > 0 ? .5f : 0);
     if (fabsf(dx) >= reach || fabsf(dz) >= reach) return 0;
     float iw = 1 / b->w, id = 1 / b->depth, ic = 1 / (1 + b->cut);
+    float ib = 1 / (1 + b->bevel);
     float u = (dx - b->shear * dz) * iw, v = dz * id;
     float peak = b->peak + b->gx * dx + b->gz * dz;
     if (!radius) {
         float d = fmaxf(fabsf(u + v) * ic, fmaxf(fabsf(u), fabsf(v)));
+        d = fmaxf(d, fabsf(u - v) * ib);
         if (d >= 1) return 0;
         return peak - world_height(x, z) - block_drop(b, d);
     }
     if (fx == 0 && fz == 0) return 0;
     peak -= ground;
     if (peak <= 0) return 0;
-    /* Intersect a complete tread segment with scaled hexagons. Three
-     * separating axes come from the slab and one from the tread. */
+    /* Intersect the complete tread segment against all four pairs
+     * of slab edges and the normal of the tread itself. */
     float p = fx * b->w, q = (fz + b->shear * fx) * b->depth;
-    float span = fmaxf(fabsf(p - q), fmaxf(fabsf(p + b->cut * q), fabsf(b->cut * p + q)));
+    float span = fmaxf(fabsf(p - b->bevel * q), fabsf(b->bevel * p - q));
+    span = fmaxf(span, fmaxf(fabsf(p + b->cut * q), fabsf(b->cut * p + q)));
     float along = fx * dx + fz * dz, inv = 1 / span;
     float a = (fz + b->shear * fx) * iw, c = -fx * id;
     /* Project each tread segment into the slab plane. Roll narrows
@@ -366,6 +378,7 @@ static float block_contact(const Block *b, float x, float z, float radius, float
     float sr = plane ? plane->sin_roll : 0, cr = plane ? plane->cos_roll : 1;
     float width = .165f * cr;
     float du = width * fabsf(a), dv = width * fabsf(c), dw = width * fabsf(a + c);
+    float db = width * fabsf(a - c);
     float grade = 0, normal = 1;
     float loss = 0, edge_u = 0, edge_v = 0;
     if (plane) {
@@ -376,13 +389,14 @@ static float block_contact(const Block *b, float x, float z, float radius, float
         float edge = .165f * fabsf(slope);
         peak += edge - plane->support;
         /* The shoulder favoured by the bank may be farther from the
-         * summit. Bound how quickly the hexagon radius can change as
+         * summit. Bound how quickly the slab radius can change as
          * contact moves across the tread, once per wheel and slab. */
         float side = slope < 0 ? -width : width;
         edge_u = a * side;
         edge_v = c * side;
         float gradient = du > dv ? du : dv;
         if (dw * ic > gradient) gradient = dw * ic;
+        if (db * ib > gradient) gradient = db * ib;
         loss = gradient > 0 ? edge / gradient : 0;
         if (loss > b->crown + b->flank) loss = b->crown + b->flank;
     }
@@ -399,6 +413,8 @@ static float block_contact(const Block *b, float x, float z, float radius, float
         if (h > d) d = h;
         h = (fabsf(l + m) - dw) * ic;
         if (h > d) d = h;
+        h = (fabsf(l - m) - db) * ib;
+        if (h > d) d = h;
         h = fabsf(along + t) * inv;
         if (h > d) d = h;
         if (d >= 1) continue;
@@ -409,6 +425,8 @@ static float block_contact(const Block *b, float x, float z, float radius, float
             h = fabsf(m + edge_v);
             if (h > e) e = h;
             h = fabsf(l + edge_u + m + edge_v) * ic;
+            if (h > e) e = h;
+            h = fabsf(l + edge_u - m - edge_v) * ib;
             if (h > e) e = h;
             /* From d to e we lose either bank height or rock height.
              * Charge the smaller slope, allowing for the shallow crown. */

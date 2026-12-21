@@ -57,18 +57,22 @@ static void stroke(Site a, Site b, u32 ink, float weight, bool outline) {
 static void roads(void) {
     int steps = large ? 42 : 24;
     float half = half_h / scale;
-    Site prev[3] = {0};
+    Site prev[4] = {0};
     for (int j = 0; j <= steps; j++) {
         float z = eye.z + half * (1 - 2.f * j / steps);
         float track = world_trail(z).x, pass = world_pass(z).x, spur = world_spur(z).x;
-        Site row[] = {{track, z}, {pass, z}, {spur, z}};
-        for (int r = 0; r < 3; r++) {
-            if (j && (!r || (r == 1 ? track - pass > 4 : (pass - spur > 6 && (j & 1)))))
+        float rim = world_rim_x(z);
+        Site row[] = {{track, z}, {pass, z}, {spur, z}, {rim, z}};
+        for (int r = 0; r < 4; r++) {
+            bool open = !r || (r == 1 && track - pass > 4) ||
+                        (r == 2 && pass - spur > 6 && (j & 1)) || (r == 3 && rim - track > 4);
+            if (j && open)
                 stroke(prev[r], row[r],
                        r == 0   ? PAPER
                        : r == 1 ? GOLD
-                                : RUST,
-                       r == 2 ? 1.6f : 2.2f, r < 2);
+                       : r == 2 ? RUST
+                                : hud_rgb(81, 225, 207),
+                       r == 2 ? 1.6f : 2.2f, r != 2);
             prev[r] = row[r];
         }
     }

@@ -46,6 +46,7 @@ typedef struct {
     int cx, cz;
     Vtx *vbo;
     int n;
+    uint16_t begin, end_ground;
     float tree_x[TREE_MAX], tree_z[TREE_MAX];
     uint16_t first[TREE_MAX], end[TREE_MAX];
     int tree_count, has_cabin;
@@ -84,7 +85,7 @@ static bool rendered;
 static Cabin g_cabins[MAX_CABINS];
 static int g_cabin_count;
 static float sat(float x) {
-    return fminf(1, fmaxf(0, x));
+    return x <= 0 ? 0 : x >= 1 ? 1 : x;
 }
 static Color mix(Color a, Color b, float k) {
     return (Color){a.r + (b.r - a.r) * k, a.g + (b.g - a.g) * k, a.b + (b.b - a.b) * k};
@@ -137,7 +138,12 @@ static float outcrop_height(const Rock *r, float dx, float dz) {
     return fraction > 0 ? r->h * fraction : 0;
 }
 
-static int outcrop(Chunk *s, int n, float x, float y, float z, uint32_t key, int level) {
+typedef struct {
+    float y, dx, dz;
+} GroundPlane;
+
+static int outcrop(Chunk *s, int n, float x, float y, float z, uint32_t key, int level,
+                   GroundPlane plane) {
     float w = 1.68f + .14f * ((key >> 24) & 7);
     float depth = 1.62f + .13f * ((key >> 27) & 7);
     float shear = -.24f + .16f * (key >> 30);
@@ -171,7 +177,8 @@ static int outcrop(Chunk *s, int n, float x, float y, float z, uint32_t key, int
         struct Corner *a = p + i;
         a->x = x + dx;
         a->z = z + dz;
-        a->y = world_height(a->x, a->z) - (level ? .38f * level : .18f * h);
+        a->y = level ? y + dx * plane.dx + dz * plane.dz - .42f * level
+                     : world_height(a->x, a->z) - .18f * h;
         if (level == 0) {
             a->bx = x + .45f * dx;
             a->bz = z + .45f * dz;
@@ -205,121 +212,6 @@ static const float stock[] = {0, .007689f, .031670f, .075326f, .147971f, .291938
 static const float large[] = {0, .006859f, .028072f, .065896f, .125762f, .223221f, .373563f};
 #include "talus.h"
 
-/* Two trunk quads and four fronds around the springs. */
-static int add_palm(Vtx *v, int n, float x, float y, float z, float h, int level) {
-    Color leaf = {.18f, .46f, .20f};
-    if (level > 1 && biome_world() < 0) return pyramid(v, n, x, y - 1, z, h * .25f, h + 1, leaf);
-    n = mesh_quad(v, n, SCRATCH_MAX, x - .12f, y - .4f, z, x + .12f, y - .4f, z, x + .08f, y + h * .82f,
-                  z, x - .08f, y + h * .82f, z, .55f, .36f, .22f, 1);
-    n = mesh_quad(v, n, SCRATCH_MAX, x, y - .4f, z - .12f, x, y - .4f, z + .12f, x, y + h * .82f,
-                  z + .08f, x, y + h * .82f, z - .08f, .62f, .42f, .26f, 1);
-    float top = y + h * .86f;
-    const float dx[4] = {1, 0, -1, 0}, dz[4] = {0, 1, 0, -1};
-    for (int i = 0; i < 4; i++) {
-        float ox = dx[i] * h, oz = dz[i] * h;
-        n = mesh_quad(v, n, SCRATCH_MAX, x, top, z, x + ox * .16f, top + h * .08f, z + oz * .16f,
-                      x + ox * .5f, top - h * .2f, z + oz * .5f, x + ox * .34f, top - h * .26f,
-                      z + oz * .28f, leaf.r, leaf.g, leaf.b, 1);
-    }
-    return n;
-}
-
-/* Branches fork at different heights and turn upright. The centre post
- * doubles as the winch anchor. Distant plants keep the forked outline. */
-static int cactus(Vtx *v, int n, float x, float y, float z, float h, uint32_t key, int level) {
-    float w = .052f * h;
-    n = mesh_box(v, n, SCRATCH_MAX, x, y + .5f * h - .24f, z, w, h * .5f + .24f, w, .22f, .42f, .31f, 1);
-    for (int i = -1; i <= 1; i += 2) {
-        float dx = i * .20f * h, dz = dx * (key & 8 ? .65f : -.65f);
-        float b = y + h * (.41f + i * .09f);
-        n = mesh_quad(v, n, SCRATCH_MAX, x, b, z, x + dx, b + w, z + dz, x + dx, b + 3 * w, z + dz, x,
-                      b + 2 * w, z, .22f, .46f, .32f, 1);
-        float tip = b + .32f * h;
-        n = mesh_quad(v, n, SCRATCH_MAX, x + dx - w, b + w, z + dz, x + dx + w, b + w, z + dz,
-                      x + dx + w, tip, z + dz, x + dx - w, tip, z + dz, .31f, .52f, .34f, 1);
-    }
-    if (!level && (key & 16)) n = pyramid(v, n, x, y + h, z, w, w, (Color){1, .29f, .13f});
-    return n;
-}
-
-/* Asymmetric faceted crowns with shaded undersides. Use the same seed,
- * silhouette and trunk at both distances where a single tree is legible. */
-static int crown(Vtx *v, int n, float x, float y, float z, float w, float h, Color c, int sides) {
-    static const float dx[] = {1, .5f, -.5f, -1, -.5f, .5f, 1};
-    static const float dz[] = {0, .86f, .86f, 0, -.86f, -.86f, 0};
-    for (int j = 0; j < sides; j++) {
-        int i = j * 6 / sides, k = (j + 1) * 6 / sides;
-        float ax = x + w * dx[i], az = z + w * dz[i], ay = y + h * (.15f * dx[i] - .08f * dz[i]);
-        float bx = x + w * dx[k], bz = z + w * dz[k], by = y + h * (.15f * dx[k] - .08f * dz[k]);
-        Color sun = shade(c, 1.03f + .14f * dx[i] - .11f * dz[i]);
-        n = mesh_tri(v, n, SCRATCH_MAX, ax, ay, az, bx, by, bz, x + .25f * w, y + h, z, sun.r, sun.g,
-                     sun.b, 1);
-        n = mesh_tri(v, n, SCRATCH_MAX, ax, ay, az, bx, by, bz, x - .1f * w, y - h * .86f, z,
-                     .8f * sun.r, .68f * sun.g, .72f * sun.b, 1);
-    }
-    return n;
-}
-static int aspen(Vtx *v, int n, float x, float y, float z, float h, uint32_t key, int level) {
-    Color c = mix((Color){.87f, .27f, .095f}, (Color){1, .82f, .26f}, ((key >> 9) & 31) / 31.f);
-    if (level > 1) return pyramid(v, n, x, y - 1, z, h * .28f, h + 1, c);
-    float top = y + h * .71f, w = h * .018f;
-    n = mesh_quad(v, n, SCRATCH_MAX, x - w, y - .4f, z, x + w, y - .4f, z, x + w * .4f, top, z,
-                  x - w * .4f, top, z, .93f, .86f, .72f, 1);
-    if (!level) {
-        n = mesh_quad(v, n, SCRATCH_MAX, x, y - .4f, z - w, x, y - .4f, z + w, x, top, z + w * .4f, x,
-                      top, z - w * .4f, .61f, .61f, .54f, 1);
-        for (int i = 1; i <= 3; ++i) {
-            float b = y + .112f * h * i;
-            n = mesh_tri(v, n, SCRATCH_MAX, x - w, b, z - .015f, x + w, b + .16f, z - .015f, x - .6f * w,
-                         b + .18f, z - .015f, .24f, .20f, .15f, 1);
-        }
-        float side = key & 128 ? -1 : 1;
-        n = crown(v, n, x + side * h * .105f, y + h * .54f, z - .06f * h, h * .185f, h * .19f,
-                  shade(c, .87f), 4);
-    }
-    return crown(v, n, x, top, z, h * .245f, h * .30f, c, level ? 4 : 6);
-}
-static int add_tree(Vtx *v, int n, float x, WorldSample a, float z, float h, uint32_t key, int level,
-                    bool palm) {
-    int climate = biome_world();
-    float y = a.height;
-    if (palm || (climate < 0 && world_redrock(x, z) > .45f))
-        return add_palm(v, n, x, y, z, h + .8f, level);
-    if (climate == BIOME_REDROCK) return cactus(v, n, x, y, z, .51f * h, key, level);
-    if (climate == BIOME_PINE ? a.moisture >= .74f && (key & 3)
-                              : climate < 0 && y < 122 && ((key >> 18) & 7) < (y < 58 ? 5u : 3u))
-        return aspen(v, n, x, y, z, h, key, level);
-    Color c = mix((Color){.07f, .23f, .22f}, (Color){.26f, .48f, .26f}, (key & 255) / 255.f);
-    bool frost = climate == BIOME_FROST;
-    if (frost) {
-        c = mix((Color){.09f, .24f, .29f}, (Color){.49f, .71f, .79f}, a.moisture);
-        h *= 1 - sat((y - 120) / 230);
-    }
-    /* Denser lodgepole stands have taller, more slender crowns. */
-    float width = h;
-    if (climate == BIOME_PINE) {
-        h *= a.moisture >= .52f ? 1.52f : 1.14f;
-        if (a.moisture < .52f) width *= 1.2f;
-    }
-    Color cap = frost ? (Color){.87f, .95f, 1} : c;
-    if (level == 1) {
-        n = pyramid(v, n, x, y - .38f, z, width * .21f, h * .72f, shade(c, .8f));
-        return pyramid(v, n, x, y + .33f * h, z, width * .16f, h * .67f, cap);
-    }
-    if (level == 0) {
-        n = mesh_quad(v, n, SCRATCH_MAX, x - .14f, y - .6f, z, x + .14f, y - .6f, z, x + .1f,
-                      y + h * .5f, z, x - .1f, y + h * .5f, z, .28f, .18f, .13f, 1);
-        n = mesh_quad(v, n, SCRATCH_MAX, x, y - .6f, z - .14f, x, y - .6f, z + .14f, x, y + h * .5f,
-                      z + .1f, x, y + h * .5f, z - .1f, .36f, .23f, .16f, 1);
-        float u = width * .14f;
-        n = mesh_quad(v, n, SCRATCH_MAX, x - u, y + .08f, z, x, y + .08f, z - u, x + u, y + .08f, z, x,
-                      y + .08f, z + u, .18f, .29f, frost ? .36f : .19f, 1);
-        n = pyramid(v, n, x, y + .16f * h, z, .21f * width, h * .53f, shade(c, .78f));
-        n = pyramid(v, n, x, y + .36f * h, z, .17f * width, h * .49f, c);
-        return pyramid(v, n, x, y + .55f * h, z, .12f * width, h * .45f, shade(cap, 1.12f));
-    }
-    return pyramid(v, n, x, y - 1, z, width * .23f, h + 1, c);
-}
 static int add_cabin(Vtx *v, int n, float x, float z) {
     float y = world_height(x, z);
     bool adobe = biome_world() == BIOME_REDROCK, snow = biome_world() == BIOME_FROST;
@@ -401,6 +293,36 @@ static void remember_animal(float x, float z, int kind, float phase) {
         (Animal){.x = x, .z = z, .home_x = x, .home_z = z, .phase = phase, .kind = (uint8_t)kind};
 }
 
+enum Cover { BARE, GRASS, STRAW, BLOOMS, GLAZE };
+typedef struct {
+    float x, y, z;
+    Color c;
+    float bedding;
+    enum Cover cover;
+    float wood;
+} Point;
+static float near_grid[PER_LEVEL][CHUNK_N][CHUNK_N];
+static Point grid[CHUNK_N + 1][CHUNK_N + 1];
+
+/* The distant triangular surface can differ markedly from the elevation
+ * field at a cliff. Grow roots and scree on that plane. For the simple
+ * distant boulders this also avoids eight costly height samples each. */
+static GroundPlane terrain_plane(float x, float z, int level) {
+    int cells = level == 2 ? 6 : CHUNK_N;
+    float inv = level == 2 ? .1f : level ? 1.f / 3 : (float)CHUNK_N / CHUNK_WORLD;
+    float u = (x - grid[0][0].x) * inv, v = (z - grid[0][0].z) * inv;
+    int i = u >= cells ? cells - 1 : (int)u;
+    int j = v >= cells ? cells - 1 : (int)v;
+    u -= i;
+    v -= j;
+    float a = grid[j][i].y, c = grid[j + 1][i + 1].y;
+    float dx = u > v ? grid[j][i + 1].y - a : c - grid[j + 1][i].y;
+    float dz = c - a - dx;
+    return (GroundPlane){a + u * dx + v * dz, dx * inv, dz * inv};
+}
+
+#include "grove.h"
+
 /* Vary tree density across the same large stands as the ground cover. */
 static bool wooded(WorldSample a, uint32_t key) {
     int climate = biome_world();
@@ -415,15 +337,86 @@ static bool wooded(WorldSample a, uint32_t key) {
 /* The launch beach is reserved for the truck. Grow palms along its
  * two shoulders while leaving a clear line under the centre arch. */
 static bool palm_bank(float x, float z) {
+    if (world_spring_bank(x, z)) return true;
     Precinct p = world_precinct((int)floorf(z / 1200));
     float side = fabsf(x - p.x - 80), end = fabsf(z - p.z);
-    return !(p.band % 3) && side > 12 && side < 24 && end > 36 && end < 48;
+    return !(p.band % 3) && side > 10 && side < 30 && end > 22 && end < 49;
+}
+
+static bool oasis_bank(float x, float z) {
+    if (world_spring_bank(x, z)) return true;
+    Precinct p = world_precinct((int)floorf(z / 1200));
+    float side = fabsf(x - p.x - 80), end = fabsf(z - p.z);
+    return !(p.band % 3) && side > 5 && side < 33 && end > 16 && end < 51;
+}
+
+/* Darken the soil beneath the crown and slightly away from the sun. Each
+ * interior grid point occurs six times in the initial triangle array. Leave
+ * the outer row shared with the next tile alone to avoid hard colour seams. */
+static void canopy_shade(float x, float z, float h, int level) {
+    float step = (CHUNK_WORLD / CHUNK_N) * (1 << level);
+    float radius = (1.42f + h * .27f) / step;
+    float px = (x - grid[0][0].x - h * .175f) / step;
+    float pz = (z - grid[0][0].z + h * .08f) / step;
+    float inv = 1 / (radius * radius);
+    const int row = 6 * CHUNK_N;
+    const int near[] = {0, 3, 1 - 6, 5 - row, 2 - row - 6, 4 - row - 6};
+    for (int j = (int)(pz - radius) + 1; j <= pz + radius; ++j)
+        for (int i = (int)(px - radius) + 1; i <= px + radius; ++i) {
+            if (j < 1 || i < 1 || j >= CHUNK_N || i >= CHUNK_N) continue;
+            float u = i - px, v = j - pz;
+            float shadow = 1 - (u * u + v * v) * inv;
+            if (shadow <= 0) continue;
+            Vtx *p = scratch + j * row + i * 6;
+            for (int k = 0; k < 6; ++k) {
+                Vtx *q = p + near[k];
+                q->r *= 1 - .48f * shadow;
+                q->g *= 1 - .38f * shadow;
+                q->b *= 1 - .22f * shadow;
+            }
+        }
+}
+
+/* Continue woods across the next two hillsides. Each pair grows on its
+ * actual triangle plane, using only the coarse mesh's existing samples.
+ * No distant trunks, collision entries or extra terrain queries. */
+static int hillside(int n, int level, int cx, int cz) {
+    int climate = biome_world();
+    if (level > 4 || climate < 0 || climate == BIOME_REDROCK) return n;
+    bool frost = climate == BIOME_FROST;
+    for (int j = 0; j < 6; ++j)
+        for (int i = 0; i < 6; ++i) {
+            const Point *a = &grid[j][i], *c = &grid[j + 1][i + 1];
+            float wet = .5f * (a->wood + c->wood);
+            if (wet < (frost ? .48f : .38f) || a->y < 2 || c->y < 2 || a->y > 246 || c->y > 246)
+                continue;
+            uint32_t key = mix_hash(cx * 6 + i, cz * 6 + j, 48 + level);
+            if (key % 10 >= (wet < .52f ? 4u : 8u)) continue;
+            for (int t = 0; t < 2; t++) {
+                const Point *b = t ? &grid[j + 1][i] : &grid[j][i + 1];
+                if (b->y < 2 || b->y > 260 || b->wood < .24f) continue;
+                float u = .12f + .013f * ((key >> 9) & 15);
+                float v = .21f + .017f * ((key >> 13) & 15);
+                float x = a->x + u * (b->x - a->x) + v * (c->x - a->x);
+                float z = a->z + u * (b->z - a->z) + v * (c->z - a->z);
+                float y = a->y + u * (b->y - a->y) + v * (c->y - a->y);
+                float h = 6 + .52f * ((key >> 18) & 15);
+                Color tint = needles(frost, key);
+                if (frost)
+                    tint = mix(tint, (Color){.84f, .91f, .96f}, .32f);
+                else if (aspen_stand(wet, key))
+                    tint = aspen_color(wet, key);
+                n = treetop(n, x, y, z, h, h * .34f, tint);
+                key = key * 1664525u + 1013904223u;
+            }
+        }
+    return n;
 }
 
 /* The cabin sits just off the hardpack. Its pullout is always on the
  * centreline, even on a banked bend. */
 static int props(Chunk *s, int n, float ox, float oz, int level) {
-    if (level > 2) return n;
+    if (level > 2) return hillside(n, level, s->cx, s->cz);
     if (level == 0) n = ruts(n, ox, oz);
     float size = CHUNK_WORLD * (1 << level);
     float cz = 24 + 300 * ceilf((oz - 24) / 300);
@@ -447,15 +440,21 @@ static int props(Chunk *s, int n, float ox, float oz, int level) {
                 WorldSample a = world_sample(x, z);
                 float y = a.height;
                 if (surface_ice(a)) continue;
-                bool palm = biome_world() == BIOME_REDROCK && y < 8 && !(key & 3) && palm_bank(x, z);
+                bool palm = biome_world() == BIOME_REDROCK && y < 8 && (key % 3) &&
+                            palm_bank(x, z) && (key % 3 == 1 || !world_spring_bank(x, z));
                 float near_z = 24 + 300 * roundf((z - 24) / 300);
                 float near_x = world_trail(near_z).x - 11;
                 if ((fabsf(z - world_ford_z(z)) < 10 && x >= world_trail(z).x - 2 &&
                      x <= world_river_x(z) + 65) ||
                     world_reserved(x, z) || (!palm && formations_clear(x, z)) ||
-                    world_crawl_clear(x, z) || a.trail > 0 || y < .7f ||
+                    world_crawl_clear(x, z) || a.trail > 0 || (palm ? y < 0 : y < .7f) ||
                     (fabsf(x - near_x) < 4 && fabsf(z - near_z) < 4))
                     continue;
+                GroundPlane plane = terrain_plane(x, z, level);
+                if (level) {
+                    a.height = y = plane.y;
+                    if (y < 0) continue;
+                }
                 int placed_animal = 0;
                 if (i == 0 && level == 0 && y > 1.f && (biome_world() == BIOME_FROST || y < 195)) {
                     int kind = species_roll(key);
@@ -475,7 +474,11 @@ static int props(Chunk *s, int n, float ox, float oz, int level) {
                 } else if ((palm || wooded(a, key)) && fabsf(x - nearest_trail(x, z).x) > 5) {
                     int start = n;
                     float h = 4.3f + (key >> 24) * .024f;
-                    n = add_tree(scratch, n, x, a, z, h, key, level, palm);
+                    if (level < 2) canopy_shade(x, z, h, level);
+                    /* Keep every anchor but use the leaner 48-vertex model
+                     * if an exceptionally busy bank has left little room. */
+                    int detail = !level && n + 156 >= GARDEN_LIMIT ? 1 : level;
+                    n = add_tree(n, x, a, z, h, key, detail, palm);
                     if (!level && s->tree_count < TREE_MAX) {
                         int j = s->tree_count++;
                         s->tree_x[j] = x;
@@ -513,8 +516,9 @@ static int props(Chunk *s, int n, float ox, float oz, int level) {
                         continue;
                     TrailPoint path = nearest_trail(x, z);
                     float dx = x - path.x;
-                    if (dx * dx > 36 * (1 + path.dx_dz * path.dx_dz))
-                        n = outcrop(s, n, x, y, z, key, level);
+                    if (dx * dx > 36 * (1 + path.dx_dz * path.dx_dz) &&
+                        (biome_world() < 0 || plane.dx * plane.dx + plane.dz * plane.dz < 1.1f))
+                        n = outcrop(s, n, x, y, z, key, level, plane);
                 } else if (level == 0 && s->rock_count < ROCK_MAX && (key % 3) != 1 && y > .8f &&
                            (biome_world() != BIOME_REDROCK || a.rock > .28f) &&
                            (biome_world() != BIOME_PINE || a.moisture >= .34f || key % 9 == 0) &&
@@ -538,16 +542,6 @@ static int props(Chunk *s, int n, float ox, float oz, int level) {
             }
     return garden_mesh(s, n, ox, oz, level);
 }
-enum Cover { BARE, GRASS, STRAW, BLOOMS, GLAZE };
-typedef struct {
-    float x, y, z;
-    Color c;
-    float bedding;
-    enum Cover cover;
-} Point;
-static float near_grid[PER_LEVEL][CHUNK_N][CHUNK_N];
-static Point grid[CHUNK_N + 1][CHUNK_N + 1];
-
 static Point sample(float x, float z, int level) {
     WorldSample a = world_ground_sample(x, z);
     SurfaceKind ground = surface_ground(a);
@@ -558,17 +552,22 @@ static Point sample(float x, float z, int level) {
             float vein = x * .033f - z * .057f;
             float glaze = sat(fabsf(vein - floorf(vein + .5f)) * 3);
             Color ice = mix((Color){.32f, .63f, .84f}, (Color){.58f, .86f, .96f}, glaze);
-            return (Point){x, a.height, z, ice, 0, GLAZE};
+            return (Point){x, a.height, z, ice, 0, GLAZE, 0};
         }
         Color snow = mix((Color){.74f, .83f, .97f}, (Color){.995f, .99f, .98f}, a.moisture);
         snow = mix(snow, (Color){.46f, .55f, .69f}, sat((a.rock - .5f) * .72f));
-        if (level < 3) snow = mix(snow, (Color){.64f, .75f, .87f}, a.trail);
-        return (Point){x, a.height, z, snow, 0, BARE};
+        if (level < 3) {
+            float packed = sat(2.8f * (a.trail - .33f) + .9f * (.37f - a.moisture));
+            Color crust = mix((Color){.47f, .54f, .68f}, (Color){.82f, .90f, .98f}, a.moisture);
+            snow = mix(snow, crust, packed);
+        }
+        return (Point){x, a.height, z, snow, 0, BARE, a.rock < .53f ? a.moisture : 0};
     }
     Color meadow = climate == BIOME_PINE
-                       ? mix((Color){.74f, .77f, .31f}, (Color){.17f, .42f, .25f}, a.moisture)
+                       ? mix((Color){1, .69f, .265f}, (Color){.17f, .37f, .215f},
+                             sat((a.moisture - .34f) * 2.38f))
                        : mix((Color){.78f, .68f, .37f}, (Color){.24f, .48f, .31f}, a.moisture);
-    Color stone = mix((Color){.55f, .48f, .43f}, (Color){.34f, .39f, .46f}, a.moisture);
+    Color stone = mix((Color){.66f, .62f, .575f}, (Color){.365f, .46f, .56f}, a.moisture);
     Color c = mix(meadow, stone, sat(a.rock * 1.4f - .23f));
     /* The same seeded patches drive the tyres. Vertex interpolation softens
      * their edges while the exposed gravel and river bars stay legible. */
@@ -589,8 +588,8 @@ static Point sample(float x, float z, int level) {
     float red = climate < 0 ? world_redrock(x, z) : climate == BIOME_REDROCK;
     if (red > 0) {
         Color sand = climate < 0 ? (Color){.96f, .67f, .425f}
-                                 : mix((Color){1, .82f, .50f}, (Color){.93f, .64f, .38f}, a.moisture);
-        Color wall = {.84f, .36f, .20f};
+                                 : mix((Color){1, .76f, .505f}, (Color){.90f, .535f, .325f}, a.moisture);
+        Color wall = {.85f, .437f, .30f};
         float clay = sat((a.rock - .25f) * 1.65f);
         // Bake the dipping sandstone layers into streamed vertex colours.
         // No texture units or additional shader outputs in the world pass.
@@ -602,7 +601,13 @@ static Point sample(float x, float z, int level) {
         c = mix(c, mix(sand, shade(wall, layers[band]), clay), red);
         if (climate == BIOME_REDROCK) {
             c = mix(c, (Color){1, .865f, .63f}, sat(1 - a.height * .68f));
-            if (level < 3) c = mix(c, (Color){.72f, .39f, .23f}, a.trail);
+            if (level < 3) {
+                Color path = mix((Color){.975f, .64f, .38f}, (Color){.62f, .267f, .201f},
+                                 sat(a.moisture * .87f + a.rock * .32f));
+                c = mix(c, path, a.trail);
+            }
+            if (a.height >= 0 && a.height < 6 && world_spring_bank(x, z))
+                c = mix(c, (Color){.46f, .51f, .205f}, sat(a.moisture + .08f));
         }
     }
     float bog = world_bog(x, z);
@@ -640,34 +645,99 @@ static Point sample(float x, float z, int level) {
     if (dry_grass) cover = STRAW;
     if (climate == BIOME_REDROCK && (a.height < .7f || a.moisture < .38f)) cover = BARE;
     if (climate == BIOME_PINE && cover && a.moisture < .34f) cover = BLOOMS;
-    return (Point){x, a.height, z, c, red * sat((a.rock - .42f) * 2.1f), cover};
+    return (Point){x, a.height, z, c, red * sat((a.rock - .42f) * 2.1f), cover, a.rock < .53f ? a.moisture : 0};
 }
-static int triangle(int n, Point a, Point b, Point c, float dx, float dz, float step, float facet) {
-    float slope2 = dx * dx + dz * dz;
-    float sunlight = (.78f * step - .57f * dx + .28f * dz) / sqrtf(step * step + slope2);
-    float light = (.52f + .66f * fmaxf(0, sunlight)) * facet;
-    Point p[3] = {a, b, c};
-    /* Wind scours the steep ribs. Keep the snowy flats bright. */
-    float stone = 0;
-    if (biome_world() != BIOME_REDROCK && a.y > 244 && slope2 > .28f * step * step)
-        stone = sat(slope2 / (step * step) - .28f) * sat((a.y - 244) / 45);
-    for (int i = 0; i < 3; i++) {
-        Color tint = p[i].c;
-        if (stone > 0) tint = mix(tint, (Color){.42f, .42f, .44f}, stone);
-        Color t = shade(tint, light);
-        n = mesh_vert(scratch, n, SCRATCH_MAX, p[i].x, p[i].y, p[i].z, t.r, t.g, t.b, 1);
+/* Cache the colour at the terrain vertex, not a separate flat normal
+ * at each of its six copies. The local concavity term darkens the foot
+ * of a crag, and the upward component leaves snow on shelves only. */
+static void light_grid(int cells, float step) {
+    int climate = biome_world();
+    for (int j = 0; j <= cells; ++j) {
+        for (int i = 0; i <= cells; ++i) {
+            Point *a = &grid[j][i];
+            float left = i ? a[-1].y - a->y : 0, right = i < cells ? a[1].y - a->y : 0;
+            float back = j ? grid[j - 1][i].y - a->y : 0;
+            float front = j < cells ? grid[j + 1][i].y - a->y : 0;
+            float dx = (right - left) * (i && i < cells ? .5f : 1);
+            float dz = (front - back) * (j && j < cells ? .5f : 1);
+            float inv = 1 / sqrtf(step * step + dx * dx + dz * dz);
+            float ao = (i && i < cells ? left + right : 0) + (j && j < cells ? front + back : 0);
+            float hollow = sat(ao * (.35f / step));
+            float sun = sat((.75f * step - .61f * dx + .33f * dz) * inv);
+            float steep = a->cover == GLAZE ? 0 : sat((.90f - step * inv) * 2.23f);
+            Color tint = a->c;
+            if (climate == BIOME_REDROCK) {
+                float ledge = .055f * a->y - .0035f * a->z + .0024f * a->x;
+                float seam = sat(fabsf(ledge - floorf(ledge + .5f)) * 5);
+                Color clay = mix((Color){.65f, .31f, .255f}, (Color){.91f, .48f, .31f}, seam);
+                tint = mix(tint, clay, steep * .92f);
+            } else {
+                Color granite = mix((Color){.38f, .46f, .56f}, (Color){.64f, .61f, .60f},
+                                    sat(.35f + .71f * sun - .5f * hollow));
+                tint = mix(tint, granite, steep);
+            }
+            if (a->cover == GLAZE) {
+                sun = .60f + .36f * sun;
+                hollow *= .2f;
+            }
+            float k = (.50f + .68f * sun) * (1 - .32f * hollow);
+            float cold = (1 - sun) * (climate == BIOME_REDROCK ? .05f : .12f);
+            a->c = (Color){tint.r * (k - .45f * cold), tint.g * k,
+                            tint.b * (k + cold) + cold * .45f};
+        }
     }
-    return n;
 }
-/* Scatter on the actual triangle planes. These clumps and water glints
- * cost no extra height queries or per-frame updates. */
+static int ground_vertex(int n, const Point *p) {
+    return mesh_vert(scratch, n, SCRATCH_MAX, p->x, p->y, p->z, p->c.r, p->c.g, p->c.b, 1);
+}
+
+/* A flat water sheet cuts through the same two ground triangles used
+ * by the wheels. Depth warms the shallows without a second draw pass. */
+static int water_vertex(int n, const Point *p) {
+    float deep = sat(-p->y * .43f);
+    Color c = mix((Color){.55f, .74f, .74f}, (Color){.12f, .58f, .68f}, deep);
+    return mesh_vert(scratch, n, SCRATCH_MAX, p->x, 0, p->z, c.r, c.g, c.b, 1);
+}
+
+static int shoreline(int n, const Point *a, const Point *b, const Point *c) {
+    if (a->y >= 0 && b->y >= 0 && c->y >= 0) return n;
+    n = water_vertex(n, a);
+    n = water_vertex(n, b);
+    n = water_vertex(n, c);
+    if ((a->y < 0 && b->y < 0 && c->y < 0) || fabsf(a->z - c->z) + fabsf(a->x - c->x) > 6 || n + 6 > SCRATCH_MAX) return n;
+    /* Rotate to the isolated vertex. Both edges now straddle sea level. */
+    if ((a->y < 0) == (b->y < 0)) {
+        const Point *t = a; a = c; c = t;
+    } else if ((a->y < 0) == (c->y < 0)) {
+        const Point *t = a; a = b; b = t;
+    }
+    float p = a->y / (a->y - b->y), q = a->y / (a->y - c->y);
+    float x = a->x + p * (b->x - a->x), z = a->z + p * (b->z - a->z);
+    float u = a->x + q * (c->x - a->x), v = a->z + q * (c->z - a->z);
+    float w = a->y < 0 ? -.10f : .10f;
+    float r = sat(p + w), t = sat(q + w);
+    return mesh_quad(scratch, n, SCRATCH_MAX, x, .025f, z, u, .025f, v,
+                     a->x + t * (c->x - a->x), .024f, a->z + t * (c->z - a->z),
+                     a->x + r * (b->x - a->x), .024f, a->z + r * (b->z - a->z),
+                     .87f, .96f, .95f, 1);
+}
+/* Scatter on the rendered triangles. A coprime walk through the 100 cells
+ * avoids piling blades on a single spot. All roots follow the local plane. */
 static int verge(int n, int cx, int cz) {
-    int end = n + 288;
+    int end = n + 384;
     if (end > SCRATCH_MAX - 3) end = SCRATCH_MAX - 3;
-    for (int j = 0; j < 36 && n + 15 <= end; ++j) {
+    int start = mix_hash(cx, cz, 97) % (CHUNK_N * CHUNK_N);
+    bool red = biome_world() == BIOME_REDROCK;
+    /* Keep both the approach and the load-bearing surfaces of the rock
+     * gardens free of decorative geometry. Only check nearby rows. */
+    Garden g;
+    bool crawl = (cz >= 1 && cz <= 3) || near_garden((cz + .5f) * CHUNK_WORLD,
+                                                     CHUNK_WORLD * .5f + 4, &g);
+    for (int j = 0; j < 56 && n + 15 <= end; ++j) {
         uint32_t k = mix_hash(cx, cz, j + 101);
-        int i = (int)(k & 255) % CHUNK_N, r = (int)((k >> 8) & 255) % CHUNK_N;
-        Point a = grid[r][i], b = grid[r][i + 1], c = grid[r + 1][i + 1];
+        int cell = (start + 37 * j) % (CHUNK_N * CHUNK_N), i = cell % CHUNK_N, r = cell / CHUNK_N;
+        Point a = grid[r][i], c = grid[r + 1][i + 1];
+        Point b = k & 1 ? grid[r][i + 1] : grid[r + 1][i];
         float x = (a.x + b.x + c.x) / 3, y = (a.y + b.y + c.y) / 3, z = (a.z + b.z + c.z) / 3;
         if (a.cover == GLAZE) {
             if (b.cover == GLAZE && c.cover == GLAZE && (k & 2))
@@ -681,33 +751,83 @@ static int verge(int n, int cx, int cz) {
                          z + .09f, .67f, .87f, .90f, 1);
             continue;
         }
-        if (y > 223 || y < 0 || fabsf(c.y - a.y) > .94f || a.bedding > .15f || a.cover == BARE) continue;
-        if (a.cover == STRAW && (k & 7)) continue;
-        float size = (a.cover == STRAW ? .25f : .16f) + .019f * (k >> 28);
-        Color tip = a.cover == STRAW ? (Color){.92f, .67f, .32f}
-                                     : mix((Color){.36f, .52f, .24f}, (Color){.93f, .78f, .34f},
-                                           ((k >> 16) & 31) / 31.f);
-        if (a.cover == BLOOMS) {
-            Color petals = k & 64 ? (Color){1, .74f, .13f} : (Color){.78f, .44f, .93f};
-            n = pyramid(scratch, n, x, y + size * .71f, z, .115f, .14f, petals);
+        if (y > 223 || y < 0 || fabsf(c.y - a.y) > 1 || fabsf(b.y - a.y) > .85f) continue;
+        bool lush = red && y < 8 && oasis_bank(x, z);
+        if (!lush && (a.bedding > .15f || b.cover == BARE || a.cover == BARE)) continue;
+        if (!lush && a.cover == STRAW && k % 5) continue;
+        if (crawl && world_crawl_clear(x, z)) continue;
+        float t = (k >> 28) / 15.f;
+        if ((lush || (red && (k & 2)) || (a.wood > .42f && k % 5 == 0)) && n + 36 <= end) {
+            Color leaves = red ? mix((Color){.21f, .39f, .09f}, (Color){.66f, .71f, .19f}, t)
+                               : mix((Color){.048f, .25f, .16f}, (Color){.32f, .52f, .10f}, t);
+            if (!red && (k & 24) == 8) leaves = (Color){.54f, .12f, .066f};
+            float w = .44f + (lush ? .55f : .34f) * t;
+            canopy_shade(x, z, w, 0);
+            n = crown(n, x, y + .32f * w, z, w, .83f * w, leaves, 5, k % 12);
+            if (n + 24 <= end)
+                n = crown(n, x + .68f * w, y + .18f * w, z - .46f * w, w * .81f, .64f * w,
+                          shade(leaves, .75f), 4, 2);
+            continue;
         }
-        for (int blade = 0; blade < (a.cover == BLOOMS ? 1 : 5); ++blade) {
-            float d = a.cover == BLOOMS ? 0 : (blade - 2) * size * .41f;
-            float dx = (blade & 1) ? -.087f : .105f, dz = .074f;
-            float base = a.cover == BLOOMS ? z - .10f : z + .23f * (blade % 3 - 1);
-            int t = n;
-            n = mesh_tri(scratch, n, SCRATCH_MAX, x + d - dx, y - .11f, base - dz, x + d + dx, y - .11f,
-                         base + dz, x + 1.42f * d, y + size * (blade % 2 ? 1.16f : .75f), base + .11f,
-                         tip.r, tip.g, tip.b, 1);
-            for (; t < n - 1; ++t) {
-                scratch[t].r *= .44f;
-                scratch[t].g *= .54f;
-                scratch[t].b *= .37f;
-            }
+        bool flowers = a.cover == BLOOMS && (k & 2);
+        float h = .29f + .31f * t;
+        Color gold = mix((Color){.88f, .53f, .13f}, (Color){1, .92f, .44f}, t);
+        Color tip = red || a.cover == BLOOMS || a.wood < .47f ? gold
+                                                            : mix((Color){.27f, .59f, .17f}, gold, t);
+        if (flowers && n + 27 <= end) {
+            Color petals = k & 64 ? (Color){1, .83f, .15f} : (Color){.83f, .45f, 1};
+            n = crown(n, x, y + h, z, .17f, .12f, petals, 3, 0);
+        }
+        float gx = (k & 1 ? b.y - a.y : c.y - b.y) / 1.5f;
+        float gz = (k & 1 ? c.y - b.y : b.y - a.y) / 1.5f;
+        int dir = (k >> 10) % 6;
+        for (int blade = -2; blade <= 2 && n + 3 <= end; ++blade) {
+            float d = blade * .236f;
+            float u = leaf_x[dir] * d, v = leaf_z[dir] * d + (blade & 1 ? -.14f : .08f);
+            float px = x + u, py = y + u * gx + v * gz - .095f, pz = z + v;
+            float dx = (blade & 1) ? -.104f : .096f, dz = .11f;
+            float dy = dx * gx + dz * gz;
+            Corner l = {px - dx, py - dy, pz - dz}, rgt = {px + dx, py + dy, pz + dz};
+            Corner peak = {px + .51f * h + u * .37f, py + h * (blade & 1 ? .93f : 1.22f), pz + v * .27f};
+            n = leaf(n, l, rgt, peak, shade(tip, .42f), tip);
         }
     }
     return n;
 }
+/* Neighbouring quadrants never need skirts in the interior. At a ring
+ * boundary fill the vertical space between the two piecewise-linear
+ * profiles. Both are sampled at the endpoints, including negative tiles. */
+static int stitch(int n, int level, int cells, int axis, int edge) {
+    if (level == levels - 1) return n;
+    Point *fine[CHUNK_N + 1] = {0};
+    for (int i = 0; i <= cells; i++) fine[i] = axis ? &grid[i][edge] : &grid[edge][i];
+    if (level != 1) {
+        for (int i = 0; i < cells; i += 2)
+            for (int j = 0; j < 3; ++j) n = ground_vertex(n, fine[i + j]);
+        return n;
+    }
+
+    /* Here ten 3 m intervals meet three 10 m intervals. Merge the two
+     * polylines, omitting the degenerate triangles at either end. */
+    Point coarse = *fine[0];
+    for (int i = 1; i < cells; i++) {
+        if (i == 3 || i == 7) {
+            n = ground_vertex(n, &coarse);
+            n = ground_vertex(n, fine[i]);
+            coarse = *fine[i];
+            float delta = i == 3 ? 1 : -1;
+            if (axis) coarse.z += delta;
+            else coarse.x += delta;
+            coarse.y = world_ground_sample(coarse.x, coarse.z).height;
+            n = ground_vertex(n, &coarse);
+        }
+        n = ground_vertex(n, &coarse);
+        n = ground_vertex(n, fine[i]);
+        n = ground_vertex(n, fine[i + 1]);
+    }
+    return n;
+}
+
 static void build(Chunk *s, int cx, int cz, int level) {
     int cells = level < 2 ? CHUNK_N : 6;
     float step = (CHUNK_WORLD / cells) * (1 << level);
@@ -719,28 +839,28 @@ static void build(Chunk *s, int cx, int cz, int level) {
     for (int z = 0; z <= cells; z++)
         for (int x = 0; x <= cells; x++)
             grid[z][x] = sample(ox + x * step, oz + z * step, level);
+    light_grid(cells, step);
+    bool water = false;
     for (int z = 0; z < cells; z++)
         for (int x = 0; x < cells; x++) {
-            Point a = grid[z][x], b = grid[z][x + 1], c = grid[z + 1][x + 1], d = grid[z + 1][x];
-            if (!level) near_grid[s - g_slots][z][x] = a.y;
-            n = triangle(n, a, b, c, b.y - a.y, c.y - b.y, step, 1);
-            n = triangle(n, a, c, d, c.y - d.y, d.y - a.y, step, .982f);
-            if (a.y < 0 || b.y < 0 || c.y < 0 || d.y < 0) {
-                float k = (fabsf(a.z - world_ford_z(a.z)) < 10 ? .15f : 0) +
-                          (mix_hash(cx * cells + x, cz * cells + z, 19) & 31) / 1024.f;
-                n = mesh_quad(scratch, n, SCRATCH_MAX, a.x, 0, a.z, b.x, 0, b.z, c.x, 0, c.z, d.x, 0,
-                              d.z, .16f + k, .52f + k, .64f + k, 1);
+            Point *a = &grid[z][x], *c = &grid[z + 1][x + 1];
+            if (!level) near_grid[s - g_slots][z][x] = a->y;
+            n = ground_vertex(n, a);
+            n = ground_vertex(n, a + 1);
+            n = ground_vertex(n, c);
+            n = ground_vertex(n, a);
+            n = ground_vertex(n, c);
+            n = ground_vertex(n, c - 1);
+            water |= a->y < 0 || a[1].y < 0 || c->y < 0 || c[-1].y < 0;
+        }
+    if (water) {
+        for (int z = 0; z < cells; z++)
+            for (int x = 0; x < cells; x++) {
+                Point *a = &grid[z][x], *c = &grid[z + 1][x + 1];
+                n = shoreline(n, a, a + 1, c);
+                n = shoreline(n, a, c, c - 1);
             }
-        }
-    /* Downward skirts span the longest chord on the next coarser grid. */
-    for (int i = 0; i < cells; i++)
-        for (int side = 0; side < 4; side++) {
-            int e = (side & 1) * cells;
-            Point a = side < 2 ? grid[e][i] : grid[i][e], b = side < 2 ? grid[e][i + 1] : grid[i + 1][e];
-            float depth = step * 3;
-            n = mesh_quad(scratch, n, SCRATCH_MAX, a.x, a.y, a.z, b.x, b.y, b.z, b.x, b.y - depth, b.z,
-                          a.x, a.y - depth, a.z, a.c.r * .82f, a.c.g * .82f, a.c.b * .82f, 1);
-        }
+    }
     n = props(s, n, ox, oz, level);
     if (level == 0) {
         float ford = world_ford_z(oz);
@@ -757,6 +877,18 @@ static void build(Chunk *s, int cx, int cz, int level) {
         }
     }
     if (!level) n = verge(n, cx, cz);
+    /* Rotate the X join ahead of the mesh on upload. Opening either
+     * boundary then costs a range adjustment, never another draw. */
+    int end = n;
+    n = stitch(n, level, cells, 0, (cz & 1) * cells);
+    int split = n;
+    n = stitch(n, level, cells, 1, (cx & 1) * cells);
+    s->begin = n - split;
+    s->end_ground = s->begin + end;
+    for (int i = 0; i < s->tree_count; i++) {
+        s->first[i] += s->begin;
+        s->end[i] += s->begin;
+    }
     if (n == SCRATCH_MAX) clipped++;
     for (int i = 0; i < n; i++) {
         scratch[i].x -= origin_x;
@@ -764,7 +896,8 @@ static void build(Chunk *s, int cx, int cz, int level) {
     }
     s->vbo = linearAlloc(n * sizeof(Vtx));
     if (s->vbo) {
-        memcpy(s->vbo, scratch, n * sizeof(Vtx));
+        memcpy(s->vbo, scratch + split, s->begin * sizeof(Vtx));
+        memcpy(s->vbo + s->begin, scratch, split * sizeof(Vtx));
         s->n = n;
     }
 }
@@ -864,6 +997,39 @@ static void rebase(float x, float z) {
     origin_x = nx;
     origin_z = nz;
 }
+/* Each six-by-six ring contains nine groups of four tiles. Decide once
+ * per streaming update which of those groups can be drawn. A group
+ * needs a complete parent to each side so neighbouring levels can
+ * never differ by more than one while another ring is loading. */
+_Static_assert(SLOT_N == 6, "Each streaming ring contains three by three quartets");
+static unsigned groups[LAYERS];
+static bool quartet(int l, int x, int z) {
+    unsigned i = (unsigned)(x - left[l]) >> 1;
+    unsigned j = (unsigned)(z - bottom[l]) >> 1;
+    return i < 3 && j < 3 && ((groups[l] >> (3 * j + i)) & 1);
+}
+static void update_groups(void) {
+    for (int l = levels - 1; l >= 0; --l) {
+        groups[l] = 0x1ff;
+        if (!pending) continue;
+        for (int j = 0; j < 3; ++j)
+            for (int i = 0; i < 3; ++i) {
+                int x = left[l] + 2 * i, z = bottom[l] + 2 * j;
+                bool ok = ready(l, x, z) && ready(l, x + 1, z) && ready(l, x, z + 1) &&
+                          ready(l, x + 1, z + 1);
+                /* Keep full wheel contact detail near the truck even if a
+                 * fast crossing outruns a coarse tile at the outer edge. */
+                float span = CHUNK_WORLD * (1 << l);
+                if (ok && l < levels - 2 && (fabsf((x + 1) * span - g_px) > 3 * span - 20 ||
+                                             fabsf((z + 1) * span - g_pz) > 3 * span - 20)) {
+                    int a = x / 2, b = z / 2;
+                    ok = quartet(l + 1, (a & ~1) + ((a & 1) ? 2 : -2), b & ~1) &&
+                         quartet(l + 1, a & ~1, (b & ~1) + ((b & 1) ? 2 : -2));
+                }
+                if (!ok) groups[l] &= ~(1u << (3 * j + i));
+            }
+    }
+}
 /* Each ring covers whole 2x2 groups of children. When a border moves,
  * keep drawing the parent until all four replacement tiles are available. */
 static void stream(float x, float z, int budget) {
@@ -893,6 +1059,7 @@ static void stream(float x, float z, int budget) {
                 if (!s->vbo) pending++;
             }
     }
+    update_groups();
 }
 void world_update(float x, float z) {
     stream(x, z, g_new ? 3 : 2);
@@ -1171,20 +1338,21 @@ static void draw_tile(const View *v, int l, int x, int z) {
     float f = dx * v->fx + dz * v->fz, side = fabsf(dx * v->fz - dz * v->fx);
     float margin = 1.04f * size + 6;
     if (f < -margin || f > v->far + margin || side > f * 1.05f + margin) return;
-    if (l > 0 && ready(l - 1, 2 * x, 2 * z) && ready(l - 1, 2 * x + 1, 2 * z) &&
-        ready(l - 1, 2 * x, 2 * z + 1) && ready(l - 1, 2 * x + 1, 2 * z + 1)) {
+    if (l > 0 && quartet(l - 1, 2 * x, 2 * z)) {
         for (int j = 0; j < 2; j++)
             for (int i = 0; i < 2; i++)
                 draw_tile(v, l - 1, 2 * x + i, 2 * z + j);
     } else {
         Chunk *s = slot(l, x, z);
-        if (s->vbo) {
+        if (s->vbo && s->cx == x && s->cz == z) {
             /* A close orbit may put a tree crown between the truck and
              * lens. Omit just that tree, retaining collision and scenery.
              * A first-person photo has no camera boom and sees every tree. */
             float bx = g_px - v->x, bz = g_pz - v->z;
             float d2 = bx * bx + bz * bz;
-            int first = 0;
+            int ax = x & ~1, az = z & ~1;
+            int first = quartet(l, ax + ((x & 1) ? 2 : -2), az) ? s->begin : 0;
+            int end = quartet(l, ax, az + ((z & 1) ? 2 : -2)) ? s->end_ground : s->n;
             if (!l && d2 > 2 && d2 < 24 * 24 && fabsf(dx) < 38 && fabsf(dz) < 38) {
                 for (int i = 0; i < s->tree_count; ++i) {
                     float tx = s->tree_x[i] - v->x, tz = s->tree_z[i] - v->z;
@@ -1197,8 +1365,8 @@ static void draw_tile(const View *v, int l, int x, int z) {
                     first = s->end[i];
                 }
             }
-            if (s->n > first) v->submit(s->vbo + first, s->n - first);
-            triangles += (s->n - first) / 3;
+            if (end > first) v->submit(s->vbo + first, end - first);
+            triangles += (end - first) / 3;
         }
     }
 }
@@ -1456,7 +1624,8 @@ static bool clear_shot(Lens *lens, const Sighting *target, Joint ray, float dept
     float near = .27f / depth;
     /* If the centre was hidden, try that same tile first for the head
      * and extremities. Never hold a VBO pointer past this frame. */
-    if (lens->blocker && obstructs(lens->blocker->vbo, lens->blocker->n, eye, ray, near)) return false;
+    if (lens->blocker && obstructs(lens->blocker->vbo + lens->blocker->begin,
+                                     lens->blocker->end_ground - lens->blocker->begin, eye, ray, near)) return false;
     if (lens->drawn) {
         const Vtx *formation;
         int count = formations_mesh(&formation);
@@ -1494,7 +1663,7 @@ static bool clear_shot(Lens *lens, const Sighting *target, Joint ray, float dept
             if (ready(0, a, b) && ready(0, a + 1, b) && ready(0, a, b + 1) && ready(0, a + 1, b + 1))
                 continue;
         }
-        if (obstructs(s->vbo, s->n, eye, ray, near)) {
+        if (obstructs(s->vbo + s->begin, s->end_ground - s->begin, eye, ray, near)) {
             lens->blocker = s;
             return false;
         }

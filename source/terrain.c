@@ -13,6 +13,7 @@ typedef struct {
     float high_across, high_cross, separation;
     float center, grade, across, river, half_width, left_bank;
     float ford, apron, fan, crest, summit;
+    float rim, shelf, pinch, notch, pool, rampart, shore;
 } Section;
 
 #define SPUR_HEIGHT 116.f
@@ -248,7 +249,43 @@ static const Section *section(float z) {
         }
         river += clearance * weight;
     }
-    float left = river - half_width - x - 12;
+    /* Lake basins sit between crossings. Leave the actual ford, the
+     * trestle and the haul road untouched. At a bend, widen away from
+     * the approach first so an inlet can never eat the climbing line. */
+    float phase_z = z - RIM_START;
+    int basin = cell(phase_z / RIM_REPEAT);
+    float v = phase_z - RIM_REPEAT * basin;
+    float edge = smaller(v, RIM_SPAN - v);
+    float lake = fade((edge - 93) / 157);
+    float swell = lake > 0 ? lake * (38 + 15 * wave(z * .009f, 0xe6319b7fu)) : 0;
+    /* Erode only the western shore, preserving the crate inlet, the
+     * wash and the far-bank trail across seed and survey changes. */
+    cached->shore = half_width + smaller(1.48f * swell, larger(0, river - half_width - x - 66));
+    float eye = 400 + 43 * knot(basin, 0x75b6ff2du);
+    cached->pool = fade((135 - fabsf(v - eye)) / 55);
+    cached->rim = x;
+    cached->shelf = h;
+    cached->pinch = cached->notch = cached->rampart = 0;
+    if (edge > 0) {
+        /* Define the whole line once per row. The long climb is broken
+         * into climbs and landings, then a pair of opposing notches
+         * progressively strips away the buttresses on either side. */
+        float split = fade(edge / 164);
+        float trace = wave(z * .016f, 0xb4d88c9bu);
+        float headland = center + 95 + 17 * wave(z * .006f, 0x79ebc73du) + 9 * trace;
+        headland = smaller(river - cached->shore - 24, larger(x + 26, headland));
+        cached->rim = mix(x, headland, split);
+        float reach = fade((cached->rim - x - 8) / 14);
+        float rise = (66 + 10 * knot(basin, 0x98b74df1u)) * fade((edge - 110) / 270);
+        float cut = fade((edge - 20) / 90);
+        float crown = 2.3f * fade((v - 297) / 14) + 2.8f * fade((v - 343) / 14) +
+                      2 * fade((v - 424) / 12) - 7.1f * fade((v - 470) / 58);
+        cached->shelf = h + reach * (rise + crown);
+        cached->notch = reach * cut;
+        cached->pinch = (1 - fade((fabsf(v - 390) - 46) / 92)) * reach;
+        cached->rampart = trace;
+    }
+    float left = river - cached->shore - x - 12;
     cached->road = (TrailPoint){x, h, tangent};
     cached->center = center;
     cached->grade = dp * dh;
@@ -320,6 +357,19 @@ TrailPoint world_pass(float z) {
 }
 TrailPoint world_spur(float z) {
     return section(z)->spur;
+}
+static float bank_distance(const Section *s, float x) {
+    return x < s->river ? s->river - x - s->shore : x - s->river - s->half_width;
+}
+bool world_spring_bank(float x, float z) {
+    const Section *s = section(z);
+    return s->pool > .63f && fabsf(bank_distance(s, x) + 5 + 8 * s->rampart) < 14;
+}
+float world_rim_x(float z) {
+    return section(z)->rim;
+}
+const char *world_rim_name(void) {
+    return climate == BIOME_REDROCK ? "Needleback" : climate == BIOME_FROST ? "Cornice" : "Osprey Rim";
 }
 TrailPoint nearest_trail(float x, float z) {
     const Section *s = section(z);
@@ -498,6 +548,8 @@ static bool mesa_reserved(float x, float z) {
 }
 
 bool world_reserved(float x, float z) {
+    const Section *r = section(z);
+    if (climate >= 0 && r->rim > r->road.x && fabsf(x - r->rim) < 6) return true;
     if (climate == BIOME_FROST) {
         const Section *s = section(z);
         if (fabsf(s->crest + 68) < 10 && x > s->high.x && x < s->high.x + 74) return true;
@@ -525,23 +577,76 @@ float world_water(float x, float z) {
     return 0;
 }
 
-/* Broaden the two intersecting folds at the base. Their highest crests
- * carry the extra relief. Keeping the buttress weight cubic prevents
- * its steep flank from compounding the steepest part of the main face. */
-static float highlands(float x, float z, float spur, float rib, float shelf, float buttress) {
-    x -= 115; /* Stagger the western summits relative to the pass. */
-    float a = noise(x * .00108f + z * .00061f, z * .00121f - x * .00071f, 0x133717a7u);
-    float b = noise(x * .00091f - z * .00115f, z * .00076f + x * .00106f, 0xb5a4953fu);
-    float ridge = fade(1 - 0.70f * fabsf(a) - 0.52f * fabsf(b));
-    if (climate == BIOME_REDROCK) {
-        /* Broad, jointed caprock shelves with a narrow, continuous riser. */
-        float level = 6 * ridge + .32f * rib + .14f * shelf;
-        int i = cell(level);
-        return 82 + 66 * (i + fade((level - i - .32f) * 3)) + 8 * spur + 3 * shelf;
+/* The range and its exposed joints use the same field. Ridgelines
+ * bifurcate between passes, with a glacial trough, exfoliating granite
+ * or stair-stepped caprock depending on the save's geology. */
+static float highlands(float x, float z, float spur, float rib, float shelf, float jut) {
+    if (climate < 0) {
+        /* The mixed, unselected survey uses gentler, longer folds. */
+        float ridge = fade(1 - .70f * fabsf(noise((x - 115) * .00108f + z * .00061f,
+                                                 z * .00121f - (x - 115) * .00071f, 0x133717a7u)) -
+                           .52f * fabsf(noise((x - 115) * .00091f - z * .00115f,
+                                             z * .00076f + (x - 115) * .00106f, 0xb5a4953fu)));
+        return 70 + 435 * ridge + 22 * spur + 9 * rib + 4 * shelf + 46 * ridge * ridge * ridge * jut;
     }
-    if (climate == BIOME_PINE) return 52 + ridge * (303 + 31 * buttress) + 17 * spur + 5 * rib;
-    if (climate == BIOME_FROST) ridge = ridge * ridge;
-    return 70 + 435 * ridge + 22 * spur + 9 * rib + 4 * shelf + 46 * ridge * ridge * ridge * buttress;
+    float a = noise(.0027f * x + .0012f * z, .0021f * z - .0014f * x, 0x133717a7u);
+    float b = noise(.0013f * x - .0017f * z, .0011f * z + .0016f * x, 0xb5a4953fu);
+    float fold = fabsf(a + .22f * b + .08f * spur);
+    float spine = unit(1 - fold * 1.45f);
+    float divide = unit(1 - 1.2f * fabsf(b - .18f * spur + .05f * rib));
+    if (climate == BIOME_REDROCK) {
+        float level = 5.6f * ease(divide) * (.5f + .5f * spine) + .52f * spur + .18f * rib;
+        int i = cell(level);
+        return 86 + 50 * (i + fade((level - i - .38f) * 3.9f)) +
+               106 * fade((jut - .63f) * 3) * spine + 5 * shelf;
+    }
+    if (climate == BIOME_FROST)
+        return 67 + (166 + 402 * divide) * spine * spine + 176 * divide * divide +
+               34 * jut + 14 * rib + 4 * shelf;
+    float dome = fade((spine + .75f * divide - .62f) * 1.22f);
+    return 42 + 168 * divide + dome * (185 + 84 * spine) + (17 + 58 * dome) * jut +
+           10 * rib + 3 * shelf;
+}
+
+/* Cross the exposed fin on a natural crown. Distances are measured
+ * across the route. Keep a tread plus one mesh interval either side
+ * of centre intact. At the two ends the crown becomes a broad apron. */
+static float rim_cut(const Section *s, float x, float h, float rib, float shelf, float grit,
+                     float *track, float *exposure) {
+    float dx = x - s->rim, d = fabsf(dx);
+    float split = s->rim - s->road.x;
+    float throat = s->pinch;
+    float width = 6.8f + 1.2f * s->rampart - throat * (3.2f + .7f * s->rampart);
+    width += (.72f * rib + .63f * shelf) * (1 - .65f * throat);
+    float edge = d - width + .42f * shelf;
+    float fall = dx < 0 ? smaller(43, split - 7) : smaller(48, s->river - s->shore - s->rim);
+    if (d > fall + 5) return h;
+    float marking = (1 - fade((d - 1.45f) / 2)) * fade(split / 7);
+    *track = .67f * marking;
+    float joint = (1 - fade((d - 3) / 5)) * s->notch;
+    *exposure = larger(*exposure, joint);
+    float apron = fade((x - s->road.x - 7) * .25f) * fade(split / 9);
+    float blend = (1 - fade(edge / larger(5, fall - width))) * apron;
+    if (blend <= 0) return h;
+    float blocks = fade((s->rampart + .82f * rib + .17f * shelf + .18f) * 1.7f);
+    float crest = s->shelf + (.12f + .15f * throat) * grit + .22f * shelf * s->notch;
+    /* A diagonal seam across the crown loads one wheel at a time.
+     * Different strike directions give each save a cleaner and a
+     * rougher side of the same obstacle. */
+    if (throat > 0) {
+        float dip = climate == BIOME_REDROCK ? .80f : climate == BIOME_PINE ? -.69f : .53f;
+        float seam = 2.7f * s->rampart + .11f * dx * dip + .27f * shelf;
+        float joint = fade((.31f - fabsf(seam - cell(seam + .5f))) * 5);
+        /* Leave the steep entry step clean for a standing restart. */
+        crest += fade((throat - .65f) * 3) * joint * (.29f + .08f * dip * dx) * (1 - fade((d - 2) / 3));
+        *track *= 1 - .75f * joint * throat;
+    }
+    float wall = dx < 0 ? (10 + 30 * blocks) * (1 - throat) : 0;
+    float skirt = (dx > 0 ? 26 : 14) * (1 - .28f * rib) * (.4f + .6f * throat);
+    float shelf_edge = edge + .77f * shelf + .24f * grit;
+    float lip = fade(shelf_edge / 4) * .47f + fade((shelf_edge - 4 - rib) / 3) * .53f;
+    float relief = (wall - skirt) * lip - 9 * fade((edge - 10 + 2 * shelf) / 5);
+    return mix(h, crest + s->notch * relief, blend);
 }
 
 /* Grade a haul road down to the bridge and a narrow turning shelf above
@@ -776,13 +881,19 @@ static float landscape(float x, float z, WorldSample *material, bool deck) {
     float dx = x - s->road.x;
     float d = fabsf(dx);
     float across = d * s->across;
-    float bank = fabsf(x - s->river) - s->half_width;
+    float bank = bank_distance(s, x);
     if (bank <= 0) {
         if (material) {
             material->trail = material->rock = 0;
             material->moisture = climate == BIOME_REDROCK ? .66f : 1;
         }
-        float h = climate == BIOME_REDROCK ? 0 : mix(-3.2f, -.30f, s->ford) * fade(-bank * .105f);
+        float h = mix(-3.2f, -.30f, s->ford) * fade(-bank * .105f);
+        if (climate == BIOME_REDROCK) {
+            /* Small perennial springs survive where the streambed cuts
+             * below the water table. Both approach fords remain dry. */
+            float shore = -bank - 10 - 8 * s->rampart - 28 * (1 - s->pool);
+            h = -3.1f * fade((s->pool - .43f) * 3) * fade(shore / 11);
+        }
         return loop ? river_loop(sites, s, x, z, h, material, deck) : h;
     }
 
@@ -816,56 +927,92 @@ static float landscape(float x, float z, WorldSample *material, bool deck) {
         }
     }
     float spur = noise(x * 0.0063f - z * 0.0036f, z * 0.0063f + x * 0.0036f, 0x97f267d5u);
-    /* Fold the existing long-wave field around its zero contour to form
-     * projecting ribs. The two shorter waves break each rib into linked
-     * shoulders and saddles without a second noise pass on the handheld. */
+    /* Ribs follow a common strike over hundreds of metres. A separate
+     * fracture bends with the bedding so a gently rolling approach can
+     * become a distinct wall, then divide into a pair of shorter fins. */
     float jut = fade(1 - 1.18f * fabsf(spur - .20f * rib + .05f * shelf));
-    float ramp = fade((d - 9) * (1.0f / 102));
-    float verge = fade((d - 7) * (1.0f / 30));
-    float relief = (23 * spur + 15 * rib) * ramp + 3.8f * shelf * verge;
-    /* Reuse the hillside octaves for the broad habitats. No per-vertex
-     * biome search, additional octaves, or tile-local random boundaries. */
+    float ramp = fade((d - 9) / 102);
+    float verge = fade((d - 7) / 30);
     float cover = .51f - .48f * spur + .13f * rib + .046f * shelf;
-    if (climate == BIOME_PINE) {
-        /* A long clearing on the lower road opens out beyond the fork.
-         * Drier lowlands have a much gentler floor than the forested ribs. */
+    float west = s->center - x;
+    float outside = x > s->river ? bank : fabsf(west);
+    float relief, exposure = 0;
+    float crack = fabsf(spur + .52f * rib + .085f * shelf);
+    float apron = fade((d - 12) / 43);
+    float foot = fade((outside - 18) / 52);
+    float scarp = fade((.46f - crack) * 3.6f) * foot;
+    if (climate == BIOME_REDROCK) {
+        /* Dunes merge into gently dipping sandstone beds. An inclined
+         * leeward face follows a long, rounded windward slope. */
+        float wind = x * .012f + z * .019f + .36f * rib + .12f * shelf;
+        float phase = wind - cell(wind);
+        float dune = smaller(1.43f * phase, 3.33f * (1 - phase));
+        float sand = fade((cover - .45f) * 4);
+        float fin = scarp * (1 - sand);
+        float cap = fade((spur + .23f * rib - .05f) * 5);
+        float hoodoo = fade((rib + .28f * shelf - .25f) * 4) * fin;
+        relief = (8 * ease(dune) * sand + 1.3f * shelf) * verge +
+                 (34 * cap + 8 * rib) * ramp + (36 * fin + 51 * hoodoo) * apron;
+        exposure = apron * unit(.9f * cap + 1.38f * fin);
+        cover = .84f - .78f * fade((cover - .42f) * 3);
+    } else if (climate == BIOME_PINE) {
+        /* Streamside meadow, lobes of yellow grass and a broken chain
+         * of glacial domes projecting into the valley floor. */
         float u = (dx - 28) / 65, v = (s->crest + 1292) / 86;
         float field = 1 - fade((u * u + v * v - .32f) * 1.65f);
-        cover = mix(cover + .24f * (1 - fade(bank / 48)), .23f + .06f * rib, field);
-        relief *= .19f + .58f * fade((cover - .28f) * 3);
-    } else if (climate == BIOME_REDROCK) {
-        /* A long windward face and a shorter slip face. The wandering
-         * crests die into open pans, then step up onto resistant caprock. */
-        float wind = x * .014f + z * .029f + .24f * rib + .09f * shelf;
-        float phase = wind - cell(wind);
-        float dune = smaller(1.5f * phase, 3 * (1 - phase));
-        float ridge = fade((spur - .12f + .15f * rib) * 4);
-        relief = (4.8f * dune * fade((cover - .47f) * 4) + .62f * shelf) * verge +
-                 (31 * ridge + 8 * rib) * ramp;
-        cover = .8f - .74f * fade((cover - .42f) * 3);
+        cover = mix(cover + .24f * (1 - fade(bank / 48)) + .10f * shelf, .23f + .06f * rib, field);
+        float dome = scarp * fade((.54f - rib + .12f * shelf) * 2);
+        float lip = fade((.37f - crack) * 7);
+        exposure = apron * dome * (1 - field);
+        relief = (14 * spur + 9 * rib) * ramp + 2.4f * shelf * verge +
+                 exposure * (16 + 24 * lip + 5 * shelf);
     } else if (climate == BIOME_FROST) {
-        /* Parallel snowdrifts collect against the lee of each rib. */
-        float drift = x * .07f - z * .034f + .38f * shelf;
-        relief = relief * .62f + verge * cover * fade(1 - 2 * fabsf(drift - cell(drift + .5f)));
+        /* Corrugated snow on the trough floor, gathering in the lee of
+         * a harder, undercut rib. Only the horizontal caps hold snow. */
+        float w = x * .055f - z * .025f + .43f * shelf;
+        float drift = fade(1 - 2 * fabsf(w - cell(w + .5f)));
+        float ribbed = scarp * (1 - fade((rib - .08f) * 2.3f));
+        exposure = apron * ribbed;
+        relief = (9 * spur + 6 * rib) * ramp + (1.65f * drift * cover + 2.1f * shelf) * verge +
+                 exposure * (24 + 33 * fade((.26f - crack) * 6) + 8 * shelf);
+    } else {
+        relief = (23 * spur + 15 * rib) * ramp + 3.8f * shelf * verge;
     }
     float h = s->road.height + relief;
-    float west = s->center - x;
-    float alpine = fade((fabsf(west) - 79) * (1.f / 525));
-    if (x > s->river) alpine = smaller(alpine, fade((bank - 30) * (1.f / 520)));
+    float alpine = fade((fabsf(west) - 79) / 525);
+    if (x > s->river) alpine = smaller(alpine, fade((bank - 30) / 520));
+    if (climate >= 0) {
+        /* Cut a U-shaped longitudinal valley. The two banks move
+         * independently. A bowl at the mouth of a hanging valley opens
+         * a view through the nearer ridge to the divide behind it. */
+        float lip = (climate == BIOME_FROST ? 125 : 152) + 42 * spur + 14 * rib;
+        float dike = fade((outside - lip) / (climate == BIOME_REDROCK ? 64 : 101));
+        alpine = fade((outside - 61) / 360) * .62f + .38f * dike;
+        alpine *= fade((d - 15) / 74);
+    }
     if (alpine > 0) h = mix(h, highlands(x, z, spur, rib, shelf, jut), alpine);
 
-    /* Build the main slope around the valley axis so individual road
-     * turns can stay narrow without compressing the whole mountainside. */
     if (west > 68 && s->blend > 0) {
+        /* The pass traces the edge of the divide. Set broad slopes
+         * relative to the watershed, not to each little steering bend. */
         float lateral = west - s->separation;
         float face = fade((west - 68) * s->face_scale);
-        float outside = 1 - fade((lateral - 300) * (1.f / 450));
+        float far = 1 - fade((lateral - 300) / 450);
         float rise = fade((lateral + 8) * s->shoulder_scale);
-        float mountain =
-            s->high.height + SPUR_HEIGHT * s->rise * rise + 12 * spur + 5 * rib + 3 * shelf + 29 * jut;
-        if (climate == BIOME_REDROCK) mountain += 35 * fade(4 * (jut - .62f)) - 29 * jut;
-        if (climate == BIOME_FROST) mountain += 33 * jut * jut;
-        h = mix(h, mountain, s->blend * face * outside);
+        float mountain = s->high.height + SPUR_HEIGHT * s->rise * rise + 12 * spur +
+                         5 * rib + 3 * shelf + 29 * jut;
+        if (climate >= 0) {
+            float tooth = fade((.49f - crack) * 3.1f);
+            float spire = fade((.3f - crack) * 6) * fade((rib + .2f) * 2);
+            float trough = fade((.24f - fabsf(rib + .28f * shelf)) * 5);
+            float stride = climate == BIOME_FROST ? 1.4f : climate == BIOME_PINE ? .86f : 1;
+            mountain += stride * (54 * tooth + 49 * spire - 39 * trough - 32);
+            if (climate == BIOME_REDROCK) {
+                float q = mountain * (1.f / 23);
+                mountain += 18 * (fade((q - cell(q) - .36f) * 3.5f) - (q - cell(q)));
+            }
+        }
+        h = mix(h, mountain, s->blend * face * far);
     }
     h += bed;
     /* A low gravel fan on both banks makes the ford accessible. */
@@ -898,6 +1045,24 @@ static float landscape(float x, float z, WorldSample *material, bool deck) {
         target += grit * (.09f + .23f * fade((lateral - 3) / 25));
         h = mix(h, target, plateau * approach);
     }
+    /* Carve an exposed traversable shelf back into the massif. The
+     * climb has an uphill wall, two benches and a steep valley side.
+     * Leave each fork, talus run and the ice-lake access open. */
+    if (climate >= 0 && s->separation > 55 && fabsf(hx) < 87) {
+        float cut = fade((s->separation - 55) / 96) * (1 - s->fan);
+        if (climate == BIOME_FROST && hx > 0)
+            cut *= fade((fabsf(s->crest) - 160) / 75);
+        float edge = lateral - 5.1f + .87f * shelf;
+        float lip = fade(edge / 9) * 13 + fade((edge - 13 + 2 * rib) / 8) * 19;
+        float ribbed = fade((rib + .44f * shelf + .58f) * 1.2f);
+        float step = hx < 0 ? lip * (.45f + .87f * ribbed) : -lip * (1 + .65f * ribbed);
+        float d1 = fabsf(hx);
+        float cutaway = (1 - fade((d1 - 27) / 60)) * cut * fade((-dx - 7) / 15);
+        float grade = s->high_cross * hx * (1 - fade((d1 - 5) / 14));
+        float terrace = s->high.height + grade + step + .17f * grit + .48f * shelf * fade(edge / 4);
+        h = mix(h, terrace, cutaway);
+        exposure = larger(exposure, cutaway * .88f);
+    }
     /* The 4 m bench carries a light dirt tint and extra gravel. Begin
      * lifting its profile only once it clears the marked road's edge. */
     float hint = 0;
@@ -914,6 +1079,20 @@ static float landscape(float x, float z, WorldSample *material, bool deck) {
             float target = mix(s->high.height, s->spur.height, fade((gap - 7) / 37));
             target += sx * s->spur_cross * (1 - fade((fabsf(sx) - 3) / 15));
             h = mix(h, target + grit * .19f, ramp * cut);
+        }
+    }
+    if (climate >= 0 && s->rise > .16f) {
+        float sx = x - s->spur.x, dist = fabsf(sx);
+        if (dist < 72) {
+            float gap = s->high.x - s->spur.x;
+            float cut = fade((gap - 42) / 91) * (1 - s->fan) * (1 - fade((dist - 20) / 52));
+            float knife = fade((s->rise - .68f) * 4) * fade((.52f + rib + .27f * shelf) * 2);
+            float edge = dist * s->spur_across - 3.9f + .55f * shelf;
+            float step = fade(edge / 7) * 11 + fade((edge - 9 + shelf) / 7) * 16;
+            float crown = s->spur.height + sx * s->spur_cross * (1 - fade((dist - 4) / 14));
+            crown += .21f * grit + step * (sx > 0 ? -1.45f : .75f - 2.1f * knife);
+            h = mix(h, crown, cut);
+            exposure = larger(exposure, cut);
         }
     }
     /* Cut the ribs down along the fan. A low-range shortcut opens up
@@ -939,18 +1118,43 @@ static float landscape(float x, float z, WorldSample *material, bool deck) {
         }
         float k = fade((hx - 6) / 12) * (1 - fade(edge / 1.3f));
         h = mix(h, s->summit - 2 + 2.5f * fade(edge * 2), k);
+        /* Overflow from the high tarn freezes in three pitches. Join
+         * the level ice inside the lip and taper back into the trough
+         * below the last cascade, clear of the saddle approach. */
+        float run = x - s->center + 358;
+        if (run > 38 && run < 245) {
+            float stream = fabsf(s->crest - 22 + 14 * rib + 3 * shelf);
+            float half = 10 + 3 * spur + 3 * shelf;
+            float join = fade((run - 38) / 21) * fade((245 - run) / 54);
+            float lane = join * (1 - fade((stream - half) / 13));
+            float drop = 55 * fade((run - 80) / 18) + 29 * fade((run - 118) / 30) +
+                         84 * fade((run - 156) / 32);
+            float pool = s->summit - 2 - drop + 1.6f * shelf * fade((run - 80) / 21);
+            h = mix(h, pool, lane);
+            if (lane > .94f) {
+                if (material) *material = (WorldSample){0, 0, 0, 1};
+                return h;
+            }
+        }
     }
+    float rim_track = 0;
+    if (climate >= 0 && s->rim > s->road.x && dx > 0 && x < s->river - s->shore)
+        h = rim_cut(s, x, h, rib, shelf, grit, &rim_track, &exposure);
     if (material) {
         across = smaller(across, lateral);
-        material->trail = larger(hint, 1 - fade((across - 1.84f) * (1.0f / 1.30f)));
+        material->trail = larger(larger(hint, rim_track), 1 - fade((across - 1.84f) * (1.0f / 1.30f)));
         material->rock = unit(0.13f + 0.73f * alpine + 0.24f * shelf + 0.11f * grit + 0.08f * rib);
-        material->moisture = unit(0.51f - 0.38f * spur + 0.30f * rib + 0.18f * shelf + 0.13f * grit +
-                                  0.4f * (1 - fade(bank * 0.021f)));
-        if (climate >= 0) material->moisture = unit(cover);
+        material->moisture = climate >= 0
+                                 ? unit(cover)
+                                 : unit(.51f - .38f * spur + .30f * rib + .18f * shelf +
+                                        .13f * grit + .4f * (1 - fade(bank * .021f)));
         if (climate == BIOME_REDROCK) {
             float cap = fade((spur + .15f * rib - .06f) * 3) * verge;
-            material->rock = unit((material->rock + .56f * cap) * fade((h - .4f) / 5));
+            float sand = fade((.54f - cover) * 4.5f);
+            material->rock = unit((material->rock + .56f * cap) * fade((h - .4f) / 5)) *
+                             (1 - .72f * sand);
         }
+        material->rock = larger(material->rock, exposure);
         if (climate == BIOME_FROST) material->moisture *= .98f;
     }
     if (m) {
@@ -998,6 +1202,8 @@ static float surface(float x, float z, WorldSample *a, bool deck) {
         return 0;
     }
     if (h < 0 && climate == BIOME_REDROCK) {
+        const Section *s = section(z);
+        if (s->pool > .43f && bank_distance(s, x) < 0) return h;
         int district = cell(z / 3600);
         if (z - district * 3600.f > 180) return 0;
         Precinct p = world_precinct(3 * district);
@@ -1025,6 +1231,8 @@ WorldSample world_ground_sample(float x, float z) {
 
 const char *biome_name(float x, float z) {
     WorldSample a = world_sample(x, z);
+    const Section *s = section(z);
+    if (s->notch > .8f && fabsf(x - s->rim) < 6) return world_rim_name();
     if (climate == BIOME_REDROCK) {
         if (a.height < 0) return "Oasis";
         if (a.height < .7f) return "Sand flats";
@@ -1069,7 +1277,7 @@ float world_bog(float x, float z) {
     if (climate == BIOME_REDROCK || climate == BIOME_FROST) return 0;
     const Section *row = section(z);
     float road = row->road.x, high = row->high.x, spur = row->spur.x;
-    float bank = fabsf(x - row->river) - row->half_width;
+    float bank = bank_distance(row, x);
     if (bank < 7.f || bank > 26.f) return 0;
     if (fabsf(x - road) < 16.f || fabsf(x - high) < 12.f || fabsf(x - spur) < 10.f) return 0;
     if (fabsf(z - world_ford_z(z)) < 46.f) return 0;

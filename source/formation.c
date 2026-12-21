@@ -44,7 +44,8 @@ static uint32_t step(uint32_t *state) {
     *state = *state * 1664525u + 1013904223u;
     return *state;
 }
-static void stone(float x, float z, float rx, float rz, float h, uint32_t key, int style) {
+static void seated_stone(float x, float z, float rx, float rz, float h, uint32_t key, int style,
+                         float bed_x) {
     float d = range2(x, z);
     if (d > 270 * 270 || (d > 120 * 120 && h < 1.7f) || count >= BLOCKS) return;
     /* Preserve the expensive bedding samples on a streaming refresh.
@@ -62,10 +63,25 @@ static void stone(float x, float z, float rx, float rz, float h, uint32_t key, i
             goto ready;
         }
     }
-    massif_form(blocks + i, (Massif){x, z, world_height(x, z), rx, rz, h, key, style});
+    massif_form(blocks + i, (Massif){x, z, world_height(bed_x, z), rx, rz, h, key, style});
+    if (x != bed_x) {
+        /* On a falling shoulder the 1.5 m terrain triangles cut below
+         * the analytical crest. Extend only the buried foot, scaling the
+         * allowance with the local drop. The riding lip stays in place. */
+        Shape *s = blocks + i;
+        float fall = 0;
+        for (int j = 0; j < 8; ++j)
+            fall = fmaxf(fall, s->m.base - s->p[j].y);
+        float burial = fminf(2.4f, .50f * fall);
+        for (int j = 0; j < 8; ++j)
+            s->p[j].y -= burial;
+    }
 ready:
     if (d < 80 * 80) close_ids[nearby++] = i;
     detail[i] = d < 52 * 52 ? 0 : d < 112 * 112 ? 1 : 2;
+}
+static void stone(float x, float z, float rx, float rz, float h, uint32_t key, int style) {
+    seated_stone(x, z, rx, rz, h, key, style, x);
 }
 
 static void marble(Precinct p) {
@@ -88,15 +104,22 @@ static void marble(Precinct p) {
                 float run = fmaxf(0, dir * (world_gate_line(p, v - 4) - x));
                 float base = x + dir * (5.55f + curb + run);
                 if (i == 0 && dir > 0) continue;
-                stone(base + dir * r, p.z + v, r, 5 + (q >> 4 & 3), 6 + (q >> 6 & 7), k, 1);
+                stone(base + dir * r, p.z + v, r, 6 + (q >> 4 & 3), 6 + (q >> 6 & 7), k, 1);
                 if ((i + side) % 3 != 0)
-                    stone(base + dir * (r + 9), p.z + v - 4, 10, 8 + (q >> 12 & 3), 11 + (q >> 9 & 7),
+                    stone(base + dir * (r + 10), p.z + v - 4, 11, 10 + (q >> 12 & 3), 14 + (q >> 9 & 15),
                           step(&k), 1);
                 // Broken toe of the wall, separated from the main joint.
                 stone(base + dir * .6f, p.z + v - 2, 2.4f + (q >> 8 & 3) * .26f, 3.9f,
                       1.6f + (q >> 3 & 7) * .56f, step(&k), 1);
             }
-            if (i >= 4 && i <= 7) stone(x - s * 8.5f, p.z + v, 4.25f, 6, 6 + (k >> 29), k, 1);
+            if (i >= 4 && i <= 7) {
+                /* The two lines curve together. Trim both ends of the
+                 * divider to leave room for the outer front wheel on
+                 * either line, even at the broadest buried corner. */
+                float run = fmaxf(fabsf(world_gate_line(p, v - 6) - x),
+                                  fabsf(world_gate_line(p, v + 6) - x));
+                stone(x - s * 8.5f, p.z + v, fminf(4.25f, 4.9f - run), 6, 6 + (k >> 29), k, 1);
+            }
             float edge = (i % 2 ? -1 : 1);
             // Off-camber traversable sheets, one shoulder under the axle.
             step(&k);
@@ -154,10 +177,104 @@ static void garden_walls(int line, int district) {
                     if (fabsf(nearest_trail(a, b + j).x - a) < 14) clear = false;
                 if (!clear) continue;
             }
-            stone(a, b, across ? 6 : r, across ? r : 6, 5 + (q >> 6 & 7), k, style);
-            stone(x + dx * (gap + 1) + 3 * dz, z + dz * (gap + 1) + 3 * dx, 3.7f, 3.7f,
-                  2 + (q >> 12 & 3), step(&k), style);
+            stone(a, b, across ? 6 : r, across ? r : 6, 7 + (q >> 6 & 15), k, style);
+            stone(x + dx * (gap + 1) + 3 * dz, z + dz * (gap + 1) + 3 * dx, across ? 5 : 3.7f,
+                  across ? 3.7f : 5, 1.7f + (q >> 12 & 3), step(&k), style);
         }
+    }
+}
+
+/* A broken tongue of bedrock on the inside of a bend. Fit the whole
+ * group between the two roads before placing either end. The outlying
+ * slab overlaps the tower so its lower rim is visible from the lane. */
+static void roadside(int cell) {
+    uint32_t k = seed ^ (uint32_t)cell * 0xdcb34b29u;
+    float z = cell * 390.f + 95 + step(&k) % 149;
+    if (fabsf(z - last_z) > 285 || fabsf(z - world_ford_z(z)) < 38) return;
+    float east = world_trail(z).x, west = world_pass(z).x;
+    if (east - west < 100) return;
+    for (int i = -21; i <= 21; i += 3) {
+        west = fmaxf(west, world_pass(z + i).x);
+        east = fminf(east, world_trail(z + i).x);
+    }
+    if (east - west < 95) return;
+    for (int dir = -1; dir <= 1; dir += 2) {
+        uint32_t key = step(&k);
+        unsigned q = key >> 8;
+        float x = (dir > 0 ? west : east) + dir * (13.f + (q & 3));
+        if (fabsf(last_x - x) > 305 || world_reserved(x + 12 * dir, z)) continue;
+        /* Leave the hanging ice lake free for crossing and drifting. */
+        if (dir > 0 && biome_world() == BIOME_FROST && fabsf(remainderf(z - 1508, 3600)) < 288)
+            continue;
+        float sign = q & 8 ? -1 : 1;
+        stone(x + dir * 15, z, 11, 12, 14 + (q >> 4 & 15), key, 1);
+        stone(x + dir * 7, z + sign * 10, 7, 9, 7 + (q >> 8 & 7), step(&key), 0);
+        stone(x + dir * 19, z - sign * 12, 12, 9, 10 + (q >> 11 & 15), step(&key), 1);
+        stone(x + dir * 4, z - sign * 5, 5, 8, 2 + (q >> 15 & 3), step(&key), 0);
+    }
+}
+
+/* Fractures along the two upper traverses. Build outwards from the
+ * drivable edge using the worst bend over the whole block footprint.
+ * The inner face can tower over the lane, the downhill one drops into
+ * smaller scattered steps, with clear sight lines between clusters. */
+static void buttress(int cell, bool outer) {
+    uint32_t key = seed ^ (uint32_t)cell * 0x2c1b3c6du ^ (outer ? 0x3e21ffu : 0x8dd633u);
+    unsigned q = step(&key) >> 6;
+    float z = cell * 60.f + 14 + (q & 31);
+    float phase = fabsf(remainderf(z - 1508, 3600));
+    if (phase > (outer ? 625 : 965) || (phase > 190 && phase < 602)) return;
+    float x = outer ? world_spur(z).x : world_pass(z).x;
+    if (range2(x, z) > 240 * 240) return;
+    float side = ((q >> 6) & 3) == 0 ? 1 : -1;
+    if (!outer && phase < 300 && biome_world() == BIOME_FROST) side = -1;
+    float offset = 0;
+    for (int j = -11; j <= 11; j += 2) {
+        float u = (outer ? world_spur(z + j) : world_pass(z + j)).x;
+        offset = fmaxf(offset, side * (u - x));
+    }
+    float flank = x + side * offset;
+    float reach = flank + side * 10.6f;
+    if (world_reserved(reach, z) || fabsf(world_trail(z).x - reach) < 32 ||
+        fabsf((outer ? world_pass(z) : world_spur(z)).x - reach) < 34) return;
+    float h = side < 0 ? 8 + (q >> 9 & 15) : 1.4f + .23f * (q >> 13 & 7);
+    seated_stone(reach, z, 6.2f, 8.7f, h, key, 1, x);
+    seated_stone(flank + side * 5.6f, z - 6, 3.3f, 4.5f, .65f + .22f * (q >> 17 & 7),
+                 step(&key), 0, (outer ? world_spur(z - 6) : world_pass(z - 6)).x);
+    if (side < 0)
+        stone(reach - 8, z + 6, 9, 9, h * .82f, step(&key), (q >> 18) & 1);
+}
+
+/* Leave a clear tyre line over the rim. Each joint starts with a low
+ * inclined sheet, then breaks into larger blocks away from the line.
+ * On the knife edge the outer wall has dropped away into the basin. */
+static void rim_fingers(int basin) {
+    float base = RIM_START + RIM_REPEAT * basin;
+    uint32_t k = seed ^ (uint32_t)basin * 0x37b3a037u;
+    for (int i = 0; i < 12; ++i) {
+        uint32_t key = step(&k);
+        unsigned q = key >> 8;
+        float v = 174 + 42 * i + (q & 15), z = base + v;
+        if (fabsf(z - last_z) > 278 || fabsf(z - world_ford_z(z)) < 28) continue;
+        float side = (i ^ (q >> 4)) & 1 ? 1 : -1;
+        float x = world_rim_x(z);
+        if (fabsf(x - last_x) > 300 || x - world_trail(z).x < 23) continue;
+        /* Bed the top against the ridge itself. The foot still probes
+         * the actual slope, which may fall 20 m under the far corner. */
+        float front = 0, back = 0;
+        for (int j = -8; j <= 8; j += 2) {
+            float bend = side * (world_rim_x(z + j) - x);
+            if (j <= 2) front = fmaxf(front, bend);
+            if (j >= -2) back = fmaxf(back, bend);
+        }
+        seated_stone(x + side * (3.9f + front), z - 3, 2.3f, 4.6f, .46f + (q >> 5 & 7) * .065f,
+                     key, 0, world_rim_x(z - 3));
+        seated_stone(x + side * (5.7f + back), z + 2, 2.8f, 4, 1.25f + (q >> 8 & 7) * .27f,
+                     step(&key), 1, world_rim_x(z + 2));
+        if (fabsf(v - 390) < 76) continue;
+        float a = x + side * (10 + fmaxf(front, back));
+        if (world_reserved(a, z) || a - world_trail(z).x < 17) continue;
+        stone(a, z, 5.5f, 8, 7 + (q >> 12 & 7), step(&key), 1);
     }
 }
 
@@ -344,6 +461,18 @@ void formations_update(float x, float z) {
                 stone(x0, z0, r, 4 + (q >> 11 & 3), 2 + (q >> 13 & 15), k, i % 3 ? 0 : 2);
         }
     }
+    if (biome_world() >= 0) {
+        int road = (int)floorf(z / 390);
+        for (int i = road - 1; i <= road + 1; ++i)
+            roadside(i);
+        int basin = (int)roundf((z - RIM_START - 410) / RIM_REPEAT);
+        rim_fingers(basin);
+        int cut = (int)floorf(z / 60);
+        for (int i = cut - 4; i <= cut + 4; ++i) {
+            buttress(i, false);
+            buttress(i, true);
+        }
+    }
     for (int lod = 0; lod < 3; lod++)
         for (int i = 0; i < count; ++i)
             if (detail[i] == lod) n = massif_mesh(blocks + i, mesh, n, CAP, lod);
@@ -406,7 +535,8 @@ float formations_lift(float x, float z, float ground, float fx, float fz, float 
 bool formations_wall(float x, float z, float y, float fx, float fz) {
     for (int i = 0; i < nearby; i++) {
         const Shape *s = blocks + close_ids[i];
-        if (s->m.h < 1.6f || fabsf(x - s->m.x) > s->m.rx + 2.3f || fabsf(z - s->m.z) > s->m.rz + 2.3f)
+        if ((s->m.h < 1.6f && s->m.base <= y) || fabsf(x - s->m.x) > s->m.rx + 2.3f ||
+            fabsf(z - s->m.z) > s->m.rz + 2.3f)
             continue;
         for (int a = -1; a <= 1; a += 2)
             for (int b = -1; b <= 1; b += 2)

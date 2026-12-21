@@ -16,6 +16,7 @@ typedef struct {
 typedef struct {
     Massif m;
     MassPoint p[29]; /* foot, shoulder, crown, centre */
+    bool terrace;
 } Shape;
 
 /* Two fractures split the opposing shoulders. Both narrow to a point
@@ -33,7 +34,27 @@ static const uint8_t massif_faces[][3] = {
     MS_LOW(4,5), MS_LOW(5,6), MS_LOW(6,7), MS_LOW(7,0),
     MS_LOW(0,2), MS_LOW(2,3), MS_LOW(3,5), MS_LOW(5,6), MS_LOW(6,0)
 };
+/* Reinvest the fracture vertices in a walkable lower bed and a recessed
+ * upper bed. Two broken corners widen the shelf where it meets the wall.
+ * Same triangle budgets as the granite and the same buried foot. */
+#define MS_BED(i,j,a,b) {8+i,8+j,16+b}, {8+i,16+b,16+a}
+#define MS_RIM(i,k,j,a,b) {i,k,a}, {k,j,b}, {k,b,a}
+#define MS_TOP(i,j) {16+i,16+j,22+i}, {16+j,22+j,22+i}, {22+i,22+j,28}
+#define MS_BENCH(i,k,j,a,b) MS_RIM(i,k,j,8+i,8+j), {8+i,8+j,22+b}, {8+i,22+b,22+a}, {22+a,22+b,28}
+static const uint8_t terrace_faces[][3] = {
+    MS_SIDE(0,1), MS_SIDE(1,2), MS_SIDE(2,3), MS_SIDE(3,4),
+    MS_SIDE(4,5), MS_SIDE(5,6), MS_SIDE(6,7), MS_SIDE(7,0),
+    MS_RIM(8,9,10,16,17), MS_BED(2,3,1,2), MS_BED(3,4,2,3),
+    MS_RIM(12,13,14,19,20), MS_BED(6,7,4,5), MS_BED(7,0,5,0),
+    MS_TOP(0,1), MS_TOP(1,2), MS_TOP(2,3), MS_TOP(3,4), MS_TOP(4,5), MS_TOP(5,0),
+    MS_BENCH(0,1,2,0,1), MS_BENCH(2,3,4,1,3), MS_BENCH(4,5,6,3,4), MS_BENCH(6,7,0,4,0),
+    MS_LOW(0,2), MS_LOW(2,3), MS_LOW(3,5), MS_LOW(5,6), MS_LOW(6,0)
+};
 // clang-format on
+#undef MS_BENCH
+#undef MS_TOP
+#undef MS_RIM
+#undef MS_BED
 #undef MS_LOW
 #undef MS_SPLIT
 #undef MS_FACE
@@ -45,31 +66,56 @@ static inline void massif_form(Shape *s, Massif m) {
     MassPoint *p = s->p;
     p[28] = (MassPoint){m.x, m.base + m.h, m.z};
     uint32_t k = m.key * 2654435761u;
-    float turn = ((int)(k & 31) - 15) * .029f;
-    float span = .999f / (1 + fabsf(turn));
-    float tx = ((int)((k >> 5) & 15) - 7) * .024f;
-    float tz = ((int)((k >> 9) & 15) - 7) * .024f;
-    float wear = m.style == 0 ? .24f : m.style == 1 ? .34f : .42f;
+    int climate = biome_world();
+    bool bedded = climate == BIOME_REDROCK || (climate < 0 && m.style);
+    bool ice = climate == BIOME_FROST;
     bool low = m.h * 4 < m.rx + m.rz;
+    /* Sedimentary joints share a strike. A few rounded fins survive
+     * between the benches. Granite sheds curved sheets that end in one
+     * steep face. In ice the long, abraded shoulder faces up-valley. */
+    bool fin = bedded && !low && (m.key & 12) == 4;
+    s->terrace = !low && !fin && ((bedded && (m.key & 3)) || (m.key & 3) == 2 || (ice && (m.key & 1)));
+    float course = .23f + .025f * ((m.key >> 16) & 15);
+    float turn = ((int)(k & 31) - 15) * (bedded ? .012f : .023f);
+    float span = .999f / (1 + fabsf(turn));
+    float pitch = low ? .020f : bedded ? .005f : .012f;
+    float tx = ((int)((k >> 5) & 15) - 7) * pitch;
+    float tz = ((int)((k >> 9) & 15) - 7) * pitch;
+    float wear = bedded && !fin ? .47f : ice ? .36f : .22f;
     float sink = (m.h < 1.5f ? .10f : .47f) + .08f * m.h;
-    float tilt = m.h < 2 ? .16f * (m.rx + m.rz) : .35f * m.h;
+    float tilt = low ? .16f * (m.rx + m.rz) : m.h * (bedded ? .083f : .17f);
     for (int i = 0; i < 8; i++) {
         int j = (i + (m.key >> 13)) & 7;
         k = k * 1664525u + 1013904223u;
-        float cut = wear + (k >> 28) * .029f;
+        float cut = wear + (k >> 28) * .027f;
         float u = (j == 0 || j > 4 ? -1 : 1) * (j & 2 ? 1 : cut);
         float v = (j < 3 || j == 7 ? -1 : 1) * (j & 2 ? cut : 1);
         float dx = m.rx * span * (u + turn * v), dz = m.rz * span * (v - turn * u);
         float x = m.x + dx, z = m.z + dz;
         float bed = fminf(m.base + tilt, world_height(x, z));
         p[i] = (MassPoint){x, bed - sink, z};
-        /* Low plates have a long entry ramp. Vary the bevel width,
-         * bedding angle and the bite taken out of each corner separately. */
+        /* The shoulder and crown stay on the same ray as the foot.
+         * Inset them monotonically so the collision surface remains
+         * single-valued even at a deeply chipped corner. */
         float lean = (u * tx + v * tz) * m.h + fmaxf(-tilt, bed - m.base);
-        float b = (low ? .57f : .78f) + ((k >> 24) & 15) * .010f;
-        float c = b * ((low ? .48f : .62f) + ((k >> 20) & 15) * .016f);
-        float rim = (low ? .42f : .61f) + ((k >> 16) & 15) * .014f;
-        float cap = .88f + ((k >> 12) & 15) * .008f;
+        float lee = ice ? .5f - .5f * v : .5f + (m.key & 1 ? .5f : -.5f) * u;
+        if (s->terrace) {
+            float outer = .82f + .010f * ((k >> 24) & 15);
+            float y = m.base + m.h * (course + .003f * ((k >> 16) & 15));
+            p[8 + i] = (MassPoint){m.x + outer * dx, y + outer * lean, m.z + outer * dz};
+            if (i == 1 || i == 5) continue;
+            int j = i - (i > 1) - (i > 5);
+            float inset = .695f - .18f * lee + .007f * ((k >> 20) & 15);
+            float r = inset - .075f - .008f * ((k >> 12) & 15);
+            p[16 + j] = (MassPoint){m.x + inset * dx, y + inset * lean + .052f * m.h, m.z + inset * dz};
+            p[22 + j] = (MassPoint){m.x + r * dx, m.base + r * lean + .96f * m.h, m.z + r * dz};
+            continue;
+        }
+        float round = bedded ? (fin ? .85f : .16f) : lee;
+        float b = (low ? .55f : .895f - .19f * round) + ((k >> 24) & 15) * .005f;
+        float c = b * ((low ? .57f : .86f - .34f * round) + ((k >> 20) & 15) * .006f);
+        float rim = (low ? .49f : .855f - .20f * round) + ((k >> 16) & 15) * .005f;
+        float cap = .953f - .045f * round + ((k >> 12) & 15) * .003f;
         p[8 + i] = (MassPoint){m.x + b * dx, m.base + b * lean + rim * m.h, m.z + b * dz};
         p[18 + i] = (MassPoint){m.x + c * dx, m.base + c * lean + cap * m.h, m.z + c * dz};
     }
@@ -91,13 +137,18 @@ static inline void massif_form(Shape *s, Massif m) {
         a->y -= drop;
         b->y -= drop;
     }
+    if (s->terrace) return;
     for (int i = 0; i < 2; i++) {
         MassPoint a = p[8 + 4 * i], b = p[9 + 4 * i];
-        float t = .13f + .013f * ((k >> (5 * i)) & 7);
-        float dx = .88f * (a.x + t * (b.x - a.x) - m.x), dz = .88f * (a.z + t * (b.z - a.z) - m.z);
+        float t = .22f + .033f * ((k >> (5 * i)) & 7);
+        float reach = i ? .78f : .91f;
+        float dx = reach * (a.x + t * (b.x - a.x) - m.x);
+        float dz = reach * (a.z + t * (b.z - a.z) - m.z);
         float h = a.y + t * (b.y - a.y);
-        p[16 + i] = (MassPoint){m.x + dx, h - .11f * m.h, m.z + dz};
-        p[26 + i] = (MassPoint){m.x + .69f * dx, p[18 + 4 * i].y - .096f * m.h, m.z + .69f * dz};
+        float width = low ? .62f : bedded ? .84f : .72f;
+        float y = p[18 + 4 * i].y + t * (p[19 + 4 * i].y - p[18 + 4 * i].y);
+        p[16 + i] = (MassPoint){m.x + dx, h - .13f * m.h, m.z + dz};
+        p[26 + i] = (MassPoint){m.x + width * dx, y - .064f * m.h, m.z + width * dz};
     }
 }
 
@@ -108,33 +159,62 @@ static inline int massif_mesh(const Shape *s, Vtx *v, int n, int cap, int lod) {
     int first = lod == 0 ? 0 : lod == 1 ? 48 : 72;
     int end = lod == 0 ? 48 : lod == 1 ? 72 : 87;
     if (cap - n < 3 * (end - first)) return n;
-    static const float tint[][3] = {{.545f, .58f, .64f},
-                                    {.76f, .425f, .243f},
-                                    {.73f, .666f, .54f},
-                                    {.46f, .59f, .74f},
-                                    {.88f, .94f, 1}};
+    /* Sky fill, direct light and freshly exposed upper bed. Separate
+     * snow from the blue ice along the shoulder, including at a distance. */
+    static const float tint[][9] = {
+        {.21f, .24f, .33f, .73f, .67f, .56f, .84f, .80f, .71f},
+        {.38f, .13f, .16f, .93f, .44f, .24f, 1.f, .65f, .42f},
+        {.32f, .27f, .29f, .86f, .74f, .56f, .96f, .88f, .73f},
+        {.10f, .22f, .40f, .51f, .76f, .87f, .98f, .98f, 1.f}};
     int climate = biome_world();
     const float *stone = tint[climate == BIOME_REDROCK ? 1
                               : climate == BIOME_FROST ? 3
                               : climate == BIOME_PINE  ? 0
                                                        : s->m.style];
-    float grain = .86f + .014f * ((s->m.key >> 23) & 15);
+    bool frost = climate == BIOME_FROST;
+    float grain = .86f + .009f * ((s->m.key >> 23) & 15);
+    /* Blend the light at shared corners, retaining part of the plane
+     * normal so chipped faces still read at 400 x 240. Bake once per
+     * stream refresh. The contact shell and vertex count stay fixed. */
+    float sun[48], soft[29] = {0};
+    uint8_t weight[29] = {0};
+    const uint8_t (*faces)[3] = s->terrace ? terrace_faces : massif_faces;
     for (int i = first; i < end; i++) {
-        const uint8_t *ids = massif_faces[i];
+        const uint8_t *ids = faces[i];
         MassPoint a = s->p[ids[0]], u = massif_delta(s->p[ids[1]], a), w = massif_delta(s->p[ids[2]], a);
         float x = u.z * w.y - u.y * w.z, y = u.x * w.z - u.z * w.x, z = u.y * w.x - u.x * w.y;
-        float dot = .57f * x + .78f * y - .28f * z;
-        float sun = dot > 0 ? dot / sqrtf(x * x + y * y + z * z) : 0;
-        float light = grain * (.55f + .58f * sun);
+        float dot = .49f * x + .71f * y - .26f * z;
+        float f = .22f + dot / sqrtf(x * x + y * y + z * z + 1e-14f);
+        sun[i - first] = f = f < 0 ? 0 : f > 1 ? 1 : f;
+        for (int j = 0; j < 3; j++) {
+            soft[ids[j]] += f;
+            weight[ids[j]]++;
+        }
+    }
+    for (int i = 0; i < 29; ++i)
+        if (weight[i]) soft[i] *= .64f / weight[i];
+    for (int i = first; i < end; i++) {
+        const uint8_t *ids = faces[i];
+        bool ledge = s->terrace && !lod && i >= 16 && i < 30;
+        bool cover = s->terrace ? (ledge || ids[0] >= 22 || (lod == 2 && ids[0] >= 8)) : ids[0] >= 8;
         for (int j = 0; j < 3; j++) {
             int id = ids[j];
             MassPoint p = s->p[id];
-            bool split = id == 16 || id == 17 || id == 26 || id == 27;
-            float occlusion = id < 8 ? .39f : split ? .61f : id < 18 ? .94f : 1.07f;
-            float f = light * occlusion;
-            float sky = (1 - occlusion) * .068f;
-            const float *rgb = climate == BIOME_FROST && id >= 18 ? tint[4] : stone;
-            v[n++] = (Vtx){p.x, p.y, p.z, rgb[0] * f, rgb[1] * f + .38f * sky, rgb[2] * f + sky, 1};
+            bool split = !s->terrace && (id == 16 || id == 17 || id == 26 || id == 27);
+            float light = .36f * sun[i - first] + soft[id];
+            float f = grain * (id < 8 ? .45f : split ? .63f : cover ? 1 : .93f);
+            if (s->terrace && id >= 16 && id < 22) f *= ledge ? .8f : .58f;
+            const float *lit = stone + (cover ? 6 : 3);
+            const float *shade = stone;
+            if (cover && frost) {
+                static const float snow[] = {.39f, .61f, .86f};
+                shade = snow;
+                f = (id < 18 ? .84f : .985f) * (split ? .86f : 1);
+                if (ledge) f = id < 16 ? .99f : .76f;
+            }
+            v[n++] = (Vtx){p.x, p.y, p.z, f * (shade[0] + light * (lit[0] - shade[0])),
+                           f * (shade[1] + light * (lit[1] - shade[1])),
+                           f * (shade[2] + light * (lit[2] - shade[2])), 1};
         }
     }
     return n;
@@ -220,8 +300,9 @@ static inline float massif_hub(const Shape *shape, float x, float z, float fx, f
         outside[i] = (t < -radius ? 1 : t > radius ? 2 : 0) | (q < -width ? 4 : q > width ? 8 : 0);
     }
     float best = miss;
+    const uint8_t (*faces)[3] = shape->terrace ? terrace_faces : massif_faces;
     for (int i = 0; i < 48; i++) {
-        const uint8_t *ids = massif_faces[i];
+        const uint8_t *ids = faces[i];
         if (outside[ids[0]] & outside[ids[1]] & outside[ids[2]]) continue;
         MassPoint a = p[ids[0]], b = p[ids[1]], d = p[ids[2]];
         MassPoint u = massif_delta(b, a), v = massif_delta(d, a);

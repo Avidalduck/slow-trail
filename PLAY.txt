@@ -1,4 +1,4 @@
-SLOW TRAIL   /   THREE WORLDS 8.0
+SLOW TRAIL   /   HIGH COUNTRY 9.0
 New Nintendo 3DS, New Nintendo 3DS XL and New Nintendo 2DS XL
 
 INSTALL OR UPDATE
@@ -6,8 +6,8 @@ Back up /3ds/slowtrail/ on your SD card before updating. Extract the ZIP
 and merge its 3ds folder into the card root. Check that this file exists.
     /3ds/slow-trail/slow-trail.3dsx
 Open Slow Trail in the Homebrew Launcher. For local play, install
-8.0 on every system. The host shares both world type and seed.
-If you installed from the master QR, scan it again to download updates.
+9.0 on every system. The host shares both world type and seed.
+The 9.0 QR always installs this version. Use a new QR for a new release.
 Restarting the game only opens the copy already on the SD card.
 
 CHOOSE A WORLD
@@ -121,6 +121,13 @@ Follow the pale road past the cabin. Look left for the first ford and
 cross between the orange posts. In deep water the truck floats. Steer
 and use A or reverse to paddle slowly toward a shallow bank.
 
+For the new climb, tap Home in your world. Stay on the pale road past
+the first ford. About 300 m from camp turn LEFT at the turquoise fork
+on the map. Press Down for low. Select toggles crawl, then hold A.
+Follow the high crest to rejoin the road 800 m farther up the map.
+Look for Osprey Rim in Pine, Needleback in Redrock and Cornice in Frost.
+Approach each seam at a slight angle to get one front tyre up first.
+
 Take the gold fork on the right to climb above the trees. A faint track
 branches right again, up to 116 m above the pass. Look for rust-colored
 dashes nearby on the map. The routes meet again beyond the saddle.
@@ -166,7 +173,7 @@ Your local tracks are temporary and do not alter the next crossing.
 Wide rock slabs sit off the main trails. Crawl over them in low.
 
 LOCAL WIRELESS
-1. Enable local wireless. Install version 8.0 on every system.
+1. Enable local wireless. Install version 9.0 on every system.
 2. One driver presses Start then Y to host. Up to three others press
    Start then R to join. You can also tap Local, then Host or Join.
    Join tries the first compatible open room. Retry if needed.

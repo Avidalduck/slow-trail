@@ -6,7 +6,7 @@ An off-road game for New Nintendo 3DS, New Nintendo 3DS XL and New Nintendo 2DS 
 
 Back up `/3ds/slowtrail/` on the SD card before updating. Extract `Slow-Trail.zip` and merge its `3ds` folder into the card root. Open `/3ds/slow-trail/slow-trail.3dsx` through the Homebrew Launcher. [PLAY.txt](PLAY.txt) includes the full control list, rescue instructions and save locations.
 
-**Updating to Three Worlds 8.0** — Install the new 3DSX on every handheld. Look for **Three Worlds / 8.0** at startup. Saved seeds, photos and progress stay in place. Expect new terrain around your old location. Back up the entire save directory before upgrading or downgrading.
+**Updating to High Country 9.0** — Install the new 3DSX on every handheld. Look for **High Country / 9.0** at startup. Saved seeds, photos and progress stay in place. Expect new terrain around your old location. Back up the entire save directory before upgrading or downgrading.
 
 ### Choose a world
 
@@ -29,6 +29,14 @@ The world type shapes relief, tree cover, ground colour, grip, weather and the p
 | Pine Valley | Lodgepole and ponderosa stands, aspen valleys, wildflower meadows, river and granite ridges. Look for timber mills, the mine and the fire lookout. | Follow the river crossing to the meadow. Back off the throttle on wet rock and keep momentum in deep mud. |
 | Redrock Canyon | Slot canyons, dune country, cactus scrub, painted mesas, sand flats and a palm oasis. Find the cliff pueblo, sun beacon and marble courts. | Start in low and follow the arch through the V. Head to the high viaduct for water. The old riverbed is sand. |
 | Frost Ridge | Snowfields, fir stands, rime ridges, blue river ice and high lakes. Find polar stations, steel spans and the wind turbine. | From a fresh start drive about 60 m along the pass, then turn left onto the high lake. Brake before turning. A slide carries momentum across the ice. |
+
+### Take the turquoise fork
+
+Tap **Home** in any world, then follow the pale road past the first ford. About 300 m from camp, take the **left fork** marked in turquoise on the map. The gold fork on the right leads to the older high pass. Press **D-pad Down** for low range. For a slow approach, tap **Select** to engage crawl and hold **A**.
+
+The new route climbs above the valley and rejoins the road 800 m farther along the map. On **Osprey Rim** in Pine Valley, look down between granite buttresses to see the river. On **Needleback** in Redrock Canyon, turn onto the sandstone fin before the track narrows. On **Cornice** in Frost Ridge, aim for exposed stone between snow lips. Keep both front wheels on the crest. A slight angle lets the tyres climb a rock step one at a time.
+
+Each new stretch changes the bends, height and rock breaks. You can drive it in either direction. If you roll, release the pedals and press **X** to get upright on the ridge.
 
 ### Driving controls
 
@@ -109,7 +117,7 @@ Wildlife has a size-dependent contact volume. Speed relative to the truck contro
 
 ### Local wireless for two to four
 
-Install **8.0 on every console** and enable local wireless. Guests use the host’s terrain type and seed. Earlier builds cannot join this room. Each system needs a copy of the game.
+Install **9.0 on every console** and enable local wireless. Guests use the host’s terrain type and seed. Earlier builds cannot join this room. Each system needs a copy of the game.
 
 1. On one system press **Start then Y** to host as P1. Each of the other systems presses **Start then R** to join. Join scans once for the first compatible open room. Retry if the scan misses it. Start with one host nearby.
 2. Check the player count in the top strip of the dashboard. Match the truck paint to the numbered map markers. P1 is orange, P2 blue, P3 green and P4 purple. A driver keeps their number if someone else leaves. The host sets the clock and can rest at a cabin with B held and a tap of A.
@@ -157,7 +165,7 @@ python3 tests/test_package.py
 python3 tools/package.py
 ```
 
-The last step produces `build/Slow-Trail.zip`. The package tests check the linked image, section bounds, icon, deterministic ZIP bytes and rejection of damaged builds. The project budgets are 512 KiB for the image and 256 KiB for the ZIP. They are conservative release targets. Change them in `tools/package.py` if the distribution format changes.
+The last step produces `build/Slow-Trail.zip`. The package tests check the linked image, section bounds, icon, deterministic ZIP bytes and rejection of damaged builds. The project budgets are 512 KiB for the image and 288 KiB for the ZIP. The 9.0 ZIP allowance includes the new terrain code and updated guide. The executable size limit is unchanged.
 
 For host-only work use a native C11 compiler with POSIX threads and GNU Make. The gameplay, streaming, terrain, protocol and save tests have no SDK dependency. The additional mock UDS test uses the real SDK headers when DEVKITPRO is set. After `make test`, run `build-tests/normal/test_uds --long` for 150 simulated minutes with packet loss, mixed frame rates and two sequence wraps. The sanitizer target needs GCC or Clang with AddressSanitizer and UndefinedBehaviorSanitizer. Run on Linux. Windows users can run these checks under WSL.
 
@@ -173,14 +181,14 @@ docker run --rm --platform linux/amd64 -v "$PWD:/work" -w /work \
 
 ### Terrain and suspension
 
-- Each 1.2 km band has a seeded courtyard. Every third band adds a viaduct and split rock climb, with a longer approach in high districts. The lake bed remains continuous below the raised deck. A saved layer bit shares the drag flag byte in the existing 296-byte record. A legacy save inside a new wall or column recovers on the nearest trail.
+- Each 1.2 km band has a seeded courtyard. Every third band adds a viaduct and split rock climb, with a longer approach in high districts. The lake bed remains continuous below the raised deck. A saved layer bit shares the drag flag byte in the existing 296-byte record. If a changed slope, wall or column obstructs the saved position, loading first tries to place the truck within 5 m. The nearest trail is the fallback.
 - The large blocks span terrain tiles. Wheels contact the same fractured faces as the near mesh, independent of the displayed level of detail. Three resolutions use 48, 24 or 15 triangles per block. One shared batch has a hard limit of 24,000 vertices (672,000 bytes of linear memory). Scenery and solid rock have priority over small plants. This keeps texture stages out of the world shader.
 - World-specific gorges recur every 2.4 km. The seeded stream bed, fins, tiers, ramps and V slot use the same terrain sampler that supports the tyres. The three crate sites are retained. Older saves in a reshaped slope may need X recovery.
 - Near boulders have sheared, tilted faces and a broken rim. Each wheel tests its tread against nearby blocks. Very small scree and grass are decorative. Build 5.1 restores the position and colour shader from the pre-trail release. Sandstone bands are coloured when the terrain streams in. The map background can fall back to a plain surface if its allocation fails.
 - Mud drag responds to wheel loading, slip, moisture, tyre choice and how deep the wheel has dug. The visual tracks and clods belong to the local truck. They fade or expire without modifying the permanent terrain or another truck’s traction.
 - The map keeps 2,048 sparse 320 m tiles per seed, about 291 KB of working memory. It retires the least recently visited tiles when full. A visit clears about 80 m of fog and feathers to 130 m. Site proximity uses a finer threshold on the same grid. Driving with a host on a different seed uses a temporary guest map.
 
-- A seed drives the valley, three road profiles, cliffs, surface materials, river and crossings. Distances are in metres. Positive Z is forward at spawn. Positive X appears on the left in the chase camera. The fork pattern repeats every 3.6 km with changing terrain. Streaming continues without an authored edge. Floating-point precision eventually limits very long journeys.
+- A seed drives the valley, three road profiles, cliffs, surface materials, river and crossings. Distances are in metres. Positive Z is forward at spawn. Positive X appears on the left in the chase camera. The main pass pattern repeats every 3.6 km. The rim branches repeat every 1,280 m, independently of the older passes and the gorge cycle. The seed varies the climb and the scenery between junctions. Streaming continues without an authored edge. Floating-point precision eventually limits very long journeys.
 - The steepest mountain faces cost wheel torque. Use low range and aim across the slope, avoiding excessive side lean. Projecting ridges and larger alpine boulders leave fewer straight climbs. Shallow water reduces grip. In deep water the truck floats and can paddle slowly towards shore or take a tow.
 - Four independent springs resolve weight transfer, bump stops, compression and rebound in steps of at most 1/60 s. Each tire samples the rock faces across a 42 or 47 cm rolling radius and 33 cm tread. A skid plate supports the chassis between the wheels. The truck carries momentum off ledges and can tumble, land facing backwards or overturn. Contact remains approximate, especially on tall rocks at speed.
 - The four-wheel-drive model assigns drive force to each contact using suspension load, surface grip and engine demand. AUTO uses clutch preload and limited torque bias. Locking the rear or both axles ties rotation on each locked pair, with a steering penalty on firm ground. The slip and torque outputs are gameplay estimates. A high-centred truck may need another approach even with both axles locked.
@@ -188,7 +196,7 @@ docker run --rm --platform linux/amd64 -v "$PWD:/work" -w /work \
 
 ### Rendering, wildlife and sound
 
-- Seven nested grids hold at most 252 tiles on New hardware. The finest mesh has 1.5 m spacing. The renderer shifts the origin near the driver, keeps parent tiles until children arrive, reduces distant detail and culls outside the view. Fog reaches 1.8 km. The older-system fallback uses six layers and 900 m fog. Stereo is off. The top view is 400 × 240 and the dashboard is 320 × 240.
+- Seven nested grids hold at most 252 tiles on New hardware. The finest mesh has 1.5 m spacing. The renderer shifts the origin near the driver. It switches four child tiles together, checks neighbouring groups near the edge of each grid and stitches fine edges to the adjacent coarse mesh. It keeps nearby detail when the outer grid falls behind. Terrain shading, including slope, sky exposure and canopy shade, is calculated as tiles arrive. Fog reaches 1.8 km. The older-system fallback uses six layers and 900 m fog. Stereo is off. The top view is 400 × 240 and the dashboard is 320 × 240.
 - A full day/night cycle takes 900 seconds of active driving. The host's clock stops in menus and Camera. Each driver's headlights follow body pitch and roll and illuminate mesh vertices out to 42 m before fog. All four drivers can light the same ground. Overlapping beams use the strongest contribution at each vertex to preserve surface colour. There are no cast shadows.
 - The guide starts with 15 silhouettes and one secret. Browse with L/R, the D-pad or a tap. ZR enlarges the model and ZL shrinks it. Each discovery reveals a colour model, rarity, field note, count and best distance. Wildlife reacts locally even while framing a shot. The four rarity tiers startle at 3, 6, 10 and 17 m at walking pace or slower. At 13 m/s and above the radii reach 7, 12, 19 and 26 m. The legendary species occupies one of 10,000 eligible placement rolls. Reloading a chunk reuses the seed.
 - The camera zooms from 1× to 4×. Recognition covers 1.6–30 m at 1× and reaches 46 m with zoom. The lower screen counts visible animals within the lens and range. Rocks, trees, terrain, buildings, other animals and any of the other trucks can block a shot. Each saved frame credits each qualifying species once, using the nearest individual. The shutter closes briefly and the review highlights new entries in gold.
@@ -217,6 +225,7 @@ Contact and towing stop when a sample is more than 250 ms old. A truck disappear
 | `test_expedition_drive` | Continuous supply run, rescue, gear fitting, hold and storm climb from spawn with regular controls |
 | `test_weather`, `test_landmarks` | Full weather cycles at multiple elevations, lighting, coverage, mesh bounds and landmark access |
 | `test_achievements` | Twelve common goals, nine exclusive goals, old logbooks, 200 finish combinations per truck and beam geometry |
+| `test_rim` | 120 seeded surveys across positive and negative map coordinates, two-way stock climbs, and 48 wet and dry hill starts |
 | `test_biomes` | Climate boundaries, regional landmarks, mesh budgets, weather and lake driving |
 | `test_tumble` | All species, high-speed crossings, glancing misses, reverse impacts, recovery and alpine spawns |
 | `test_photoworker` | Four-player relay during blocked storage, frame ownership, guide updates, failures and retries |
@@ -245,7 +254,7 @@ Contact and towing stop when a sample is more than 250 ms old. A truck disappear
 
 ## Handheld acceptance run
 
-1. Back up the SD save directories. Launch 8.0 from Homebrew on New 3DS and New 2DS XL with fresh and existing saves. On a fresh card create all three worlds, drive, take a photo and use Start then L between them. Relaunch, check the three positions and open the separate albums and checkpoints. Verify an earlier drive resumes in Pine Valley. Use Start then Select to check the session peak, longest stage, slowest autosave, GPU time, command buffer usage, triangles, tiles and free linear memory. Compare solo to a full room in the same spot.
+1. Back up the SD save directories. Launch 9.0 from Homebrew on New 3DS and New 2DS XL with fresh and existing saves. On a fresh card create all three worlds, drive, take a photo and use Start then L between them. Relaunch, check the three positions and open the separate albums and checkpoints. Verify an earlier drive resumes in Pine Valley. Use Start then Select to check the session peak, longest stage, slowest autosave, GPU time, command buffer usage, triangles, tiles and free linear memory. Compare solo to a full room in the same spot.
 2. Try Join without a host. Host one room and add guests one at a time until all show 4/4. Compare markers, truck colours, shared sky and landmarks. Have P1 rest at a cabin while P4 browses photos. Compare clocks after closing the roll. Confirm the clock stops while P1 pauses. Watch each truck steer, reverse, crawl over a rock and toggle lights.
 3. Try a push, a glancing impact and two rescues simultaneously, including a guest pulling a guest. Compete for one target. Brake, pause, reset and tap Meet during separate pulls. Verify releases. Choose different trucks with Meet, then send everyone to Home at once. Check there are four distinct parking spots. In Redrock Canyon, roll a truck near the arch and tap Reset. Press X together by Red Steps. Verify all four trucks remain in the canyon, separated and upright. Save and resume there.
 4. Separate by more than 125 m. Check the map, horn and Meet. Disconnect P2 mid-tow. Check that P3 and P4 can still play. Rejoin, check for stale cables or badges, then close the host. Verify each solo save. Save a guest checkpoint, leave, load it and check settings and field guide after restarting.
@@ -257,6 +266,8 @@ Contact and towing stop when a sample is more than 250 ms old. A truck disappear
 
 ## Technical references
 
+- [Glacial troughs and hanging valleys](https://www.nps.gov/articles/ushapedvalleysfjordshangingvalleys.htm) informed the steep walls and the drop below the high ice lake.
+- [Funselektor on mountain driving](https://news.xbox.com/en-us/2026/01/23/the-wilderness-of-over-the-hill-on-xbox-series-xs/) informed the contrast between the forgiving valley road and optional technical lines. Slow Trail uses its own seeded route geometry and artwork.
 - [devkitPro UDS example](https://github.com/devkitPro/3ds-examples/tree/master/network/uds) and [libctru interface](https://github.com/devkitPro/libctru/blob/master/libctru/include/3ds/services/uds.h)
 - [citro3d render queue](https://github.com/devkitPro/citro3d/blob/master/source/renderqueue.c) and [citro2d state setup](https://github.com/devkitPro/citro2d/blob/master/source/base.c)
 - [Nested terrain grids in GPU Gems 2](https://developer.nvidia.com/gpugems/gpugems2/part-i-geometric-complexity/chapter-2-terrain-rendering-using-gpu-based-geometry). Slow Trail generates its meshes on the CPU.

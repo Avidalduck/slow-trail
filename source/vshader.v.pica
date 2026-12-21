@@ -44,6 +44,10 @@
 	mul r3.x, r3.x, r6.y
 	max r3.x, zeros, r3.x
 	min r3.x, ones, r3.x
+	; Curved aerial perspective. Zero on the gallery and sky passes.
+	add r3.y, ones, -r3.x
+	mul r3.y, r6.z, r3.y
+	mad r3.x, r3.x, r3.y, r3.x
 
 	; Light the existing surface colours before fog. Only vertices in the
 	; forward range need the elliptical beam and distance falloff.

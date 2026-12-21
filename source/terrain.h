@@ -32,6 +32,14 @@ TrailPoint world_trail(float z);
 TrailPoint world_pass(float z);
 /* A faint outer shoulder route, sharing the high road at the forks. */
 TrailPoint world_spur(float z);
+/* A second, technical way around the lake on the east side of the
+ * valley. Metres from the opening fork, in either travel direction. */
+#define RIM_START 300.f
+#define RIM_SPAN 800.f
+#define RIM_REPEAT 1280.f
+float world_rim_x(float z);
+bool world_spring_bank(float x, float z);
+const char *world_rim_name(void);
 TrailPoint nearest_trail(float x, float z);
 WorldSample world_sample(float x, float z);
 float world_height(float x, float z);
