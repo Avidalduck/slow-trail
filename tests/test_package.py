@@ -1,5 +1,6 @@
 """Run against the actual linked game and exercise failure cases."""
 from pathlib import Path
+import struct
 import sys
 import unittest
 from tempfile import TemporaryDirectory
@@ -12,6 +13,20 @@ import package
 class ImageTests(unittest.TestCase):
     image = (root / "slow-trail.3dsx").read_bytes()
     icon = (root / "slow-trail.smdh").read_bytes()
+
+    def test_world_shader(self):
+        # Inspect the linked launch shader, not just the assembler source.
+        # Texture coordinate outputs require testing on both handhelds
+        # before changing this layout. Emulation accepted the previous one.
+        shader = (root / "build/vshader.shbin").read_bytes()
+        self.assertIn(shader, self.image)
+        self.assertEqual(shader[:4], b"DVLB")
+        dvle, = struct.unpack_from("<I", shader, 8)
+        self.assertEqual(shader[dvle:dvle + 4], b"DVLE")
+        offset, count = struct.unpack_from("<II", shader, dvle + 40)
+        outputs = [struct.unpack_from("<HHB", shader, dvle + offset + 8 * i)
+                   for i in range(count)]
+        self.assertEqual(outputs, [(0, 0, 15), (2, 1, 15)])  # position, RGBA
 
     def test_roundtrip(self):
         with TemporaryDirectory() as d:

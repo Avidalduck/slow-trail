@@ -16,7 +16,7 @@ bool chart_init(void) {
     return true;
 }
 void chart_free(void) {
-    C3D_TexDelete(&paper);
+    if (paper.data) C3D_TexDelete(&paper);
 }
 static float xat(float x) {
     return mx - (x - eye.x) * scale;
@@ -154,15 +154,19 @@ void chart_draw(AtlasView view, bool big, const Bearing *b) {
     int w = big ? 120 : 92, h = 72;
     float pixels = half_w * 2 / w;
     scale = pixels / view.stride;
-    if (atlas_update(paper.data, eye)) C3D_TexFlush(&paper);
-    /* Restrict coordinates to a single repeat plus the visible width
-     * to keep the PICA's 24-bit floats precise in distant districts. */
-    float u = (-eye.x / view.stride - w * .5f) / ATLAS_SIZE,
-          v = (eye.z / view.stride + h * .5f) / ATLAS_SIZE;
-    u -= floorf(u);
-    v -= floorf(v - 1);
-    Tex3DS_SubTexture box = {w, h, u, v, u + w / (float)ATLAS_SIZE, v - h / (float)ATLAS_SIZE};
-    C2D_DrawImageAt((C2D_Image){&paper, &box}, mx - half_w, my - half_h, .12f, NULL, pixels, pixels);
+    if (paper.data) {
+        if (atlas_update(paper.data, eye)) C3D_TexFlush(&paper);
+        /* Restrict coordinates to a single repeat plus the visible width
+         * to keep the PICA's 24-bit floats precise in distant districts. */
+        float u = (-eye.x / view.stride - w * .5f) / ATLAS_SIZE,
+              v = (eye.z / view.stride + h * .5f) / ATLAS_SIZE;
+        u -= floorf(u);
+        v -= floorf(v - 1);
+        Tex3DS_SubTexture box = {w, h, u, v, u + w / (float)ATLAS_SIZE, v - h / (float)ATLAS_SIZE};
+        C2D_DrawImageAt((C2D_Image){&paper, &box}, mx - half_w, my - half_h, .12f, NULL, pixels, pixels);
+    } else {
+        C2D_DrawRectSolid(mx - half_w, my - half_h, .12f, half_w * 2, half_h * 2, HAZE);
+    }
     roads();
     features(b);
     for (int i = 0; i < b->points; i++) {

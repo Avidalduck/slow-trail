@@ -13,12 +13,6 @@
 .alias zeros myconst.xxxx
 .alias ones myconst.yyyy
 
-.out gritUV texcoord0
-.out bedUV texcoord1
-; World origin shifts by 1024 m, always a whole number of periods.
-.constf grain(0.125, 0.03125, 0.125, 0.0)
-.constf along(0.03125, 0.0, 0.03125, 0.0)
-.constf dip(0.0009765625, 0.0625, -0.001953125, 0.0)
 .out outpos position
 .out outclr color
 
@@ -88,11 +82,7 @@
 	add r4, fogColor, -r5
 	mad r4, r3.xxxx, r4, r5
 	mov outclr.xyz, r4
-	mov outclr.w, inclr.wwww
-	mul r9.xy, grain.xz, r0.xz
-	mad gritUV.xy, r0.yy, grain.yy, r9.xy
-	dp3 bedUV.x, along, r0
-	dp3 bedUV.y, dip, r0
+	mov outclr.w, ones
 
 	end
 .end

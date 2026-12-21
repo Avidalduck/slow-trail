@@ -29,7 +29,6 @@
 #include "ui.h"
 #include "board.h"
 #include "weather.h"
-#include "strata.h"
 #include "ruts.h"
 #include "chart.h"
 #include "survey.h"
@@ -729,6 +728,8 @@ static void sky_and_tint(float *sr, float *sg, float *sb, float *tr, float *tg, 
 static void bind_shader(void) {
     C3D_AttrInfo *attr;
     int i;
+    // The 3D pass uses only vertex colour. Drop the previous 2D map/font.
+    C3D_TexBind(0, NULL);
     C3D_BindProgram(&program);
     attr = C3D_GetAttrInfo();
     AttrInfo_Init(attr);
@@ -1494,9 +1495,7 @@ static void render(float dt) {
         C3D_FVUnifSet(GPU_VERTEX_SHADER, u_tint, tr, tg, tb, 1);
         C3D_FVUnifSet(GPU_VERTEX_SHADER, u_fog_range, 18, 1.f / (far_plane - 18), 0, 0);
         headlights(ox, oz, tg);
-        surface_detail(true);
         world_draw(cam_x, cam_z, sinf(heading), cosf(heading), far_plane, anim_t, submit);
-        surface_detail(false);
         Vtx *truck = models + SKY_CAP;
         Vtx *scenery = truck + 3 * MODEL_CAP;
         Vtx *tracks = scenery + SITE_CAP + WEATHER_CAP;
@@ -1794,6 +1793,23 @@ static bool update(float dt) {
                  (car.winching || link_state.towing || (trip.input & ACTION_PULL)) && !paused);
     return true;
 }
+/* Present both screens before SD reads and the initial terrain build.
+ * A stage label also identifies how far startup got on real hardware. */
+static void loading(const char *stage) {
+    if (!C3D_FrameBegin(C3D_FRAME_SYNCDRAW)) return;
+    C2D_Prepare();
+    C2D_TextBufClear(text_buf);
+    C2D_TargetClear(target_top, INK);
+    C2D_SceneBegin(target_top);
+    C2D_DrawTriangle(150, 96, GOLD, 184, 49, GOLD, 220, 96, GOLD, .44f);
+    C2D_DrawTriangle(186, 96, PAPER, 217, 61, PAPER, 251, 96, PAPER, .45f);
+    label(0, 110, 400, .95f, PAPER, "SLOW TRAIL", true);
+    label(0, 149, 400, .48f, GOLD, "ROCK TRAILS   /   5.1", true);
+    C2D_TargetClear(target_bot, PAPER);
+    C2D_SceneBegin(target_bot);
+    label(0, 103, 320, .56f, INK, stage, true);
+    C3D_FrameEnd(0);
+}
 int main(void) {
     gfxInitDefault();
     if (!C3D_Init(C3D_DEFAULT_CMDBUF_SIZE * 2) || !C2D_Init(C2D_DEFAULT_MAX_OBJECTS))
@@ -1805,9 +1821,8 @@ int main(void) {
     APT_CheckNew3DS(&new_hw);
     if (new_hw) osSetSpeedupEnable(true);
     scene_init();
-    if (!chart_init()) svcBreak(USERBREAK_PANIC);
-    pigment(&grit, false);
-    pigment(&beds, true);
+    loading("Opening logbook...");
+    if (!chart_init()) toast_set("Map background unavailable.");
     if (guide_load(GUIDE_PATH, &guide)) {
         for (int i = 0; i < ANIMAL_KINDS; i++)
             if (guide.entry[i].photos) {
@@ -1817,6 +1832,7 @@ int main(void) {
     }
     book_load(BOOK_PATH, &book);
     bool resume = save_load(SAVE_PATH, &solo);
+    loading("Building terrain...");
     trip_resume(&trip, &book, resume ? solo.seed : 71);
     if (resume)
         restore(&solo);
@@ -1830,6 +1846,7 @@ int main(void) {
     if (!parts_load(PARTS_PATH, &saved_parts)) toast_set("Check the SD card. Upgrade read failed.");
     car.parts = saved_parts;
     weather = weather_at(time_of_day, car.y, world_seed());
+    loading("Starting the drive...");
     sound_start();
     if (!active_trip(&trip.state) && toast_t <= 0)
         toast_set("A gas   B brake    Tap Map + for rock trails");
@@ -1867,8 +1884,6 @@ int main(void) {
     album_close();
     world_free();
     chart_free();
-    C3D_TexDelete(&grit);
-    C3D_TexDelete(&beds);
     linearFree(models);
     C3D_FrameEnd(0);
     C2D_TextBufDelete(text_buf);

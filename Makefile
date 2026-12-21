@@ -18,7 +18,7 @@ APP_ICON := $(TOPDIR)/art/icon.png
 include $(DEVKITARM)/3ds_rules
 
 APP_TITLE		:=	Slow Trail
-APP_DESCRIPTION	:=	Alpine trails and two-player local drives
+APP_DESCRIPTION	:=	Rock Trails 5.1 - two-player local drives
 APP_AUTHOR		:=	Slow Trail
 
 TARGET		:=	slow-trail

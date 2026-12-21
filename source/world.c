@@ -486,7 +486,14 @@ static Point sample(float x, float z, int level) {
         Color sand = {.96f, .67f, .425f};
         Color wall = {.84f, .36f, .20f};
         float clay = sat((a.rock - .25f) * 1.65f);
-        c = mix(c, mix(sand, wall, clay), red);
+        // Bake the dipping sandstone layers into streamed vertex colours.
+        // No texture units or additional shader outputs in the world pass.
+        static const float layers[12] = {.80f, .94f,  1,    .98f, 1.11f, 1,
+                                         .95f, 1.04f, .90f, .86f, 1.08f, 1};
+        float bed = a.height * .60f + x * .009375f - z * .01875f;
+        int band = (int)floorf(bed) % 12;
+        if (band < 0) band += 12;
+        c = mix(c, mix(sand, shade(wall, layers[band]), clay), red);
     }
     float bog = world_bog(x, z);
     if (bog > 0) c = mix(c, (Color){.31f, .215f, .145f}, bog * .90f);
@@ -514,7 +521,7 @@ static int triangle(int n, Point a, Point b, Point c, float dx, float dz, float 
         Color tint = p[i].c;
         if (stone > 0) tint = mix(tint, (Color){.42f, .42f, .44f}, stone);
         Color t = shade(tint, light);
-        n = mesh_vert(scratch, n, SCRATCH_MAX, p[i].x, p[i].y, p[i].z, t.r, t.g, t.b, 1 - p[i].bedding);
+        n = mesh_vert(scratch, n, SCRATCH_MAX, p[i].x, p[i].y, p[i].z, t.r, t.g, t.b, 1);
     }
     return n;
 }
