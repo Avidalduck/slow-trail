@@ -18,7 +18,7 @@ APP_ICON := $(TOPDIR)/art/icon.png
 include $(DEVKITARM)/3ds_rules
 
 APP_TITLE		:=	Slow Trail
-APP_DESCRIPTION	:=	Marble Pass 7.1 - four-player convoy
+APP_DESCRIPTION	:=	Marble Pass 7.2 - four-player convoy
 APP_AUTHOR		:=	Slow Trail
 
 TARGET		:=	slow-trail
@@ -111,9 +111,9 @@ else
 $(OUTPUT).3dsx	:	$(OUTPUT).elf $(_3DSXDEPS)
 
 $(OFILES_SOURCES) : $(HFILES)
-# Keep the driving physics and terrain samplers at -O2. Compact meshes, UI and SD I/O
-# leave space for the procedural material and map code in the install ZIP.
-world.o formation.o naos.o model.o landmarks.o main.o board.o chart.o atlas.o autosave.o survey.o ruts.o save.o album.o photos.o net.o net_protocol.o trip.o convoy.o rally.o sound.o : CFLAGS += -Os
+# Keep driving physics and terrain at -O2. Compact the UI and meshes
+# so all three worlds share a single install under 256 KiB.
+profiles.o title.o world.o formation.o naos.o model.o landmarks.o main.o board.o chart.o atlas.o autosave.o survey.o ruts.o save.o album.o photos.o net.o net_protocol.o trip.o convoy.o rally.o sound.o : CFLAGS += -Os
 
 $(OUTPUT).elf	:	$(OFILES)
 

@@ -13,6 +13,7 @@ typedef struct {
     uint32_t species;
 } Picture;
 typedef struct {
+    const char *directory;
     PhotoList list;
     PhotoRead read;
     Picture page[PHOTO_PAGE];
@@ -33,15 +34,16 @@ static int thumb_y(int i) {
 bool album_active(void) {
     return roll != NULL;
 }
-bool album_open(int latest) {
+bool album_open(const char *directory, int latest) {
     if (roll) return true;
     roll = calloc(1, sizeof *roll);
     if (!roll) return false;
+    roll->directory = directory;
     roll->latest = latest;
     roll->zoom = 1;
     roll->loading = -1;
     roll->entering = hidKeysHeld();
-    photo_list_start(&roll->list, PHOTO_DIR);
+    photo_list_start(&roll->list, directory);
     return true;
 }
 void album_close(void) {
@@ -90,7 +92,7 @@ static void stream_page(void) {
             C3D_TexSetWrap(&pic->tex, GPU_CLAMP_TO_EDGE, GPU_CLAMP_TO_EDGE);
         }
         char path[64];
-        snprintf(path, sizeof path, PHOTO_DIR "/pic%02d.bmp", roll->list.id[roll->start + i]);
+        snprintf(path, sizeof path, "%s/pic%02d.bmp", roll->directory, roll->list.id[roll->start + i]);
         if (!photo_begin(&roll->read, path)) {
             pic->state = DAMAGED;
             return;

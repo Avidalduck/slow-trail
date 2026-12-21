@@ -71,7 +71,12 @@ static inline float unit(float t) {
 static inline float ease(float t) {
     return t * t * (3 - 2 * t);
 }
-static inline float fade(float t) {
+/* Keep one copy of this curve on ARM. Expanding it at every call site
+ * costs several KiB even after compression. */
+#ifdef __3DS__
+__attribute__((noinline))
+#endif
+static float fade(float t) {
     return ease(unit(t));
 }
 static inline float rate(float t) {

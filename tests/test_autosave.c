@@ -56,7 +56,10 @@ u64 svcGetSystemTick(void) {
     static u64 now;
     return now += 2ull * SYSCLOCK_ARM11;
 }
-#define MAP SURVEY_PATH ".00000047"
+#define MAP SAVE_ROOT "/survey.00000047"
+#define SAVE_PATH SAVE_ROOT "/alpine.bin"
+#define PARTS_PATH SAVE_ROOT "/parts.bin"
+#define BOOK_PATH SAVE_ROOT "/logbook.bin"
 static SaveResult finish(void) {
     SaveResult r;
     assert(autosave_collect(true, &r));
@@ -75,9 +78,9 @@ int main(void) {
     SaveData first = snapshot(&truck, .25), next = first, got;
     Logbook book = {.sites = 1}, readback;
     SaveResult r;
-    assert(survey_open(SURVEY_PATH, 71) && survey_visit(2, 3));
+    assert(survey_open(world_files[0].survey, 71) && survey_visit(2, 3));
     assert(!pthread_mutex_lock(&gate));
-    assert(autosave_start(&next, &book, 1));
+    assert(autosave_start(&world_files[0], &next, &book, 1));
     book.sites |= 2;
     assert(!survey_open(NULL, 72) && !survey_save());
     for (int i = 1; i <= 180; ++i) {
@@ -86,7 +89,7 @@ int main(void) {
         survey_visit(truck.x, truck.z);
         next = snapshot(&truck, .4);
         assert(!autosave_collect(false, &r));
-        assert(!autosave_start(&next, &book, 3));
+        assert(!autosave_start(&world_files[0], &next, &book, 3));
     }
     assert(starts == 1 && access(SAVE_PATH, F_OK));
     assert(!pthread_mutex_unlock(&gate));
@@ -99,13 +102,13 @@ int main(void) {
 
     /* Block just the next map target. Keep the verified copy and retry
      * even if the truck stays still for the next autosave interval. */
-    assert(!mkdir(MAP ".bak", 0700) && autosave_start(&next, &book, 2));
+    assert(!mkdir(MAP ".bak", 0700) && autosave_start(&world_files[0], &next, &book, 2));
     r = finish();
     assert(r.map_failed && !r.drive_failed && !r.parts_failed && r.parts == 3);
     assert(!rmdir(MAP ".bak") && !access(MAP, F_OK));
-    assert(autosave_start(NULL, NULL, 0));
+    assert(autosave_start(&world_files[0], NULL, NULL, 0));
     clean(finish());
-    assert(!access(MAP ".bak", F_OK) && survey_open(SURVEY_PATH, 71));
+    assert(!access(MAP ".bak", F_OK) && survey_open(world_files[0].survey, 71));
     assert(survey_seen(2, 3) && survey_seen(2, 363));
     assert(book_load(BOOK_PATH, &readback) && readback.sites == 3);
     assert(save_load(SAVE_PATH, &got) && !memcmp(&got, &next, sizeof got));
@@ -113,18 +116,18 @@ int main(void) {
      * their solo truck, and an idle guest does no file I/O. */
     assert(survey_open(NULL, 72) && survey_visit(30000, -200));
     unsigned before = starts;
-    assert(autosave_start(NULL, NULL, 0));
+    assert(autosave_start(&world_files[0], NULL, NULL, 0));
     clean(finish());
     assert(before == starts);
     book.badges = 1;
-    assert(autosave_start(NULL, &book, 0));
+    assert(autosave_start(&world_files[0], NULL, &book, 0));
     clean(finish());
     assert(book_load(BOOK_PATH, &readback) && readback.badges == 1);
     assert(save_load(SAVE_PATH, &got) && !memcmp(&got, &next, sizeof got));
-    assert(survey_open(SURVEY_PATH, 71) && !survey_seen(30000, -200));
+    assert(survey_open(world_files[0].survey, 71) && !survey_seen(30000, -200));
     /* Nonblocking collection and a subsequent explicit save must leave
      * the latest position and the previous backup in the right order. */
-    assert(autosave_start(&first, NULL, 0));
+    assert(autosave_start(&world_files[0], &first, NULL, 0));
     while (!autosave_collect(false, &r))
         sched_yield();
     clean(r);
@@ -132,21 +135,45 @@ int main(void) {
     assert(save_load(SAVE_PATH, &got) && !memcmp(&got, &next, sizeof got));
     assert(save_load(SAVE_PATH ".bak", &got) && !memcmp(&got, &first, sizeof got));
     assert(!mkdir(SAVE_PATH ".tmp", 0700));
-    assert(autosave_start(&first, NULL, 0));
+    assert(autosave_start(&world_files[0], &first, NULL, 0));
     assert(finish().drive_failed && !rmdir(SAVE_PATH ".tmp"));
     assert(save_load(SAVE_PATH, &got) && !memcmp(&got, &next, sizeof got));
     /* No spare thread or stack. Preserve the save and flag the fallback. */
     refuse = true;
-    assert(autosave_start(&first, NULL, 0));
+    assert(autosave_start(&world_files[0], &first, NULL, 0));
     r = finish();
     clean(r);
     assert(r.foreground && save_load(SAVE_PATH, &got) && !memcmp(&got, &first, sizeof got));
-    assert(!unlink(MAP ".bak") && survey_open(SURVEY_PATH, 71));
+    assert(!unlink(MAP ".bak") && survey_open(world_files[0].survey, 71));
     assert(survey_seen(2, 3) && !survey_seen(2, 363));
+    /* Queue a second world with the same map seed. The worker must use the
+     * captured paths for every file, even across an attempted switch. */
+    refuse = false;
+    const WorldFiles *other = &world_files[1];
+    assert(survey_open(other->survey, 71) && survey_visit(400, 900));
+    assert(!pthread_mutex_lock(&gate));
+    book.badges = 2;
+    assert(autosave_start(other, &next, &book, PART_SNORKEL));
+    assert(!autosave_start(world_files, &first, &book, 1));
+    assert(!survey_open(world_files[0].survey, 71));
+    assert(!pthread_mutex_unlock(&gate));
+    clean(finish());
+    uint8_t bits;
+    assert(parts_load(other->parts, &bits) && bits == PART_SNORKEL);
+    assert(parts_load(PARTS_PATH, &bits) && bits == 3);
+    assert(save_load(other->drive, &got) && !memcmp(&got, &next, sizeof got));
+    assert(save_load(SAVE_PATH, &got) && !memcmp(&got, &first, sizeof got));
+    assert(book_load(other->book, &readback) && readback.badges == 2);
+    assert(book_load(BOOK_PATH, &readback) && readback.badges == 1);
+    assert(survey_open(other->survey, 71) && survey_seen(400, 900) && !survey_seen(2, 3));
+    assert(survey_open(world_files[0].survey, 71) && !survey_seen(400, 900));
+    assert(!unlink(other->parts) && !unlink(SAVE_ROOT "/world2/parts.bin.bak"));
+    assert(!unlink(other->book) && !unlink(other->drive));
+    assert(!unlink(SAVE_ROOT "/world2/survey.00000047") && !rmdir(other->dir));
     assert(!unlink(MAP) && !unlink(BOOK_PATH) && !unlink(BOOK_PATH ".bak"));
     assert(!unlink(SAVE_PATH) && !unlink(SAVE_PATH ".bak"));
     assert(!unlink(PARTS_PATH) && !unlink(PARTS_PATH ".bak"));
-    assert(!rmdir(SAVE_DIR) && !rmdir("sdmc:/3ds") && !rmdir("sdmc:"));
+    assert(!rmdir(SAVE_ROOT) && !rmdir("sdmc:/3ds") && !rmdir("sdmc:"));
     assert(!chdir("/") && !rmdir(temp));
     world_free();
     puts("Autosave: blocked writer, map retry, guest isolation, backups, fallback passed.");

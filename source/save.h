@@ -19,6 +19,9 @@ bool save_drag(const SaveData *s);
 bool save_lights(const SaveData *s);
 bool save_write(const char *path, const SaveData *data);
 bool save_load(const char *path, SaveData *out);
+/* Only a confirmed absence is a free slot. */
+typedef enum { SAVE_EMPTY, SAVE_READY, SAVE_RECOVERED, SAVE_BLOCKED } SaveStatus;
+SaveStatus save_inspect(const char *path, SaveData *out);
 
 /* Canyon fittings only accumulate. Load returns all recoverable bits even on
  * I/O trouble. No files is a clean first run. Save merges the SD copies back

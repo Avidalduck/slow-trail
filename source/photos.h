@@ -4,8 +4,6 @@
 #include <stdio.h>
 #include <dirent.h>
 
-#define PHOTO_DIR "sdmc:/3ds/slowtrail"
-
 enum {
     PHOTO_LIMIT = 9999,
     PHOTO_W = 400,

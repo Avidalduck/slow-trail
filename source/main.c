@@ -7,7 +7,6 @@
 #include <stdlib.h>
 #include <string.h>
 #include <math.h>
-#include <sys/stat.h>
 
 #include "world.h"
 #include "net.h"
@@ -36,7 +35,7 @@
 #include "ruts.h"
 #include "chart.h"
 #include "survey.h"
-#define GUIDE_PATH "sdmc:/3ds/slowtrail/guide.bin"
+#include "title.h"
 #define TRAIL_MAX 120
 #define MAP_X 6
 #define MAP_Y 29
@@ -50,6 +49,9 @@
 typedef struct {
     float x, z, dist;
 } CabinRow;
+static const WorldFiles *files;
+static uint32_t home_seed;
+static bool change_world;
 static Truck car;
 static uint8_t saved_parts;
 static bool parts_dirty;
@@ -175,24 +177,31 @@ static void collect_save(bool wait) {
     if (r.book_failed) toast_set("Logbook write failed. Check SD card.");
     if (r.parts_failed) toast_set("Upgrades still unsaved. Check the SD card.");
 }
+/* A checkpoint made on another host's map can be driven in solo play.
+ * Only its manual checkpoint may take that position. Keep the selected
+ * world's terrain and expedition intact across both kinds of visit. */
+static bool home_drive(void) {
+    return !guest && world_seed() == home_seed;
+}
 static void queue_save(void) {
     if (quit_warning || (autosave_t <= 20 && (retry_t > 0 || (!parts_dirty && !book_dirty)))) return;
     SaveData s;
-    if (!guest) {
+    bool home = home_drive();
+    if (home) {
         if (book_dirty) trip_store(&trip, &book, world_seed());
         s = snapshot(&car, time_of_day);
     }
-    if (!autosave_start(guest ? NULL : &s, book_dirty ? &book : NULL, parts_dirty ? saved_parts : 0))
+    if (!autosave_start(files, home ? &s : NULL, book_dirty ? &book : NULL,
+                        parts_dirty ? saved_parts : 0))
         return;
     autosave_t = 0;
     parts_dirty = book_dirty = false;
 }
 static bool save_book(void) {
     collect_save(true);
-    if (!guest) trip_store(&trip, &book, world_seed());
-    mkdir("sdmc:/3ds", 0777);
-    mkdir("sdmc:/3ds/slowtrail", 0777);
-    book_dirty = !book_save(BOOK_PATH, &book);
+    if (home_drive()) trip_store(&trip, &book, world_seed());
+    profile_mkdir(files);
+    book_dirty = !book_save(files->book, &book);
     if (book_dirty) toast_set("Logbook write failed. Check SD card.");
     return !book_dirty;
 }
@@ -351,7 +360,7 @@ static void reset_view(void) {
         atlas_seed = world_seed();
         guide_pin.line = -1;
         atlas_reset();
-        if (!survey_open(guest ? NULL : SURVEY_PATH, atlas_seed))
+        if (!survey_open(guest ? NULL : files->survey, atlas_seed))
             toast_set("Map read failed. Check the SD card.");
     }
     drive_modes = (DriveModes){0};
@@ -386,17 +395,15 @@ static void restore(const SaveData *s) {
     reset_view();
 }
 static bool save_parts(void) {
-    mkdir("sdmc:/3ds", 0777);
-    mkdir("sdmc:/3ds/slowtrail", 0777);
-    parts_dirty = !parts_save(PARTS_PATH, &saved_parts);
+    profile_mkdir(files);
+    parts_dirty = !parts_save(files->parts, &saved_parts);
     car.parts = saved_parts;
     return !parts_dirty;
 }
 static bool save_game(bool quitting) {
     collect_save(true);
     bool logged = !book_dirty || save_book();
-    mkdir("sdmc:/3ds", 0777);
-    mkdir("sdmc:/3ds/slowtrail", 0777);
+    profile_mkdir(files);
     /* Discovery and upgrades belong to this handheld. Save them even in
      * a convoy. A damaged map should not disable loading or joining. */
     if (!survey_save()) {
@@ -407,9 +414,9 @@ static bool save_game(bool quitting) {
         toast_set("Upgrades still unsaved. Check the SD card.");
         if (quitting) logged = false;
     }
-    if (guest) return logged;
+    if (!home_drive()) return logged;
     SaveData save = snapshot(&car, time_of_day);
-    if (save_write(SAVE_PATH, &save)) return logged;
+    if (save_write(files->drive, &save)) return logged;
     toast_set("SD save failed. Check free space.");
     return false;
 }
@@ -914,9 +921,8 @@ static int save_photo_bmp(u8 *fb, u16 fw, u16 fh) {
     portrait = (fw == 240 && fh >= 400);
     if (!portrait && !(fw >= 400 && fh == 240)) return 0;
 
-    mkdir("sdmc:/3ds", 0777);
-    mkdir("sdmc:/3ds/slowtrail", 0777);
-    n = photo_path(PHOTO_DIR, path, sizeof path);
+    profile_mkdir(files);
+    n = photo_path(files->dir, path, sizeof path);
     if (!n) return 0;
     file = fopen(path, "wb");
     if (!file) return 0;
@@ -950,7 +956,7 @@ static int save_photo_bmp(u8 *fb, u16 fw, u16 fh) {
     if (snap.count) {
         for (int k = 0; k < ANIMAL_KINDS; k++)
             if (snap.number[k] && !guide.entry[k].photos) new_entries |= 1u << k;
-        if (guide_record_frame(GUIDE_PATH, &guide, &snap)) {
+        if (guide_record_frame(files->guide, &guide, &snap)) {
             gallery_kind = snap.primary;
             snprintf(photo_msg, sizeof photo_msg, "pic%02d.bmp    %d species    %d new", n, snap.count,
                      __builtin_popcount(new_entries));
@@ -1034,19 +1040,17 @@ static void map_input(u32 down, float dt) {
     }
 }
 /* The two-column index always uses the same numbers, even before discovery. */
-enum { SLOT_COUNT = 3, CONFIRM_SAVE = 1, CONFIRM_LOAD = 2 };
-static const char *const slot_names[SLOT_COUNT] = {
-    "sdmc:/3ds/slowtrail/slot1.bin", "sdmc:/3ds/slowtrail/slot2.bin", "sdmc:/3ds/slowtrail/slot3.bin"};
-static SaveData slots[SLOT_COUNT];
-static Logbook saved_trips[SLOT_COUNT];
-static bool occupied[SLOT_COUNT], slots_open;
+enum { CONFIRM_SAVE = 1, CONFIRM_LOAD = 2 };
+static SaveData slots[CHECKPOINT_COUNT];
+static Logbook saved_trips[CHECKPOINT_COUNT];
+static bool occupied[CHECKPOINT_COUNT], slots_open;
 static int current_slot, confirmation;
 static void open_slots(void) {
     slots_open = true;
     confirmation = 0;
     toast_t = 0;
-    for (int i = 0; i < SLOT_COUNT; i++)
-        occupied[i] = checkpoint_load(slot_names[i], &slots[i], &saved_trips[i]);
+    for (int i = 0; i < CHECKPOINT_COUNT; i++)
+        occupied[i] = checkpoint_load(files->checkpoint[i], &slots[i], &saved_trips[i]);
 }
 static void slot_input(u32 down) {
     if ((down & (KEY_B | KEY_START)) || tap(239, 200, 75, 34)) {
@@ -1058,9 +1062,9 @@ static void slot_input(u32 down) {
         return;
     }
     int prev = current_slot;
-    if (down & KEY_DUP) current_slot = (current_slot + SLOT_COUNT - 1) % SLOT_COUNT;
-    if (down & KEY_DDOWN) current_slot = (current_slot + 1) % SLOT_COUNT;
-    for (int i = 0; i < SLOT_COUNT; i++)
+    if (down & KEY_DUP) current_slot = (current_slot + CHECKPOINT_COUNT - 1) % CHECKPOINT_COUNT;
+    if (down & KEY_DDOWN) current_slot = (current_slot + 1) % CHECKPOINT_COUNT;
+    for (int i = 0; i < CHECKPOINT_COUNT; i++)
         if (tap(7, 35 + i * 42, 306, 38)) current_slot = i;
     if (current_slot != prev) {
         confirmation = 0;
@@ -1077,12 +1081,11 @@ static void slot_input(u32 down) {
             return;
         }
         confirmation = 0;
-        mkdir("sdmc:/3ds", 0777);
-        mkdir("sdmc:/3ds/slowtrail", 0777);
+        profile_mkdir(files);
         SaveData s = snapshot(&car, time_of_day);
         Logbook checkpoint = {0};
         trip_store_slot(&trip, &checkpoint, s.seed, net_slot());
-        if (checkpoint_save(slot_names[i], &s, &checkpoint)) {
+        if (checkpoint_save(files->checkpoint[i], &s, &checkpoint)) {
             saved_trips[i] = checkpoint;
             occupied[i] = true;
             slots[i] = s;
@@ -1098,7 +1101,7 @@ static void slot_input(u32 down) {
         confirmation = 0;
         SaveData s;
         Logbook checkpoint;
-        if (!checkpoint_load(slot_names[i], &s, &checkpoint)) {
+        if (!checkpoint_load(files->checkpoint[i], &s, &checkpoint)) {
             toast_set("Could not read this checkpoint.");
             return;
         }
@@ -1111,7 +1114,7 @@ static void slot_input(u32 down) {
         slots_open = paused = false;
         autosave_t = 0;
         consumed_keys |= hidKeysHeld() & (KEY_A | KEY_B | KEY_Y);
-        toast_set("Checkpoint loaded.");
+        toast_set(home_drive() ? "Checkpoint loaded." : "Guest map. Save to a checkpoint.");
     }
 }
 static void slot_screen(void) {
@@ -1119,7 +1122,7 @@ static void slot_screen(void) {
     C2D_DrawRectSolid(0, 0, .12f, 320, 27, INK);
     draw_text(10, 4, .53f, PAPER, "CHECKPOINTS");
     label(165, 6, 148, .43f, GOLD, "Up / Down   Choose", true);
-    for (int i = 0; i < SLOT_COUNT; i++) {
+    for (int i = 0; i < CHECKPOINT_COUNT; i++) {
         const SaveData *s = &slots[i];
         int y = 35 + i * 42;
         C2D_DrawRectSolid(7, y, .17f, 306, 38, current_slot == i ? GOLD : HAZE);
@@ -1141,7 +1144,9 @@ static void slot_screen(void) {
     const char *hint = net_active() ? "Save here. Return to solo to load."
                                     : "Field guide discoveries carry across slots.";
     if (confirmation == CONFIRM_SAVE) hint = "Press A again to replace this slot.";
-    if (confirmation == CONFIRM_LOAD) hint = "Press X again to load this checkpoint.";
+    if (confirmation == CONFIRM_LOAD)
+        hint = slots[current_slot].seed == home_seed ? "Press X again to load this checkpoint."
+                                                     : "X again for guest map. Manual saves only.";
     label(8, 171, 304, .44f, RUST, toast_t > 0 ? toast : hint, true);
     button(6, 200, 111, 34, confirmation == CONFIRM_SAVE ? "A   Replace" : "A   Save", INK, GOLD);
     button(122, 200, 112, 34, confirmation == CONFIRM_LOAD ? "X   Confirm" : "X   Load",
@@ -1305,11 +1310,13 @@ static void dashboard(void) {
              net_active() ? net_status() : "Solo");
     label(126, 5, 191, .43f, GOLD, s, true);
     if (paused) {
-        draw_text(9, 30, .59f, INK, "Local play    /    1 to 4 drivers");
+        draw_text(9, 30, .55f, INK, "Local play   /   1 to 4 drivers");
+        if (!net_active()) button(218, 26, 94, 24, "L   Worlds", INK, GOLD);
         label(10, 52, 302, .43f, toast_t > 0 ? RUST : INK,
-              toast_t > 0    ? toast
-              : net_active() ? "Tap Meet when driving to regroup."
-                             : "Host here. Up to three other systems can join.",
+              toast_t > 0               ? toast
+              : !guest && !home_drive() ? "Guest map. Down for manual saves."
+              : net_active()            ? "Tap Meet when driving to regroup."
+                                        : "Host here. Up to three other systems can join.",
               false);
         if (net_active())
             button(8, 73, 304, 33, "Y    Leave convoy", RUST, PAPER);
@@ -1340,9 +1347,9 @@ static void dashboard(void) {
         button(224, 172, 88, 24, "Down   Saves", INK, GOLD);
         button(8, 200, 149, 34, "A   Resume", INK, PAPER);
         button(163, 200, 149, 34,
-               quit_warning ? "X    Quit anyway"
-               : guest      ? "X   Quit"
-                            : "X   Save & quit",
+               quit_warning    ? "X    Quit anyway"
+               : !home_drive() ? "X   Quit"
+                               : "X   Save & quit",
                RUST, PAPER);
         return;
     }
@@ -1894,7 +1901,7 @@ static void camera(void) {
 }
 static void open_album(void) {
     toast_t = shutter = review = 0;
-    if (!album_open(last_photo)) toast_set("Not enough memory to open photos.");
+    if (!album_open(files->dir, last_photo)) toast_set("Not enough memory to open photos.");
 }
 static bool update(float dt) {
     collect_save(false);
@@ -1961,6 +1968,12 @@ static bool update(float dt) {
         else if ((down & KEY_X) || tap(163, 200, 149, 34)) {
             if (quit_warning || save_game(true)) return false;
             quit_warning = true;
+        } else if (!net_active() && ((down & KEY_L) || tap(218, 26, 94, 24))) {
+            if (save_game(true)) {
+                change_world = true;
+                return false;
+            }
+            toast_set("Save failed. Staying in this world.");
         } else if (down & KEY_SELECT)
             diagnostics = !diagnostics;
         else if ((down & KEY_Y) || tap(8, 73, net_active() ? 304 : 149, 33))
@@ -2065,46 +2078,44 @@ static void loading(const char *stage) {
     C2D_DrawTriangle(150, 96, GOLD, 184, 49, GOLD, 220, 96, GOLD, .44f);
     C2D_DrawTriangle(186, 96, PAPER, 217, 61, PAPER, 251, 96, PAPER, .45f);
     label(0, 110, 400, .95f, PAPER, "SLOW TRAIL", true);
-    label(0, 149, 400, .48f, GOLD, "MARBLE PASS   /   7.1", true);
+    label(0, 149, 400, .48f, GOLD, "MARBLE PASS   /   7.2", true);
     C2D_TargetClear(target_bot, PAPER);
     C2D_SceneBegin(target_bot);
     label(0, 103, 320, .56f, INK, stage, true);
     C3D_FrameEnd(0);
 }
-int main(void) {
-    gfxInitDefault();
-    if (!C3D_Init(C3D_DEFAULT_CMDBUF_SIZE * 2) || !C2D_Init(C2D_DEFAULT_MAX_OBJECTS))
-        svcBreak(USERBREAK_PANIC);
-    target_top = C3D_RenderTargetCreate(240, 400, GPU_RB_RGBA8, GPU_RB_DEPTH24_STENCIL8);
-    target_bot = C2D_CreateScreenTarget(GFX_BOTTOM, GFX_LEFT);
-    if (!target_top || !target_bot) svcBreak(USERBREAK_PANIC);
-    C3D_RenderTargetSetOutput(target_top, GFX_TOP, GFX_LEFT, DISPLAY_TRANSFER_FLAGS);
-    APT_CheckNew3DS(&new_hw);
-    if (new_hw) osSetSpeedupEnable(true);
-    scene_init();
+/* The title is entered only after the save worker and previous frame have
+ * drained. Reopen all per-world data even if the same slot is picked. */
+static void play_world(int index, bool chart_available) {
+    files = &world_files[index];
+    home_seed = solo.seed;
+    change_world = guest = meet = paused = roster = gallery = diagnostics = false;
+    have_atlas = slots_open = quit_warning = rescue_latched = by_camp = false;
+    tracking = foreground_save = book_dirty = parts_dirty = false;
+    frame_ms = peak_frame = peak_save = autosave_t = toast_t = retry_t = anim_t = 0;
+    peak_stage = "-";
+    cam_dist = 8.05f;
+    last_photo = gallery_kind = saved_parts = current_slot = confirmation = 0;
+    guide = (Guide){0};
+    book = (Logbook){0};
+    board = (Board){.pin = -1};
+    if (!chart_available) toast_set("Map background unavailable.");
     loading("Opening logbook...");
-    if (!chart_init()) toast_set("Map background unavailable.");
-    if (guide_load(GUIDE_PATH, &guide)) {
+    if (guide_load(files->guide, &guide)) {
         for (int i = 0; i < ANIMAL_KINDS; i++)
             if (guide.entry[i].photos) {
                 gallery_kind = i;
                 break;
             }
     }
-    book_load(BOOK_PATH, &book);
-    bool resume = save_load(SAVE_PATH, &solo);
+    book_load(files->book, &book);
     loading("Building terrain...");
-    trip_resume(&trip, &book, resume ? solo.seed : 71);
-    if (resume)
-        restore(&solo);
-    else {
-        world_init(71, new_hw);
-        car.drag = true;
-        sync_kit();
-        park(&car, 0, 0, 0);
-        reset_view();
-    }
-    if (!parts_load(PARTS_PATH, &saved_parts)) toast_set("Check the SD card. Upgrade read failed.");
+    trip_resume(&trip, &book, solo.seed);
+    restore(&solo);
+    /* The button to create or resume also drives. Wait for a release. */
+    hidScanInput();
+    consumed_keys = hidKeysHeld() & (KEY_A | KEY_B | KEY_Y | KEY_L | KEY_R);
+    if (!parts_load(files->parts, &saved_parts)) toast_set("Check the SD card. Upgrade read failed.");
     car.parts = saved_parts;
     weather = weather_at(time_of_day, car.y, world_seed());
     loading("Starting the drive...");
@@ -2148,6 +2159,28 @@ int main(void) {
     C3D_FrameBegin(C3D_FRAME_SYNCDRAW);
     album_close();
     world_free();
+    C3D_FrameEnd(0);
+}
+int main(void) {
+    gfxInitDefault();
+    if (!C3D_Init(C3D_DEFAULT_CMDBUF_SIZE * 2) || !C2D_Init(C2D_DEFAULT_MAX_OBJECTS))
+        svcBreak(USERBREAK_PANIC);
+    target_top = C3D_RenderTargetCreate(240, 400, GPU_RB_RGBA8, GPU_RB_DEPTH24_STENCIL8);
+    target_bot = C2D_CreateScreenTarget(GFX_BOTTOM, GFX_LEFT);
+    if (!target_top || !target_bot) svcBreak(USERBREAK_PANIC);
+    C3D_RenderTargetSetOutput(target_top, GFX_TOP, GFX_LEFT, DISPLAY_TRANSFER_FLAGS);
+    APT_CheckNew3DS(&new_hw);
+    if (new_hw) osSetSpeedupEnable(true);
+    scene_init();
+    loading("Reading worlds...");
+    bool chart_available = chart_init();
+    int focus = 0;
+    do {
+        focus = choose_world(target_top, target_bot, text_buf, focus, new_hw, &solo);
+        if (focus < 0) break;
+        play_world(focus, chart_available);
+    } while (change_world);
+    C3D_FrameBegin(C3D_FRAME_SYNCDRAW);
     chart_free();
     linearFree(models);
     C3D_FrameEnd(0);

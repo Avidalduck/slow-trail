@@ -101,12 +101,16 @@ static bool valid_record(const Record *r, size_t size) {
     return size == sizeof(Guide) && r->guide.magic == GUIDE_MAGIC &&
            r->guide.checksum == digest(&r->guide, offsetof(Guide, checksum));
 }
-static bool read_one(const char *path, Record *out, size_t size) {
+static SaveStatus inspect_one(const char *path, Record *out, size_t size) {
+    errno = 0;
     FILE *file = fopen(path, "rb");
-    if (!file) return false;
+    if (!file) return errno == ENOENT ? SAVE_EMPTY : SAVE_BLOCKED;
     bool ok = fread(out, 1, size, file) == size && fgetc(file) == EOF && !ferror(file);
-    fclose(file);
-    return ok && valid_record(out, size);
+    if (fclose(file)) return SAVE_BLOCKED;
+    return ok && valid_record(out, size) ? SAVE_READY : SAVE_BLOCKED;
+}
+static bool read_one(const char *path, Record *out, size_t size) {
+    return inspect_one(path, out, size) == SAVE_READY;
 }
 static bool read_backup(const char *path, Record *out, size_t size) {
     char bak[192];
@@ -141,6 +145,27 @@ bool save_load(const char *path, SaveData *out) {
     if (!read_backup(path, &r, sizeof *out)) return false;
     *out = r.drive;
     return true;
+}
+SaveStatus save_inspect(const char *path, SaveData *out) {
+    if (!path || strlen(path) > 180) return SAVE_BLOCKED;
+    Record r;
+    SaveStatus primary = inspect_one(path, &r, sizeof *out);
+    if (primary == SAVE_READY) {
+        *out = r.drive;
+        return SAVE_READY;
+    }
+    char other[192];
+    snprintf(other, sizeof other, "%s.bak", path);
+    SaveStatus backup = inspect_one(other, &r, sizeof *out);
+    if (backup == SAVE_READY) {
+        *out = r.drive;
+        return SAVE_RECOVERED;
+    }
+    if (primary != SAVE_EMPTY || backup != SAVE_EMPTY) return SAVE_BLOCKED;
+    /* A stranded temporary file may be the sole copy after an interrupted
+     * first write. Never silently replace it with a different world. */
+    snprintf(other, sizeof other, "%s.tmp", path);
+    return inspect_one(other, &r, sizeof *out) == SAVE_EMPTY ? SAVE_EMPTY : SAVE_BLOCKED;
 }
 bool save_write(const char *path, const SaveData *data) {
     Record r = {.drive = *data};

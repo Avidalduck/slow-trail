@@ -6,7 +6,21 @@ An off-road homebrew game for New Nintendo 3DS, New Nintendo 3DS XL and New Nint
 
 Back up `/3ds/slowtrail/` on the SD card before updating. Extract `Slow-Trail.zip` and merge its `3ds` folder into the card root. Open `/3ds/slow-trail/slow-trail.3dsx` through the Homebrew Launcher. [PLAY.txt](PLAY.txt) includes the full control list, rescue instructions and save locations.
 
-**Updating to Marble Pass** — Reinstall the 3DSX on each handheld. Relaunching opens the copy on the SD card. Look for **Marble Pass / 7.1** on the loading screen. This build keeps the 5.1 startup change, using the earlier position-and-colour shader and rendering rock bands through vertex colours. If startup stalls, record the last label on the lower screen and whether the logo appeared. Keep your save folder intact.
+**Updating to Marble Pass** — Reinstall the 3DSX on each handheld. Relaunching opens the copy on the SD card. Look for **Marble Pass / 7.2** on the loading screen. This build keeps the 5.1 startup change, using the earlier position-and-colour shader and rendering rock bands through vertex colours. If startup stalls, record the last label on the lower screen and whether the logo appeared. Keep your save folder intact.
+
+### Choose a world
+
+On a fresh card all three rows are empty. Use Up/Down, L/R or tap a row to select it. Press **A** or tap the gold button to create or resume that world. **B** exits to Homebrew. Each new world gets a distinct seed and saves it before the drive begins. Returning shows distance and camp count. A damaged save offers recovery from a valid backup or a retry, keeping the original files in place.
+
+| World | New starting point | Save directory |
+| --- | --- | --- |
+| 01 Pine Valley | Valley road near Home | `/3ds/slowtrail/` |
+| 02 Redrock Canyon | Sandstone wash facing the arch, in low range | `/3ds/slowtrail/world2/` |
+| 03 Frost Ridge | Snowy pass above the valley | `/3ds/slowtrail/world3/` |
+
+**Existing players** resume their original drive in World 1, including their truck, photos, map and checkpoints. No files move. Each world has its own route geometry, garage, guide, album and three manual checkpoints. Tap Home to reach the valley from the other starts. In solo play **Start → L** saves and returns to the picker. If a write fails, you stay in the current world. Leave a convoy before switching.
+
+### Driving controls
 
 | Action | Controls |
 | --- | --- |
@@ -67,7 +81,7 @@ Each player sees their own SD card photos. Older captures show their filenames. 
 
 ### Local wireless for two to four
 
-Install **7.1** and enable local wireless. The terrain and radio protocol match 7.0, so you can update one system first. Versions before 7.0 cannot join. Each system runs its own copy. There is no Download Play mode.
+Install **7.2** and enable local wireless. The terrain and radio protocol match 7.0 and 7.1, so you can update one system first. Versions before 7.0 cannot join. Each system runs its own copy. There is no Download Play mode.
 
 1. On one system press **Start then Y** to host as P1. Each of the other systems presses **Start then R** to join. Join scans once for the first compatible open room. Retry if the scan misses it. Start with one host nearby.
 2. Check the player count in the top strip of the dashboard. Match the truck paint to the numbered map markers. P1 is orange, P2 blue, P3 green and P4 purple. A driver keeps their number if someone else leaves. The host sets the clock and can rest at a cabin with B held and a tap of A.
@@ -84,7 +98,7 @@ Press **Start**, then **Select** once to show the performance panel. Take a phot
 
 ### Saves and compatibility
 
-Version 7.1 hands the truck, exploration map, dirty logbook and new upgrades to one background writer. Driving continues while the card writes and verifies them. Discoveries made during a write go into the next snapshot. Switching worlds or choosing **Save & quit** waits for the writer. Explicit saves and photos can still take time. Use **Start then X** and wait for Homebrew before turning the system off.
+The game hands the truck, exploration map, dirty logbook and new upgrades to one background writer. Driving continues while the card writes and verifies them. Discoveries made during a write go into the next snapshot. Switching worlds or choosing **Save & quit** waits for the writer. Explicit saves and photos can still take time. Use **Start then X** and wait for Homebrew before turning the system off.
 
 The data directory is `/3ds/slowtrail/` without the hyphen. Existing Alpine autosaves and field guides load in this release. Older Alpine records default to drag brake on and headlights off. If terrain changes leave you stuck, press X while driving. The original valley build's `save.bin` stays separate.
 
@@ -95,12 +109,12 @@ The data directory is `/3ds/slowtrail/` without the hyphen. Existing Alpine auto
 | `logbook.bin` | Personal badges, sites visited, fitted truck and gear, plus the active solo or host expedition. |
 | `survey.XXXXXXXX` and its `.bak` | Alternating exploration maps for each world seed. Keep both copies. |
 | `parts.bin` and `parts.bin.bak` | Light bar, paint and snorkel. The loader also checks stranded `parts.bin.tmp` files from earlier builds. |
-| `guide.bin` | Species discoveries, photo counts and closest distances across all trips and slots. |
+| `guide.bin` | Species discoveries, counts and closest distances across checkpoints within this world. |
 | `pic01.bmp` through `pic9999.bmp` | 400 × 240 photos captured before the shutter overlay. |
 
 The viewer reads standard 24-bit BMPs saved by the game. New shots store `STP1` and a little-endian 32-bit species mask between the 54-byte header and the pixels. Existing 54-byte headers still work. The roll reads at most 32 rows per frame so local play can keep exchanging packets. A page uses up to 2.25 MiB of texture memory, released on close.
 
-In **Start → Saves**, choose a slot with Up/Down or a tap. Press A to save, repeating A to replace an occupied slot. Press X twice to load or B to cancel. Save the current trip in another slot first to keep it. Loading writes the old trip to the autosave, which normal driving will replace. The truck resumes parked with its position, heading, distance, terrain seed, camps, time, gear range, drag brake and lights. Earlier checkpoints load in free drive. Gear, badges and the field guide stay with the player. The game verifies temporary save records before rotating the previous valid copy to `.bak`. Loading checks the backup if the primary record fails validation.
+In **Start → Saves**, choose a slot with Up/Down or a tap. Press A to save, repeating A to replace an occupied slot. Press X twice to load or B to cancel. Save the current trip in another slot first to keep it. Loading writes the old trip to the autosave, which normal driving will replace. The truck resumes parked with its position, heading, distance, terrain seed, camps, time, gear range, drag brake and lights. Earlier checkpoints load in free drive. Gear, badges and the field guide stay with the selected world. A checkpoint from a different host seed opens as a guest map. Save its position to a manual checkpoint before leaving. Your original seed, truck position and expedition stay in the world's autosave. The game verifies temporary save records before rotating the previous valid copy to `.bak`. Loading checks the backup if the primary record fails validation.
 
 ## Building
 
@@ -185,6 +199,7 @@ Contact and towing stop when a sample is more than 250 ms old. A truck disappear
 | `test_game` | Streaming, mesh bounds, wildlife movement, silhouettes, multi-animal photos, zoom, cropping and occlusion |
 | `test_guide` | Batch discoveries, distance records, photo numbering, write failures, backups and the 15-minute clock |
 | `test_photos` | Directory scanning, gaps, previous and current BMP layouts, colour and orientation, page wrap, early close and damaged files |
+| `test_profiles` | Clean install, previous saves, backups, blocked media, all nine checkpoints, separate collections, seed collisions and 192 starts |
 | `test_autosave` | Delayed writer, overlapping requests, map changes and retry, guest isolation, ordered backups and thread fallback |
 | `test_save` | Corruption, old saves, settings, slot isolation, failed writes and backup recovery |
 | `test_sound` | Horn pitches, attack and decay, shutter timing and sample headroom |
@@ -194,7 +209,7 @@ Contact and towing stop when a sample is more than 250 ms old. A truck disappear
 
 ## Handheld acceptance run
 
-1. Back up the SD save directories. Launch 7.1 from Homebrew on New 3DS and New 2DS XL with fresh and existing saves. Check the loading labels, driving and return to Homebrew before testing wireless. Use Start then Select to check the session peak, longest stage, slowest autosave, GPU time, command buffer usage, triangles, tiles and free linear memory. Compare solo to a full room in the same spot.
+1. Back up the SD save directories. Launch 7.2 from Homebrew on New 3DS and New 2DS XL with fresh and existing saves. On a fresh card create all three worlds, drive, take a photo and use Start then L between them. Relaunch, check the three positions and open the separate albums and checkpoints. Verify an earlier drive resumes in Pine Valley. Use Start then Select to check the session peak, longest stage, slowest autosave, GPU time, command buffer usage, triangles, tiles and free linear memory. Compare solo to a full room in the same spot.
 2. Try Join without a host. Host one room and add guests one at a time until all show 4/4. Compare markers, truck colours, shared sky and landmarks. Have P1 rest at a cabin while P4 browses photos. Compare clocks after closing the roll. Confirm the clock stops while P1 pauses. Watch each truck steer, reverse, crawl over a rock and toggle lights.
 3. Try a push, a glancing impact and two rescues simultaneously, including a guest pulling a guest. Compete for one target. Brake, pause, reset and tap Meet during separate pulls. Verify releases. Choose different trucks with Meet, then send everyone to Home at once. Check there are four distinct parking spots.
 4. Separate by more than 125 m. Check the map, horn and Meet. Disconnect P2 mid-tow. Check that P3 and P4 can still play. Rejoin, check for stale cables or badges, then close the host. Verify each solo save. Save a guest checkpoint, leave, load it and check settings and field guide after restarting.

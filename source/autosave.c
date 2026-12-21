@@ -1,9 +1,9 @@
 #include <3ds.h>
 #include "autosave.h"
 #include "survey.h"
-#include <sys/stat.h>
 
 typedef struct {
+    const WorldFiles *files;
     SaveData drive;
     Logbook book;
     bool save_drive, save_book;
@@ -20,18 +20,17 @@ static void write_job(void *arg) {
     Job *j = arg;
     SaveResult *r = &j->result;
     u64 start = svcGetSystemTick();
-    mkdir("sdmc:/3ds", 0777);
-    mkdir(SAVE_DIR, 0777);
-    if (j->save_book) r->book_failed = !book_save(BOOK_PATH, &j->book);
-    if (r->parts) r->parts_failed = !parts_save(PARTS_PATH, &r->parts);
+    profile_mkdir(j->files);
+    if (j->save_book) r->book_failed = !book_save(j->files->book, &j->book);
+    if (r->parts) r->parts_failed = !parts_save(j->files->parts, &r->parts);
     if (j->map) r->map_failed = !survey_write(j->map);
-    if (j->save_drive) r->drive_failed = !save_write(SAVE_PATH, &j->drive);
+    if (j->save_drive) r->drive_failed = !save_write(j->files->drive, &j->drive);
     r->ms = (float)(svcGetSystemTick() - start) * (1000.f / SYSCLOCK_ARM11);
 }
 
-bool autosave_start(const SaveData *drive, const Logbook *book, uint8_t parts) {
+bool autosave_start(const WorldFiles *files, const SaveData *drive, const Logbook *book, uint8_t parts) {
     if (busy) return false;
-    job = (Job){.save_drive = drive != NULL, .save_book = book != NULL};
+    job = (Job){.files = files, .save_drive = drive != NULL, .save_book = book != NULL};
     if (drive) job.drive = *drive;
     if (book) job.book = *book;
     job.result.parts = parts;
