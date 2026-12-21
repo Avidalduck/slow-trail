@@ -40,6 +40,22 @@ float world_ford_z(float z);
 /* Centre of the uphill rock fan between pass and spur. */
 float world_fan_z(int district);
 
+/* An outlying court or the terraces and viaduct in the first band
+ * of each district. The temple is GATE_NORTH beyond a viaduct. */
+typedef struct {
+    float x, z, y, road, descent;
+    int band;
+    uint32_t key;
+} Precinct;
+#define GATE_NORTH 162.f
+#define GATE_DECK 13.f
+#define GATE_HALF 3.1f
+Precinct world_precinct(int band);
+float world_gate_line(Precinct p, float v);
+static inline float precinct_z(Precinct p) {
+    return p.z + (p.band % 3 ? 0 : GATE_NORTH);
+}
+
 /* Cosmetic parts found in canyon crates. These are not garage kit bits. */
 #define PART_LIGHT 1
 #define PART_PAINT 2

@@ -58,7 +58,8 @@ static Truck launch(float x, float z, Truck t) {
 }
 
 static void surfaces(void) {
-    const float x[] = {-90, -86}, z[] = {-8, 68};
+    /* The old sand sample is now the bed of the viaduct lake. */
+    const float x[] = {-90, 122}, z[] = {-8, -12};
     for (int i = 0; i < 2; i++) {
         world_warm(x[i], z[i]);
         Truck dry = launch(x[i], z[i], (Truck){0});

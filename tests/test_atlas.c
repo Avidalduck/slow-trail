@@ -7,19 +7,21 @@
 
 /* Steering reads only the gold pointer that the player gets. In particular,
  * aiming directly at a ford or at the next gate through a bend fails here. */
-static void follow(int line, int hz) {
+static void follow(int line, int hz, int region) {
     world_init(71, true);
-    world_warm(0, 0);
+    float entry = region ? world_precinct(region * 3).z - 90 : 0;
+    TrailPoint road = world_trail(entry);
+    world_warm(road.x, entry);
     assert(survey_open(NULL, 71));
-    Trailhead goal = trailhead_near(line, 0);
-    assert(goal.region == 0);
+    Trailhead goal = trailhead_near(line, entry);
+    assert(goal.region == region);
     Site gate = trailhead_at(goal, 0);
     Truck t = {.low = true, .drag = true};
-    park(&t, 0, 0, 0);
-    survey_visit(0, 0);
+    park(&t, road.x, entry, region ? atanf(road.dx_dz) : 0);
+    survey_visit(t.x, t.z);
     assert(!survey_seen(gate.x, gate.z));
     float water = 0, steer = 0;
-    for (int f = 0; f < 300 * hz && hypotf(t.x - gate.x, t.z - gate.z) > 7; f++) {
+    for (int f = 0; f < (region ? 600 : 300) * hz && hypotf(t.x - gate.x, t.z - gate.z) > 7; f++) {
         if (!(f % (hz / 5))) {
             Site p = trailhead_pin(goal, t.x, t.z);
             float dx = p.x - t.x, dz = p.z - t.z;
@@ -78,8 +80,11 @@ static void moving_map(float x, float z, int step) {
 }
 int main(void) {
     for (int hz = 15; hz <= 60; hz *= 2)
-        for (int line = 0; line < CRAWL_COUNT; line++)
-            follow(line, hz);
+        for (int line = 0; line < TRAIL_COUNT; line++)
+            follow(line, hz, 0);
+    // Long descents where the cabin road starts over 100 m above the lake.
+    for (int i = -3; i <= 3; i++)
+        if (i) follow(MARBLE_PASS, 30, i);
     world_init(71, true);
     for (int s = 2; s <= 16; s *= 2) {
         moving_map(-120, 110, s);

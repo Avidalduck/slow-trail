@@ -102,14 +102,14 @@ void udsExit(void) {
 }
 
 void udsGenerateDefaultNetworkStruct(udsNetworkStruct *n, u32 id, u8 version, u8 limit) {
-    assert(device->initialized && id && version == TRAIL_VERSION && limit == LAST);
+    assert(device->initialized && id && version == TRAIL_WORLD_VERSION && limit == LAST);
     *n = (udsNetworkStruct){.max_nodes = limit, .id8 = version, .wlancommID = id};
 }
 
 static void check_bind(const void *key, size_t bytes, udsBindContext *ctx, u8 channel, u32 capacity) {
     assert(device->initialized && !device->bound && ctx);
-    assert(key && bytes == sizeof "Slow Trail local drive v6" &&
-           !strcmp(key, "Slow Trail local drive v6"));
+    assert(key && bytes == sizeof "Slow Trail local drive v7" &&
+           !strcmp(key, "Slow Trail local drive v7"));
     assert(channel == 1 && capacity == UDS_DEFAULT_RECVBUFSIZE);
 }
 
@@ -136,7 +136,7 @@ Result udsSetApplicationData(const void *data, size_t bytes) {
 Result udsScanBeacons(void *buf, size_t size, udsNetworkScanInfo **results, size_t *count, u32 id,
                       u8 version, const u8 *mac, bool connected) {
     assert(device->initialized && !device->bound && buf && size >= 0x4000);
-    assert(id == advertised.wlancommID && version == TRAIL_VERSION && !mac && !connected);
+    assert(id == advertised.wlancommID && version == TRAIL_WORLD_VERSION && !mac && !connected);
     if (device->fault == SCAN) return -1;
     if (device->fault == NO_ROOMS || !consoles[HOST].connected) return 0;
 

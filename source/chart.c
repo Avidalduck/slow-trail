@@ -114,14 +114,28 @@ static void features(const Bearing *driver) {
             if (seen) place_name(x, y, places[k], driver);
         }
     }
-    for (int line = 0; line < CRAWL_COUNT; line++) {
+    /* Off-route sanctuaries only appear where the driver has scouted. */
+    int band = (int)floorf(eye.z / 1200);
+    for (int i = band - 2; i <= band + 2; i++) {
+        if (!(i % 3)) continue;
+        Precinct p = world_precinct(i);
+        float x = xat(p.x), y = yat(p.z);
+        if (!inside(x, y, 10) || survey_light(p.x, p.z) < .02f) continue;
+        bool known = survey_seen(p.x, p.z);
+        point(x, y, !known, PAPER);
+        if (known) {
+            static const char *const name[] = {"Twin Gates", "Stoa", "Sun Gate"};
+            place_name(x, y, name[p.key % 3], driver);
+        }
+    }
+    for (int line = 0; line < TRAIL_COUNT; line++) {
         Trailhead h = trailhead_near(line, eye.z);
         Site gate = trailhead_at(h, 0);
         if (fabsf(eye.z - gate.z) > half + 200 || fabsf(eye.x - gate.x) > half_w / scale + 400) continue;
         /* An interrupted rust line follows the known portion of the crawl.
          * The wash also has a fork just beyond the first cabin. */
-        for (int j = line == CRAWL_PRIMER ? -12 : 0; j < 20; j += 2) {
-            float step = j < 0 ? 1.f / 12 : .05f;
+        for (int j = line == CRAWL_PRIMER ? -12 : 0; j < (line == MARBLE_PASS ? 56 : 20); j += 2) {
+            float step = j < 0 ? 1.f / 12 : line == MARBLE_PASS ? 1.f / 56 : .05f;
             stroke(trailhead_at(h, j * step), trailhead_at(h, (j + 1) * step), RUST, large ? 3 : 2,
                    false);
         }
@@ -243,34 +257,36 @@ void chart_draw(AtlasView view, bool big, const Bearing *b) {
 void chart_menu(const Truck *t, int selection, Trailhead pin, bool job) {
     static const char *const advice[] = {"Turn right past Home. Try low range.",
                                          "Follow the gold pass. Lock the rear on slabs.",
-                                         "Cross the ford. Follow the wash past the arch."};
+                                         "Cross the ford. Follow the wash past the arch.",
+                                         "Right across the wash. Cross the stone bridge."};
     C2D_DrawRectSolid(0, 0, .13f, 320, 26, INK);
     label(9, 4, 174, .56f, PAPER, "Rock trails", false);
     label(182, 6, 129, .4f, GOLD, "L / R    Zoom", true);
-    for (int i = 0; i < CRAWL_COUNT; i++) {
+    for (int i = 0; i < TRAIL_COUNT; i++) {
         Trailhead h = trailhead_near(i, t->z);
         Site p = trailhead_at(h, 0);
         bool known = survey_seen(p.x, p.z);
         float d = hypotf(t->x - p.x, t->z - p.z);
-        int y = 31 + i * 40;
+        int y = 28 + i * 31;
         bool focus = i == selection;
-        C2D_DrawRectSolid(7, y, .3f, 306, 37, focus ? INK : HAZE);
-        C2D_DrawRectSolid(7, y, .32f, 4, 37, focus ? GOLD : RUST);
-        label(18, y + 8, 128, .51f, focus ? PAPER : INK, world_crawl_name(i), false);
+        C2D_DrawRectSolid(7, y, .3f, 306, 29, focus ? INK : HAZE);
+        C2D_DrawRectSolid(7, y, .32f, 4, 29, focus ? GOLD : RUST);
+        label(18, y + 4, 128, .51f, focus ? PAPER : INK, world_crawl_name(i), false);
         char distance[24];
         if (d < 1000)
             snprintf(distance, sizeof distance, "%.0f m", d);
         else
             snprintf(distance, sizeof distance, "%.1f km", d / 1000);
-        label(143, y + 10, 74, .43f, focus ? GOLD : INK, known ? "Mapped" : "?   Scout", true);
-        label(220, y + 9, 82, .46f, focus ? PAPER : INK, distance, true);
+        label(143, y + 6, 74, .43f, focus ? GOLD : INK, known ? "Mapped" : "?   Scout", true);
+        label(220, y + 5, 82, .46f, focus ? PAPER : INK, distance, true);
     }
     Trailhead selected = trailhead_near(selection, t->z);
     Site start = trailhead_at(selected, 0);
     bool here = hypotf(t->x - start.x, t->z - start.z) < 24;
-    const char *tip = selection == CRAWL_GRANITE ? "Pick a line. Try REAR on the tall steps."
-                      : selection == CRAWL_MESA  ? "Straddle the V. Keep a tyre on each bank."
-                                                 : "Down for low, Select to crawl. Hold A.";
+    const char *tip = selection == MARBLE_PASS     ? "Through the gates. Explore the side courts."
+                      : selection == CRAWL_GRANITE ? "Pick a line. Try REAR on the tall steps."
+                      : selection == CRAWL_MESA    ? "Straddle the V. Keep a tyre on each bank."
+                                                   : "Down for low, Select to crawl. Hold A.";
     label(8, 154, 304, .448f, INK, here ? tip : advice[selection], true);
     label(8, 176, 304, .42f, RUST,
           job ? "Choose Free drive in Trips to set a pin."

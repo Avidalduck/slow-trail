@@ -6,11 +6,14 @@ ifneq ($(SAN),)
 FLAGS += -O1 -fno-omit-frame-pointer -fsanitize=address,undefined -fno-sanitize-recover=all -no-pie
 endif
 TERRAIN := source/terrain.c
-WORLD := source/world.c $(TERRAIN)
+WORLD := source/world.c source/formation.c source/naos.c $(TERRAIN)
 DRIVE := source/drive.c $(WORLD)
 NET := source/net_protocol.c
 BINS := test_shared test_expedition_drive test_weather test_landmarks test_trip test_axles test_surface test_crawl test_convoy test_sound test_ride test_drops test_controls test_rocks terrain_test route_drive_test test_net test_game test_save test_guide test_photos
 BINS += test_rally test_fleet test_mesas test_talus test_lines test_survey test_atlas test_mud test_ruts test_grounding test_parts
+BINS += test_massif test_naos test_marble
+$(OUT)/test_marble: $(DRIVE) source/rally.c source/save.c source/landmarks.c
+$(OUT)/test_naos: source/naos.c
 ifneq ($(wildcard $(DEVKITPRO)/libctru/include/3ds/services/uds.h),)
 BINS += test_uds
 else
@@ -38,7 +41,7 @@ $(OUT)/test_expedition_drive: $(DRIVE) source/trip.c source/landmarks.c source/w
 $(OUT)/terrain_test: $(TERRAIN)
 $(OUT)/route_drive_test: $(DRIVE)
 $(OUT)/test_rocks: $(DRIVE)
-$(OUT)/test_ride: source/drive.c source/world.c source/model.c
+$(OUT)/test_ride: source/drive.c source/world.c source/formation.c source/naos.c source/model.c
 $(OUT)/test_drops: $(DRIVE)
 $(OUT)/test_game: $(DRIVE) source/model.c
 $(OUT)/test_save: $(WORLD) source/save.c

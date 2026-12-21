@@ -141,11 +141,25 @@ bool atlas_update(uint32_t *pixels, AtlasView view) {
 }
 Trailhead trailhead_near(int line, float z) {
     int region = 0;
+    if (line == MARBLE_PASS) region = (int)roundf((z - 190) / 3600);
     if (line == CRAWL_GRANITE) region = (int)roundf((z - 1096) / 3600);
     if (line == CRAWL_MESA) region = world_pocket_near(z + 1200.f);
     return (Trailhead){line, region};
 }
+/* The wash is crossed on its northern shoulder. Taper back to the
+ * deck centre well before the abutments. On later districts the
+ * connecting road runs straight from the junction. */
+static Site crossing(Precinct court, float x) {
+    float offset = fminf(1, fminf((x - court.x - 118) / 10, (court.road - x - 10) / 14));
+    return (Site){x, court.z + (court.band ? 0 : 4 * fmaxf(0, offset))};
+}
 Site trailhead_at(Trailhead trail, float t) {
+    if (trail.line == MARBLE_PASS) {
+        Precinct c = world_precinct(3 * trail.region);
+        float v = GATE_NORTH * (1 - 2 * t);
+        if (v < 0) return crossing(c, c.x + (c.road - c.x) * (2 * t - 1));
+        return (Site){world_gate_line(c, v), c.z + v};
+    }
     Site p;
     world_crawl_line(trail.line, trail.region, t, &p.x, &p.z);
     return p;
@@ -154,6 +168,23 @@ Site trailhead_at(Trailhead trail, float t) {
  * are separate decisions. Keep the driver on the near side until the ford. */
 Site trailhead_pin(Trailhead trail, float x, float z) {
     Site start = trailhead_at(trail, 0);
+    if (trail.line == MARBLE_PASS) {
+        Precinct c = world_precinct(3 * trail.region);
+        float u = x - c.x, v = z - c.z;
+        if (u > 16 || (u > 6 && fabsf(v) < 7) || v < -10 || v > 200) {
+            if (fabsf(v) > 7 &&
+                (fabsf(x - world_trail(z).x) < 21 || x > c.road - 10 || v < -10 || v > 200)) {
+                float lead = z + fmaxf(-10, fminf(10, -v));
+                return (Site){world_trail(lead).x, lead};
+            }
+            return crossing(c, fmaxf(c.x + 2, x - 7));
+        }
+        if (v < GATE_NORTH - 9) {
+            float lead = fmaxf(5, v + 6);
+            return (Site){world_gate_line(c, lead), c.z + lead};
+        }
+        return start;
+    }
     if (trail.line == CRAWL_MESA) {
         float bowl = start.z - 40;
         float ford = world_ford_z(bowl);

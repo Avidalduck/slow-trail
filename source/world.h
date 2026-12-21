@@ -63,8 +63,8 @@ typedef struct {
 /* Supply the packed peer trucks' submitted vertices after world_draw.
  * The pointer is borrowed until the next frame. */
 void world_photo_peer(const Vtx *mesh, int n);
-void world_photo_sites(const Vtx *mesh,int n);
-void world_photo_wreck(const Vtx *mesh,int n);
+void world_photo_sites(const Vtx *mesh, int n);
+void world_photo_wreck(const Vtx *mesh, int n);
 PhotoFrame world_photo_frame(float cx, float cy, float cz, float fx, float fy, float fz, float time,
                              float zoom);
 const char *world_animal_name(int kind);
@@ -87,6 +87,7 @@ int world_obstacle(float x, float z);
  * the ridge and a pocket index for the mesa. t = 0..1 is the rock run,
  * -1..0 leads in from the road for the wash and ridge. */
 enum CrawlLine { CRAWL_PRIMER, CRAWL_GRANITE, CRAWL_MESA, CRAWL_COUNT };
+enum { MARBLE_PASS = CRAWL_COUNT, TRAIL_COUNT };
 const char *world_crawl_name(int line);
 void world_crawl_line(int line, int district, float t, float *x, float *z);
 bool world_crawl_clear(float x, float z);

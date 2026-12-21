@@ -1,4 +1,5 @@
 #include "world.h"
+#include "formation.h"
 #include "surface.h"
 #include "wildlife.h"
 #include <math.h>
@@ -365,8 +366,8 @@ static int props(Chunk *s, int n, float ox, float oz, int level) {
                 float near_x = world_trail(near_z).x - 11;
                 if ((fabsf(z - world_ford_z(z)) < 10 && x >= world_trail(z).x - 2 &&
                      x <= world_river_x(z) + 65) ||
-                    world_reserved(x, z) || world_crawl_clear(x, z) || a.trail > 0 || y < .7f ||
-                    (fabsf(x - near_x) < 4 && fabsf(z - near_z) < 4))
+                    world_reserved(x, z) || formations_clear(x, z) || world_crawl_clear(x, z) ||
+                    a.trail > 0 || y < .7f || (fabsf(x - near_x) < 4 && fabsf(z - near_z) < 4))
                     continue;
                 int placed_animal = 0;
                 if (i == 0 && level == 0 && y > 1.f && y < 195) {
@@ -502,10 +503,32 @@ static Point sample(float x, float z, int level) {
         float bed = sat((21 - fabsf(z - world_fan_z(r))) * .08f);
         c = mix(c, (Color){.31f, .32f, .33f}, snow * bed * .76f);
     }
+    bool dry_grass = false;
+    int band = (int)floorf(z / 1200);
+    if (!(band % 3) && z - 1200.f * band < 380) {
+        Precinct p = world_precinct(band);
+        float u = x - p.x, v = z - p.z;
+        float warm = sat((u + 68) / 27) * sat((v + 56) / 30) * sat((206 - v) / 20) *
+                     fmaxf(sat((40 - u) / 16), sat((144 - u) / 28) * sat((67 - fabsf(v)) / 29));
+        Color shell = mix((Color){.81f, .43f, .275f}, (Color){.96f, .745f, .50f},
+                          sat(1.05f - (a.rock - .55f) * 3.f + a.trail));
+        if (warm > 0) {
+            float line = fabsf(x - world_gate_line(p, v));
+            // Broken shade in the folds, lit sand through both lines.
+            float shadow = sat((line - 1.8f) * .25f) * sat((v - 3) / 12) * sat((132 - v) / 16);
+            shell = mix(shell, (Color){.47f, .29f, .265f}, shadow * .7f * (1 - a.trail));
+            dry_grass = (line > 2.6f && line < 6.2f && v > 5 && v < 134) ||
+                        (fabsf(v) > 40 && fabsf(v) < 49 && fabsf(u - 80) < 29) ||
+                        (fabsf(v - GATE_NORTH) < 26 && fabsf(u) > 15 && fabsf(u) < 24);
+            if (dry_grass) shell = mix(shell, (Color){.87f, .54f, .20f}, .45f);
+            c = mix(c, shell, warm);
+        }
+    }
     int cover =
         a.trail < .22f && a.rock < .61f && bog < .28f && (ground != SURF_MUD || a.moisture < .86f)
             ? 1 + (red > .25f)
             : 0;
+    if (dry_grass) cover = 2;
     return (Point){x, a.height, z, c, red * sat((a.rock - .42f) * 2.1f), cover};
 }
 static int triangle(int n, Point a, Point b, Point c, float dx, float dz, float step, float facet) {
@@ -542,7 +565,7 @@ static int verge(int n, int cx, int cz) {
             continue;
         }
         if (y > 223 || y < 0 || fabsf(c.y - a.y) > .94f || a.bedding > .15f || a.cover == 0) continue;
-        float size = .16f + .019f * (k >> 28);
+        float size = (a.cover == 2 ? .25f : .16f) + .019f * (k >> 28);
         Color tip = a.cover == 2 ? (Color){.92f, .67f, .32f}
                                  : mix((Color){.36f, .52f, .24f}, (Color){.93f, .78f, .34f},
                                        ((k >> 16) & 31) / 31.f);
@@ -650,6 +673,7 @@ static void release(Chunk *s) {
     memset(s, 0, sizeof(*s));
 }
 void world_free(void) {
+    formations_free();
     rendered = false;
     for (int i = 0; i < TILE_COUNT; i++)
         release(&g_slots[i]);
@@ -660,6 +684,7 @@ void world_init(uint32_t seed, bool is_new) {
     herd_count = 0;
     g_seed = seed;
     terrain_seed(seed);
+    formations_init(seed);
     g_new = is_new;
     levels = is_new ? 7 : 6;
     origin_x = origin_z = 0;
@@ -724,6 +749,7 @@ static void stream(float x, float z, int budget) {
     g_px = x;
     g_pz = z;
     rebase(x, z);
+    formations_update(x, z);
     if (!pending && budget < TILE_COUNT && left[0] == 2 * (int)floorf(x / (2 * CHUNK_WORLD)) - 2 &&
         bottom[0] == 2 * (int)floorf(z / (2 * CHUNK_WORLD)) - 2)
         return;
@@ -959,9 +985,16 @@ void world_draw(float cx, float cz, float fx, float fz, float far_plane, float t
     for (int i = 0; i < SLOT_N; i++)
         for (int j = 0; j < SLOT_N; j++)
             draw_tile(&view, l, left[l] + i, bottom[l] + j);
+    const Vtx *outcrops;
+    int count = formations_mesh(&outcrops);
+    if (count) {
+        submit(outcrops, count);
+        triangles += count / 3;
+    }
     draw_life(time, submit, cx, cz, fx, fz);
 }
 int world_obstacle(float x, float z) {
+    if (formations_solid(x, z)) return 1;
     for (int i = 0; i < PER_LEVEL; i++) {
         Chunk *s = &g_slots[i];
         if (!s->vbo) continue;
@@ -1043,7 +1076,7 @@ float world_tyre_contact(float x, float z, float ground, float fx, float fz, flo
     int x1 = (int)floorf((x + ROCK_REACH) / CHUNK_WORLD);
     int z0 = (int)floorf((z - ROCK_REACH) / CHUNK_WORLD);
     int z1 = (int)floorf((z + ROCK_REACH) / CHUNK_WORLD);
-    float lift = 0;
+    float lift = formations_lift(x, z, ground, fx, fz, radius, plane);
     for (int cz = z0; cz <= z1; ++cz)
         for (int cx = x0; cx <= x1; ++cx) {
             if (!ready(0, cx, cz)) continue;
@@ -1198,7 +1231,10 @@ static bool clear_shot(Lens *lens, const Sighting *target, Joint ray, float dept
      * and extremities. Never hold a VBO pointer past this frame. */
     if (lens->blocker && obstructs(lens->blocker->vbo, lens->blocker->n, eye, ray, near)) return false;
     if (lens->drawn) {
-        if (obstructs(photo_peer, peer_vertices, eye, ray, near) ||
+        const Vtx *formation;
+        int count = formations_mesh(&formation);
+        if (obstructs(formation, count, eye, ray, near) ||
+            obstructs(photo_peer, peer_vertices, eye, ray, near) ||
             obstructs(photo_sites, site_vertices, eye, ray, near) ||
             obstructs(photo_wreck, wreck_vertices, eye, ray, near))
             return false;

@@ -6,7 +6,7 @@ An off-road homebrew game for New Nintendo 3DS, New Nintendo 3DS XL and New Nint
 
 Back up `/3ds/slowtrail/` on the SD card before updating. Extract `Slow-Trail.zip` and merge its `3ds` folder into the card root. Open `/3ds/slow-trail/slow-trail.3dsx` through the Homebrew Launcher. [PLAY.txt](PLAY.txt) includes the full control list, rescue instructions and save locations.
 
-**Updating from the terrain release** — Reinstall the 3DSX on each handheld. Relaunching opens the copy on the SD card. Look for **Four-player convoy / 6.0** on the loading screen. This build keeps the 5.1 startup change, using the earlier position-and-colour shader and rendering rock bands through vertex colours. If startup stalls, record the last label on the lower screen and whether the logo appeared. Keep your save folder intact.
+**Updating to Marble Pass** — Reinstall the 3DSX on each handheld. Relaunching opens the copy on the SD card. Look for **Marble Pass / 7.0** on the loading screen. This build keeps the 5.1 startup change, using the earlier position-and-colour shader and rendering rock bands through vertex colours. If startup stalls, record the last label on the lower screen and whether the logo appeared. Keep your save folder intact.
 
 | Action | Controls |
 | --- | --- |
@@ -31,6 +31,11 @@ Tap **Map +** on the dashboard in Free drive, choose a trail, then press **A** f
 | Boulder Wash | Turn right just past the Home cabin. | Crawl over the first cluster with one front tyre on a slab. Orbit with L/R to watch the other axle flex. |
 | Red Steps | Follow the road to the ford, cross between the posts and turn upstream. Continue past the stone arch and three crates. | Straddle the V with a tyre on each shoulder. For another climb, turn left at the two cairns before the arch and traverse the three shelves. |
 | Split Ridge | Stay on the gold pass to the high granite field. | Move a tyre-width or two to find a lower step. If the open line stalls, stop and tap AUTO for rear lock. Try BOTH for harder ledges. |
+| Marble Pass | Follow the road beyond Home, turn right through the upper end of Boulder Wash and cross the four arches. Turn left where the road meets the split rock. | Follow the gold diamond over the tilted slabs or take the steeper outside steps. Both reach the marble courtyard. |
+
+**The lake has two levels.** Drive the deck between the stone kerbs, or head for the low beach south of the viaduct. Line up with either central arch to float through. Watch for piers. Checkpoints remember whether you were on the deck or below it. Make a backup before downgrading. A 6.0 game cannot read a checkpoint made beneath the new bridge.
+
+Off the high road, watch the map for **Sun Gate**, **Twin Gates** and **Stoa**. Each world seed places weathered porticoes, broken shafts and paired colonnades on different terraces. Look for the wider opening between columns. If your co-driver taps Meet, the parking search checks the corners and wheel contacts before placing their truck.
 
 Press **Select** in low, then hold **A** to crawl. If the tyres dig in, stop spinning, brake for a couple of seconds and try crawl. Reverse, change line or winch if the chassis is resting on rock. The solo dash shows the deepest wheel sink in centimetres.
 
@@ -62,7 +67,7 @@ Each player sees their own SD card photos. Older captures show their filenames. 
 
 ### Local wireless for two to four
 
-Install **6.0 on every handheld** and enable local wireless. Earlier wireless versions cannot join. Each system runs its own copy. There is no Download Play mode.
+Install **7.0 on every handheld** and enable local wireless. Earlier wireless versions cannot join. Each system runs its own copy. There is no Download Play mode.
 
 1. On one system press **Start then Y** to host as P1. Each of the other systems presses **Start then R** to join. Join scans once for the first compatible open room. Retry if the scan misses it. Start with one host nearby.
 2. Check the player count in the top strip of the dashboard. Match the truck paint to the numbered map markers. P1 is orange, P2 blue, P3 green and P4 purple. A driver keeps their number if someone else leaves. The host sets the clock and can rest at a cabin with B held and a tap of A.
@@ -117,6 +122,8 @@ docker run --rm --platform linux/amd64 -v "$PWD:/work" -w /work \
 
 ### Terrain and suspension
 
+- Each 1.2 km band has a seeded courtyard. Every third band adds a viaduct and split rock climb, with a longer approach in high districts. The lake bed remains continuous below the raised deck. A saved layer bit shares the drag flag byte in the existing 296-byte record. A legacy save inside a new wall or column recovers on the nearest trail.
+- The large blocks span terrain tiles. Wheels contact the same fractured faces as the near mesh, independent of the displayed level of detail. Three resolutions use 48, 24 or 15 triangles per block. One shared batch has a hard limit of 24,000 vertices (672,000 bytes of linear memory). Scenery and solid rock have priority over small plants. This keeps the launch shader unchanged.
 - Red sandstone districts recur every 2.4 km. The seeded stream bed, fins, tiers, ramps and V slot use the same terrain sampler that supports the tyres. The three crate sites are retained. Older saves in a reshaped slope may need X recovery.
 - Near boulders have sheared, tilted faces and a broken rim. Each wheel tests its tread against nearby blocks. Very small scree and grass are decorative. Build 5.1 restores the position and colour shader from the pre-trail release. Sandstone bands are coloured when the terrain streams in. The map background can fall back to a plain surface if its allocation fails.
 - Mud drag responds to wheel loading, slip, moisture, tyre choice and how deep the wheel has dug. The visual tracks and clods belong to the local truck. They fade or expire without modifying the permanent terrain or another truck’s traction.
@@ -138,7 +145,7 @@ docker run --rm --platform linux/amd64 -v "$PWD:/work" -w /work \
 
 ### Wireless behaviour
 
-Local play uses libctru UDS. The beacon supplies the seed and room ID. In protocol v6 each guest sends a 92-byte pose to P1. The host broadcasts one 380-byte frame containing all four slots, sample ages, per-guest expedition credits and a checksum. At a steady 15 Hz this is 9,840 bytes/s of game data across a full room, before radio overhead or immediate updates. The host relays guest sequences intact so a repeated frame cannot keep a silent truck moving. This costs an extra hop between guests. UDS node IDs stay stable across holes in the roster. Each join also gets a new session ID. A replacement cannot inherit the previous occupant's winch, cargo or badges. Checksums and range checks catch damaged packets. The room does not authenticate player identities.
+Local play uses libctru UDS. The room version is 7 to prevent different terrain generations sharing a session. The beacon supplies the seed and room ID. In protocol v6 each guest sends a 92-byte pose to P1. The host broadcasts one 380-byte frame containing all four slots, sample ages, per-guest expedition credits and a checksum. At a steady 15 Hz this is 9,840 bytes/s of game data across a full room, before radio overhead or immediate updates. The host relays guest sequences intact so a repeated frame cannot keep a silent truck moving. This costs an extra hop between guests. UDS node IDs stay stable across holes in the roster. Each join also gets a new session ID. A replacement cannot inherit the previous occupant's winch, cargo or badges. Checksums and range checks catch damaged packets. The room does not authenticate player identities.
 
 Each system drives its own truck. Steering, wheel rotation, four springs, lights, kit and canyon parts travel with the vehicle. The display smooths motion. Collision sweeps and tow checks use fresh poses with a short prediction window. A paused truck remains solid and releases its cable. Staging trucks sit out until positioned. The lower player number wins competing claims on the same hitch. A lost cable stays detached until Y is released. Simultaneous cabin trips and resets use distinct road positions per seat.
 
@@ -148,6 +155,7 @@ Contact and towing stop when a sample is more than 250 ms old. A truck disappear
 
 | Suite | Coverage |
 | --- | --- |
+| `test_massif`, `test_naos`, `test_marble` | Facet and tyre contact, terrace foundations, seeded gateways, dual-level crossings, restores and convoy arrivals |
 | `test_mesas`, `test_talus`, `test_grounding` | Generated canyon access, slab profiles, tile seams and rendered tread support |
 | `test_lines`, `test_atlas` | Continuous drives from Home, alternate lines, pin-following, map scrolling and cache refresh at large coordinates |
 | `test_mud`, `test_ruts` | Wet-bank stalls, crawl recovery, momentum, tyre choice, tread paths, airborne spray, reversing and rebasing |
@@ -176,13 +184,13 @@ Contact and towing stop when a sample is more than 250 ms old. A truck disappear
 
 ## Handheld acceptance run
 
-1. Back up the SD save directories. Launch 6.0 from Homebrew on New 3DS and New 2DS XL with fresh and existing saves. Check the loading labels, driving and return to Homebrew before testing wireless. Use Start then Select to check the 180-frame peak, GPU time, command buffer usage, triangles, tiles and free linear memory. Compare solo to a full room in the same spot.
+1. Back up the SD save directories. Launch 7.0 from Homebrew on New 3DS and New 2DS XL with fresh and existing saves. Check the loading labels, driving and return to Homebrew before testing wireless. Use Start then Select to check the 180-frame peak, GPU time, command buffer usage, triangles, tiles and free linear memory. Compare solo to a full room in the same spot.
 2. Try Join without a host. Host one room and add guests one at a time until all show 4/4. Compare markers, truck colours, shared sky and landmarks. Have P1 rest at a cabin while P4 browses photos. Compare clocks after closing the roll. Confirm the clock stops while P1 pauses. Watch each truck steer, reverse, crawl over a rock and toggle lights.
 3. Try a push, a glancing impact and two rescues simultaneously, including a guest pulling a guest. Compete for one target. Brake, pause, reset and tap Meet during separate pulls. Verify releases. Choose different trucks with Meet, then send everyone to Home at once. Check there are four distinct parking spots.
 4. Separate by more than 125 m. Check the map, horn and Meet. Disconnect P2 mid-tow. Check that P3 and P4 can still play. Rejoin, check for stale cables or badges, then close the host. Verify each solo save. Save a guest checkpoint, leave, load it and check settings and field guide after restarting.
 5. Try low, high, crawl, both drag settings, reverse, a cliff landing while braking and X recovery. Watch one tire cross a boulder. Check the C Stick tilt, L + R centring and ZL/ZR zoom. Photograph multiple animals, check the shutter sound, review and saved BMP orientation, then zoom a model in the guide.
 6. Start Supply run. Have P4 collect a crate. Disconnect P2 and verify P4 keeps it. Disconnect P4 and check that the crate returns to the cabin. Finish the job after rejoining and inspect all four garages. On Summit convoy, park three trucks and check that the badge waits for the fourth. Restart each system to verify gear.
-7. Follow the diamond from Home, try all three climbs and check the trailhead labels. Pan and zoom over the ford. Collect a fitting, quit, restart and verify the map and truck. Watch the riverbank tracks during a turn into wet mud, reverse and return to the road.
+7. Follow the diamond from Home, try all four climbs and check the trailhead labels. Drive both forks of Marble Pass. Float under the central arches, save, reload and check that the truck is still afloat. Try Meet near a wall. Pan and zoom over the ford. Collect a fitting, quit, restart and verify the map and truck. Watch the riverbank tracks during a turn into wet mud, reverse and return to the road.
 8. Record the handheld models, versions, route, worst frame times and any repeatable hitch. Physical radio, audio and frame pacing still require a handheld run.
 
 ## Technical references

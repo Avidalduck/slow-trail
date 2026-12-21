@@ -20,7 +20,7 @@ typedef struct {
     /* slip 0..1, delivered torque in N m, additional wheel angle in radians */
     float slip[4], torque[4], phase[4];
     float friction[4], resistance; /* contact coefficients and rolling drag in m/s^2 */
-    float mud[4], sink[4]; /* soft soil engagement 0..1 and tyre depression in metres */
+    float mud[4], sink[4];         /* soft soil engagement 0..1 and tyre depression in metres */
     /* Session dirt. coat 1 is mud, 2 is sand. parts holds PART_LIGHT and friends. */
     float grime;
     uint8_t coat, parts;
@@ -30,6 +30,7 @@ typedef struct {
     bool brake, winch;
 } Controls;
 typedef enum { NORMAL, BLOCKED, NO_ANCHOR } DriveResult;
+void park_on_layer(Truck *t, float x, float z, float yaw, bool below);
 void park(Truck *t, float x, float z, float yaw);
 void recover(Truck *t);
 DriveResult drive_step(Truck *t, Controls pad, float dt);

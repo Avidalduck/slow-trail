@@ -9,7 +9,7 @@
 
 // Shared application identifiers for discovery, not private credentials.
 static const uint32_t wlan_id = UINT32_C(0x534c5452);
-static const char passphrase[] = "Slow Trail local drive v6";
+static const char passphrase[] = "Slow Trail local drive v7";
 enum { DATA_CHANNEL = 1, SCAN_SIZE = 0x4000, MAX_PULLS = 8, UDS_OFFLINE = 3 };
 _Static_assert(TRAIL_FRAME_SIZE <= UDS_DATAFRAME_MAXSIZE && TRAIL_FRAME_SIZE % 4 == 0 &&
                    TRAIL_PACKET_SIZE % 4 == 0,
@@ -108,7 +108,7 @@ static uint32_t new_id(void) {
 bool net_host(uint32_t seed) {
     if (!open_radio()) return false;
     udsNetworkStruct network;
-    udsGenerateDefaultNetworkStruct(&network, wlan_id, TRAIL_VERSION, NET_PLAYERS);
+    udsGenerateDefaultNetworkStruct(&network, wlan_id, TRAIL_WORLD_VERSION, NET_PLAYERS);
     Result r = udsCreateNetwork(&network, passphrase, sizeof passphrase, &radio.bind, DATA_CHANNEL,
                                 UDS_DEFAULT_RECVBUFSIZE);
     if (R_FAILED(r)) return fail("Host failed");
@@ -129,7 +129,7 @@ bool net_join(uint32_t *seed_out) {
     if (!scratch) return fail("Scan memory");
     udsNetworkScanInfo *results = NULL;
     size_t count = 0;
-    Result r = udsScanBeacons(scratch, SCAN_SIZE, &results, &count, wlan_id, TRAIL_VERSION, NULL, false);
+    Result r = udsScanBeacons(scratch, SCAN_SIZE, &results, &count, wlan_id, TRAIL_WORLD_VERSION, NULL, false);
     free(scratch);
 
     const char *error = R_FAILED(r) ? "Scan failed" : "No host found";

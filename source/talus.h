@@ -26,8 +26,8 @@ static float garden_mid(Garden g, float u) {
 }
 
 const char *world_crawl_name(int line) {
-    static const char *const name[] = {"Boulder Wash", "Split Ridge", "Red Steps"};
-    return (unsigned)line < CRAWL_COUNT ? name[line] : "";
+    static const char *const name[] = {"Boulder Wash", "Split Ridge", "Red Steps", "Marble Pass"};
+    return (unsigned)line < TRAIL_COUNT ? name[line] : "";
 }
 
 void world_crawl_line(int line, int district, float t, float *x, float *z) {

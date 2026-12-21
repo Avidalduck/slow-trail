@@ -1,5 +1,6 @@
 #include "rally.h"
 #include "world.h"
+#include "formation.h"
 #include <math.h>
 #include <stddef.h>
 
@@ -16,6 +17,17 @@ static bool try_park(Truck *t, float x, float z, float yaw, const NetPose *peers
     Truck next = *t;
     park(&next, x, z, yaw);
     if (next.depth > .45f || fabsf(next.grade) > .75f || fabsf(next.bank) > .56f) return false;
+    /* Meet can put the two axles on different slabs, even when
+     * the centre of the truck is on flat ground. Test the whole rig. */
+    float fx = sinf(yaw), fz = cosf(yaw);
+    if (formations_wall(x, z, next.y, fx, fz) || next.rock > .28f) return false;
+    for (int i = 0; i < 4; i++) {
+        float a = i < 2 ? 1.61f : -1.61f, b = i % 2 ? .94f : -.94f;
+        float u = x + a * fx + b * fz, v = z + a * fz - b * fx;
+        if (next.tyre_lift[i] > .3f || world_rock_lift(u, v) > .4f ||
+            fabsf(world_height(u, v) - next.y - a * next.grade - b * next.bank) > .62f)
+            return false;
+    }
     *t = next;
     return true;
 }

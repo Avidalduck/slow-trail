@@ -1,4 +1,6 @@
 #include <3ds.h>
+#include "naos.h"
+#include "formation.h"
 #include <citro3d.h>
 #include <citro2d.h>
 #include <stdio.h>
@@ -176,7 +178,9 @@ static void check_sites(void) {
     if (guide_pin.line >= 0 && !active_trip(&trip.state) && !car.airborne) {
         Site start = trailhead_at(guide_pin, 0);
         if (hypotf(start.x - car.x, start.z - car.z) < 8) {
-            toast_set("Trailhead reached. Down for low, Select to crawl.");
+            toast_set(guide_pin.line == MARBLE_PASS
+                          ? "Marble Pass reached. The courtyard is open."
+                          : "Trailhead reached. Down for low, Select to crawl.");
             guide_pin.line = -1;
         }
     }
@@ -326,7 +330,13 @@ static void restore(const SaveData *s) {
         .low = s->low_gear, .distance = s->distance, .drag = save_drag(s), .lights = save_lights(s)};
     sync_kit();
     world_warm(s->x, s->z);
-    park(&car, s->x, s->z, s->yaw);
+    park_on_layer(&car, s->x, s->z, s->yaw, save_under_bridge(s));
+    // Older worlds could park in what is now a column or a wall.
+    if ((!save_under_bridge(s) && formations_solid(car.x, car.z)) ||
+        formations_wall(car.x, car.z, car.y, sinf(car.yaw), cosf(car.yaw))) {
+        recover(&car);
+        toast_set("New terrain here. Moved to the nearest trail.");
+    }
     car.parts = saved_parts;
     time_of_day = s->time_of_day;
     reset_view();
@@ -956,8 +966,8 @@ static void map_input(u32 down, float dt) {
     }
     if ((down & (KEY_R | KEY_ZR | KEY_DRIGHT)) && page.stride > 2) page.stride /= 2;
     if ((down & (KEY_L | KEY_ZL | KEY_DLEFT)) && page.stride < 16) page.stride *= 2;
-    choice = (choice + CRAWL_COUNT + axis(down, KEY_DDOWN, KEY_DUP)) % CRAWL_COUNT;
-    if (tap(7, 31, 306, 120)) choice = (touch_y - 31) / 40;
+    choice = (choice + TRAIL_COUNT + axis(down, KEY_DDOWN, KEY_DUP)) % TRAIL_COUNT;
+    if (tap(7, 28, 306, 124)) choice = (touch_y - 28) / 31;
     bool back = (down & (KEY_B | KEY_START)) || tap(6, 201, 140, 33);
     if (!back && !active_trip(&trip.state) && ((down & KEY_A) || tap(151, 201, 163, 33))) {
         Trailhead dest = trailhead_near(choice, car.z);
@@ -967,9 +977,10 @@ static void map_input(u32 down, float dt) {
         } else {
             guide_pin = dest;
             board.pin = -1;
-            toast_set(choice == CRAWL_PRIMER ? "Down for low. Turn right past Home."
-                      : choice == CRAWL_MESA ? "Down for low. Follow the diamond to the ford."
-                                             : "Down for low. Follow the gold fork uphill.");
+            toast_set(choice == MARBLE_PASS    ? "Down for low. Select to crawl across the wash."
+                      : choice == CRAWL_PRIMER ? "Down for low. Turn right past Home."
+                      : choice == CRAWL_MESA   ? "Down for low. Follow the diamond to the ford."
+                                               : "Down for low. Follow the gold fork uphill.");
         }
         back = true;
     }
@@ -1384,7 +1395,12 @@ static void dashboard(void) {
             if (guide_pin.line >= 0) {
                 Site start = trailhead_at(guide_pin, 0);
                 const char *via = "Follow the diamond";
-                if (guide_pin.line == CRAWL_MESA) {
+                if (guide_pin.line == MARBLE_PASS) {
+                    Precinct p = world_precinct(guide_pin.region * 3);
+                    via = car.x > p.x + 120  ? "Right across wash"
+                          : car.x > p.x + 12 ? "Cross the viaduct"
+                                             : "Climb to the gate";
+                } else if (guide_pin.line == CRAWL_MESA) {
                     if (target.x == world_trail(target.z).x)
                         via = "Road to ford";
                     else if (target.z == world_ford_z(start.z - 40))
@@ -1407,7 +1423,7 @@ static void dashboard(void) {
             hint = car.locks ? "Try a new line. Put one tyre on the rock."
                              : "Tap axle diagram to lock the rear.";
         else if (car.distance < 5)
-            hint = "Tap Map + to find the three rock trails.";
+            hint = "Tap Map + to find the four rock trails.";
     }
     if (rut > .13f && fabsf(car.speed) < .5f && !car.tipped && !car.winching)
         hint = drive_modes.crawl ? "Bogged. Reverse out or hold Y to winch."
@@ -1589,12 +1605,35 @@ static void render(float dt) {
         cam_z += (z - cam_z) * k;
         cam_y += (y - cam_y) * k;
         cam_ready = true;
-        for (int i = 1; i <= 8; i++) {
-            float u = i * .125f;
-            float px = tx + (cam_x - tx) * u, pz = tz + (cam_z - tz) * u;
-            float ground = fmaxf(0, world_height(px, pz) + world_rock_lift(px, pz)) + .75f;
-            cam_y = fmaxf(cam_y, ty + (ground - ty) / u);
+        /* A rock face or a column should pull the view toward the cab
+         * instead of lifting it over the whole canyon. */
+        float dx = cam_x - tx, dz = cam_z - tz;
+        float length = fmaxf(.1f, hypotf(dx, dz));
+        float anchor = car.y + 1.31f;
+        float slope = fminf(1.08f, (cam_y - anchor) / length);
+        Precinct precinct = world_precinct((int)floorf(tz / 1200.f));
+        float north = precinct_z(precinct);
+        bool court = fabsf(tx - precinct.x) < 41.f && fabsf(tz - north) < 44.f;
+        bool below = under_viaduct(car.x, car.y, car.z);
+        int samples = length < 9.f ? 8 : 14;
+        for (int i = 1; i <= samples; i++) {
+            float u = (float)i / samples, d = u * length;
+            float px = tx + dx * u, pz = tz + dz * u;
+            float ground = fmaxf(0, below ? world_ground_sample(px, pz).height
+                                          : world_height(px, pz) + world_rock_lift(px, pz)) +
+                           .72f;
+            if ((below && viaduct_pier(px, pz)) ||
+                (court && naos_blocked(px - precinct.x, pz - north, precinct.key)) ||
+                ground > anchor + 1.06f * d) {
+                float keep = fminf(length, fmaxf(2.9f, d - length / samples - .24f));
+                cam_x = tx + dx * (keep / length);
+                cam_z = tz + dz * (keep / length);
+                length = keep;
+                break;
+            }
+            slope = fmaxf(slope, (ground - anchor) / d);
         }
+        cam_y = anchor + length * slope;
         heading = atan2f(tx - cam_x, tz - cam_z);
         /* Tilt the lens after resolving the boom against the slope. The
          * ground must constrain the eye, never how far up we can see. */
@@ -1932,7 +1971,7 @@ static bool update(float dt) {
         map_open = paused = true;
         page = (AtlasView){car.x, car.z, 2};
         float best = INFINITY;
-        for (int i = 0; i < CRAWL_COUNT; i++) {
+        for (int i = 0; i < TRAIL_COUNT; i++) {
             Site p = trailhead_at(trailhead_near(i, car.z), 0);
             float distance = hypotf(car.x - p.x, car.z - p.z);
             if (distance < best) {
@@ -1981,7 +2020,7 @@ static void loading(const char *stage) {
     C2D_DrawTriangle(150, 96, GOLD, 184, 49, GOLD, 220, 96, GOLD, .44f);
     C2D_DrawTriangle(186, 96, PAPER, 217, 61, PAPER, 251, 96, PAPER, .45f);
     label(0, 110, 400, .95f, PAPER, "SLOW TRAIL", true);
-    label(0, 149, 400, .48f, GOLD, "FOUR-PLAYER CONVOY   /   6.0", true);
+    label(0, 149, 400, .48f, GOLD, "MARBLE PASS   /   7.0", true);
     C2D_TargetClear(target_bot, PAPER);
     C2D_SceneBegin(target_bot);
     label(0, 103, 320, .56f, INK, stage, true);

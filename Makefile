@@ -18,7 +18,7 @@ APP_ICON := $(TOPDIR)/art/icon.png
 include $(DEVKITARM)/3ds_rules
 
 APP_TITLE		:=	Slow Trail
-APP_DESCRIPTION	:=	Convoy 6.0 - local play for up to four
+APP_DESCRIPTION	:=	Marble Pass 7.0 - four-player convoy
 APP_AUTHOR		:=	Slow Trail
 
 TARGET		:=	slow-trail
@@ -111,9 +111,9 @@ else
 $(OUTPUT).3dsx	:	$(OUTPUT).elf $(_3DSXDEPS)
 
 $(OFILES_SOURCES) : $(HFILES)
-# Keep driving and streamed geometry at -O2. Compact menus, networking and SD I/O
+# Keep the driving physics and terrain samplers at -O2. Compact meshes, UI and SD I/O
 # leave space for the procedural material and map code in the install ZIP.
-main.o board.o chart.o atlas.o survey.o ruts.o save.o album.o photos.o net.o net_protocol.o trip.o convoy.o rally.o sound.o : CFLAGS += -Os
+world.o formation.o naos.o model.o landmarks.o main.o board.o chart.o atlas.o survey.o ruts.o save.o album.o photos.o net.o net_protocol.o trip.o convoy.o rally.o sound.o : CFLAGS += -Os
 
 $(OUTPUT).elf	:	$(OFILES)
 

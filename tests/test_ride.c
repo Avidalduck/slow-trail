@@ -318,3 +318,11 @@ float world_bog(float x, float z) {
     (void)z;
     return 0;
 }
+
+Precinct world_precinct(int band) {
+    return (Precinct){.x = -8000, .z = 8000, .band = band};
+}
+float world_gate_line(Precinct p, float v) {
+    (void)v;
+    return p.x;
+}

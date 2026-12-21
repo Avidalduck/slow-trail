@@ -1,4 +1,4 @@
-SLOW TRAIL   /   CONVOY 6.0
+SLOW TRAIL   /   MARBLE PASS 7.0
 New Nintendo 3DS, New Nintendo 3DS XL and New Nintendo 2DS XL
 
 INSTALL OR UPDATE
@@ -75,6 +75,16 @@ Red Steps      Cross at the ford. Follow the wash past the arch.
 Split Ridge    Take the gold fork to the granite field. Try another
                line or tap AUTO to lock the rear on steep steps.
 
+Marble Pass    Follow the diamond beyond Home, turn right across the
+               wash and cross the stone bridge. Turn left at the far
+               end. The main slabs and steeper outside steps both
+               climb to the gate. Down for low, Select to crawl.
+
+From the south beach you can float under the two central arches.
+Keep away from the piers. Save and reload at either level in 7.0.
+Older versions cannot read saves made under the viaduct.
+Explore off the high road to find Sun Gate, Twin Gates and Stoa.
+
 PICK A LINE
 Follow the pale road past the cabin. Look left for the first ford and
 cross between the orange posts. In deep water the truck floats. Steer
@@ -125,7 +135,7 @@ tracks and can be crawled like other stones. A smaller watchtower
 stands on the canyon rim.
 
 DRIVE TOGETHER   /   2 TO 4
-1. Enable local wireless. Install version 6.0 on every system.
+1. Enable local wireless. Install version 7.0 on every system.
 2. One driver presses Start then Y to host. Up to three others press
    Start then R to join. You can also tap Local, then Host or Join.
    Join tries the first compatible open room. Retry if needed.

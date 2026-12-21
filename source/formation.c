@@ -1,0 +1,387 @@
+#include "formation.h"
+#include "massif.h"
+#include "naos.h"
+#include <stdlib.h>
+#include <string.h>
+#ifdef __3DS__
+#include <3ds.h>
+#else
+#define linearAlloc malloc
+#define linearFree free
+#endif
+
+/* Large outcrops can straddle several 15 m tiles. Keep one bed and one
+ * physical shell each, independent of terrain LOD and order of discovery. */
+enum { BLOCKS = 184, CAP = 24000 };
+static Shape blocks[BLOCKS];
+static uint8_t close_ids[BLOCKS], detail[BLOCKS];
+static int count, nearby, n;
+static uint32_t seed;
+static float last_x, last_z, ox, oz;
+static Vtx *mesh;
+
+void formations_init(uint32_t key) {
+    seed = key;
+    memset(blocks, 0, sizeof blocks);
+    mesh = linearAlloc(CAP * sizeof *mesh);
+    last_x = 1e18f;
+    n = nearby = count = 0;
+}
+void formations_free(void) {
+    if (mesh) linearFree(mesh);
+    mesh = NULL;
+    nearby = n = count = 0;
+}
+int formations_mesh(const Vtx **vertices) {
+    *vertices = mesh;
+    return n;
+}
+static float range2(float x, float z) {
+    float dx = x - last_x, dz = z - last_z;
+    return dx * dx + dz * dz;
+}
+static uint32_t step(uint32_t *state) {
+    *state = *state * 1664525u + 1013904223u;
+    return *state;
+}
+static void stone(float x, float z, float rx, float rz, float h, uint32_t key, int style) {
+    float d = range2(x, z);
+    if (d > 270 * 270 || (d > 120 * 120 && h < 1.7f) || count >= BLOCKS) return;
+    /* Preserve the expensive bedding samples on a streaming refresh.
+     * Swap reused entries to the front, discard old entries at the end. */
+    int i = count++;
+    for (int j = i; j < BLOCKS; ++j) {
+        const Massif *m = &blocks[j].m;
+        if (m->key == key && m->x == x && m->z == z && m->h == h && m->style == style && m->rx == rx &&
+            m->rz == rz) {
+            if (i != j) {
+                Shape tmp = blocks[i];
+                blocks[i] = blocks[j];
+                blocks[j] = tmp;
+            }
+            goto ready;
+        }
+    }
+    massif_form(blocks + i, (Massif){x, z, world_height(x, z), rx, rz, h, key, style});
+ready:
+    if (d < 80 * 80) close_ids[nearby++] = i;
+    detail[i] = d < 52 * 52 ? 0 : d < 112 * 112 ? 1 : 2;
+}
+
+static void marble(Precinct p) {
+    uint32_t k = p.key;
+    float s = (p.key & 1) ? 1 : -1;
+    if (p.band % 3 == 0) {
+        /* Joint-bounded fins. Each wall steps back at a different rate.
+         * The middle spine divides the ledge from the steep outer chute. */
+        for (int i = 0; i < 12; i++) {
+            float v = 13 + i * 10.f;
+            float x = world_gate_line(p, v);
+            float split = fminf(1, fmaxf(0, fminf((v - 26) / 18, (112 - v) / 20)));
+            for (int side = -1; side <= 1; side += 2) {
+                unsigned q = step(&k) >> 16;
+                float dir = side * s;
+                float r = 5 + (q & 7) * .72f;
+                float curb = side < 0 ? split * 17 : 0;
+                // Retreat at the outside of a bend, including the leading
+                // corner of a block on the downhill side.
+                float run = fmaxf(0, dir * (world_gate_line(p, v - 4) - x));
+                float base = x + dir * (5.55f + curb + run);
+                if (i == 0 && dir > 0) continue;
+                stone(base + dir * r, p.z + v, r, 5 + (q >> 4 & 3), 6 + (q >> 6 & 7), k, 1);
+                if ((i + side) % 3 != 0)
+                    stone(base + dir * (r + 9), p.z + v - 4, 10, 8 + (q >> 12 & 3), 11 + (q >> 9 & 7),
+                          step(&k), 1);
+                // Broken toe of the wall, separated from the main joint.
+                stone(base + dir * .6f, p.z + v - 2, 2.4f + (q >> 8 & 3) * .26f, 3.9f,
+                      1.6f + (q >> 3 & 7) * .56f, step(&k), 1);
+            }
+            if (i >= 4 && i <= 7) stone(x - s * 8.5f, p.z + v, 4.25f, 6, 6 + (k >> 29), k, 1);
+            float edge = (i % 2 ? -1 : 1);
+            // Off-camber traversable sheets, one shoulder under the axle.
+            step(&k);
+            stone(x + edge * (i % 3 ? 2.1f : 1), p.z + v + 2, 3.5f, 3.8f, .43f + .07f * (k >> 29), k, 1);
+        }
+        for (int i = 0; i < 6; i++) {
+            float u = 11 + (i % 3) * 12;
+            if (i < 3) stone(p.x + u, p.z - 12, 7, 7, 5 + (k >> 29), k, 1);
+            step(&k);
+            stone(p.x + u, p.z + ((i < 3) ? -1 : 1) * 8, 5, 3.3f, 1.8f + (k >> 30), k, 2);
+            stone(p.x + 126 + (i % 3) * 10, p.z + ((i < 3) ? -1 : 1) * 12, 6.5f, 7, 4 + (k >> 29), k, 2);
+        }
+        stone(p.x + 28, p.z + 1, 4, 3, .64f, k, 2);
+        stone(p.x + 16, p.z - 1, 4, 3, .72f, step(&k), 2);
+    }
+    // A broken rim silhouettes the opening. Leave the centre and side
+    // exits open, including the short east approach on isolated courts.
+    for (int i = 0; i < 10; i++) {
+        float side = i & 1 ? 1 : -1;
+        float v = (i / 2 - 2) * 13;
+        if (fabsf(v) < 6) continue;
+        unsigned q = step(&k) >> 16;
+        stone(p.x + side * (29 + (q & 3)), precinct_z(p) + v, 8, 7, 5 + (q >> 4 & 7), k,
+              p.band % 3 ? 0 : 1);
+    }
+}
+
+static void garden_walls(int line, int district) {
+    uint32_t k = seed + 3491u * line + 310409u * district;
+    int pieces = line == CRAWL_PRIMER ? 6 : 10;
+    for (int i = 0; i < pieces; i++) {
+        float x, z;
+        world_crawl_line(line, district, (i + .5f) / pieces, &x, &z);
+        for (int side = -1; side <= 1; side += 2) {
+            unsigned q = step(&k) >> 16;
+            float r = 5.5f + .69f * (q & 7);
+            bool across = line == CRAWL_GRANITE;
+            float dx = across ? 0 : side, dz = across ? side : 0;
+            float gap = 8.7f;
+            if (across && side < 0) r = fminf(r, 5.5f);
+            if (line == CRAWL_MESA) {
+                for (int j = -6; j <= 6; j += 3)
+                    gap = fmaxf(
+                        gap,
+                        8.7f + side * (world_mesa_x(district, z + j - 528 - 2400.f * district) - x));
+            }
+            if ((q & 16) && side > 0) continue;
+            if (line == CRAWL_PRIMER && (z > 83 || (i < 2 && side > 0))) continue;
+            float a = x + (r + gap) * dx, b = z + (r + gap) * dz;
+            int style = line == CRAWL_MESA ? 1 : 0;
+            if (world_reserved(a, b)) continue;
+            if (across) {
+                bool clear = true;
+                for (int j = -12; j <= 12; j += 3)
+                    if (fabsf(nearest_trail(a, b + j).x - a) < 14) clear = false;
+                if (!clear) continue;
+            }
+            stone(a, b, across ? 6 : r, across ? r : 6, 5 + (q >> 6 & 7), k, style);
+            stone(x + dx * (gap + 1) + 3 * dz, z + dz * (gap + 1) + 3 * dx, 3.7f, 3.7f,
+                  2 + (q >> 12 & 3), step(&k), style);
+        }
+    }
+}
+
+static void block(float x, float y, float z, float a, float b, float c, float f) {
+    n = mesh_box(mesh, n, CAP, x, y, z, a, b, c, f, .85f * f, .64f * f, 1);
+}
+
+/* A 72 m causeway. The arch intrados is shared by both faces. At
+ * distance omit the cornices and merge the coping into the deck. */
+static void crossing(Precinct p, bool close) {
+    float z = p.z, x = p.x + 44, w = GATE_HALF;
+    for (int i = 0; i <= 4; i++) {
+        float u = x + i * 18;
+        block(u, -.45f, z, 2, 3.95f, w, .74f);
+        block(u, 3, z, 2, .5f, w + .34f, .93f);
+        block(u, 7.75f, z, 2, 4.25f, w, .86f);
+        if (close) block(u, .14f, z, 2.36f, .88f, w + .5f, .62f);
+        for (int s = -1; s <= 1; s += 2) {
+            block(u, 13.54f, z + s * 2.91f, .47f, .58f, .36f, .9f);
+            if (close) block(u, 14.13f, z + s * 2.91f, .56f, .13f, .43f, 1);
+        }
+        if (i == 4) break;
+        float a = u + 2, b = 3.5f;
+        int steps = close ? 10 : 6;
+        for (int j = 1; j <= steps; j++) {
+            float t = j * 3.14159265f / steps;
+            float c = u + 9 - 7 * cosf(t), d = 3.5f + 7 * sinf(t);
+            for (int s = -1; s <= 1; s += 2) {
+                float v = z + s * w, f = (j & 1 ? .82f : .87f) * (s > 0 ? .86f : 1);
+                n = mesh_quad(mesh, n, CAP, a, 12, v, a, b, v, c, d, v, c, 12, v, f, .85f * f, .64f * f,
+                              1);
+            }
+            n = mesh_quad(mesh, n, CAP, a, b, z - w, c, d, z - w, c, d, z + w, a, b, z + w, .38f, .3f,
+                          .25f, 1);
+            a = c;
+            b = d;
+        }
+        block(u + 9, 12.45f, z, 9, .55f, w + .18f, .94f);
+        for (int s = -1; s <= 1; s += 2) {
+            float v = z + s * 2.92f;
+            block(u + 9, 13.17f, v, 9, .18f, .21f, .83f);
+            if (close) {
+                block(u + 9, 12.03f, v, .58f, 1.31f, .45f, .97f);
+                for (int j = 0; j < 3; j++) {
+                    float t = u + 3 + 6 * j;
+                    if ((i + j + s + 3) % 4 != 0) block(t, 13.48f, v, 2.96f, .15f, .23f, .95f);
+                }
+            }
+        }
+    }
+}
+
+/* Alternating dark and sunlit sides, with a low ring buried in the
+ * surface. A squat crown makes a clump of sage. Tall pairs are cypress. */
+static void foliage(float x, float y, float z, float r, float h, uint32_t key) {
+    static const float sine[] = {0, .866f, .866f, 0, -.866f, -.866f, 0, .866f};
+    bool tall = h > 2;
+    float red = tall ? .22f : key & 128 ? .60f : .97f;
+    float green = tall ? .38f : key & 128 ? .67f : .59f;
+    float blue = tall ? .24f : .16f;
+    for (int i = 0; i < 6; i++) {
+        float a = x + r * sine[i], b = z + r * (sine[i + 1] - .5f * sine[i]) * 1.1547f;
+        float c = x + r * sine[i + 1], d = z + r * (sine[i + 2] - .5f * sine[i + 1]) * 1.1547f;
+        float light = .82f + .29f * sine[i] + .06f * (i % 2);
+        float mid = y + h * (tall ? .33f : .22f);
+        n = mesh_tri(mesh, n, CAP, a, mid, b, c, mid, d, x + .16f * r, y + h, z, red * light,
+                     green * light, blue * light, 1);
+        n = mesh_tri(mesh, n, CAP, a, mid, b, c, mid, d, x, y - .85f, z, red * .4f, green * .4f,
+                     blue * .46f, 1);
+        if (n >= CAP) return;
+        for (int j = 0; j < 2; j++) {
+            Vtx *v = &mesh[n - 6 + j];
+            v->r *= .52f;
+            v->g *= .52f;
+            v->b *= .65f;
+        }
+    }
+}
+
+static void grove(Precinct p) {
+    float north = precinct_z(p);
+    uint32_t k = p.key;
+    if (range2(p.x, north) < 185 * 185) {
+        for (int s = -1; s <= 1; s += 2)
+            for (int i = -1; i <= 1; i += 2) {
+                float x = p.x + s * 19, z = north + 19 * i;
+                float h = 6 + (step(&k) >> 30);
+                foliage(x, p.y, z, 1.21f, h, k);
+                foliage(x + s * 2, p.y, z + 2, 1, h * .76f, k);
+                foliage(x - s * 2, p.y, z, 1.25f, 1.3f, k);
+            }
+    }
+    if (p.band % 3) return;
+    k = p.key;
+    for (int i = 0; i < 64; i++) {
+        unsigned q = step(&k) >> 12;
+        float side = i & 1 ? -1 : 1;
+        float v = i * 2.62f + (q & 3) * .39f;
+        float x = world_gate_line(p, v) + side * (3.7f + ((q >> 3) & 7) * .21f);
+        float z = p.z + v;
+        if (v > 131) {
+            x = p.x + side * (8 + ((q >> 6) & 7));
+            z = north - 24 + (q & 7) * .46f;
+        }
+        if (i < 6) {
+            x = p.x + 45 + i * 14;
+            z = p.z + side * 44;
+        }
+        if (range2(x, z) > 58 * 58 || n > CAP - 640) continue;
+        float y = world_height(x, z);
+        if (y < 0) continue;
+        float r = .37f + .086f * ((q >> 9) & 7);
+        foliage(x, y, z, r, r * 1.36f, k);
+        foliage(x - side * .45f, y, z + .68f, .68f * r, r * .93f, k);
+        foliage(x + side * .63f, y, z - .57f, .84f * r, r * 1.18f, k);
+    }
+}
+
+void formations_update(float x, float z) {
+    if (!mesh) return;
+    float nx = world_origin_x(), nz = world_origin_z();
+    if (nx == ox && nz == oz && range2(x, z) < 16 * 16) return;
+    ox = nx;
+    oz = nz;
+    last_x = x;
+    last_z = z;
+    count = n = nearby = 0;
+    int band = (int)floorf((z + 400) / 1200);
+    Precinct p = world_precinct(band);
+    float d = range2(p.x, precinct_z(p));
+    if (d < 430 * 430)
+        n = naos_model(mesh, n, CAP, p.x, p.y, precinct_z(p), p.key,
+                       d < 78 * 78     ? 0
+                       : d < 182 * 182 ? 1
+                                       : 2);
+    if (!(band % 3)) {
+        float bridge = range2(p.x + 80, p.z);
+        if (bridge < 360 * 360) crossing(p, bridge < 124 * 124);
+    }
+    if (fabsf(z - p.z) < 480 && fabsf(x - p.x) < 450) marble(p);
+    if (fabsf(z - 76) < 330) garden_walls(CRAWL_PRIMER, 0);
+    int mesa = (int)roundf((z - 620) / 2400);
+    if (fabsf(z - 620 - 2400 * mesa) < 350) garden_walls(CRAWL_MESA, mesa);
+    int fan = (int)roundf((z - 1096) / 3600);
+    if (fabsf(z - world_fan_z(fan)) < 275) garden_walls(CRAWL_GRANITE, fan);
+    /* Isolated clusters beyond the high road. Their spacing, profile and
+     * scree vary, and every peer gets the same keys in either direction. */
+    int cell = (int)floorf(z / 300);
+    for (int i = cell - 1; i <= cell + 1; i++) {
+        uint32_t k = seed ^ (uint32_t)i * 0xad82a09bu;
+        float b = i * 300.f + 85 + step(&k) % 127;
+        if (fabsf(b - p.z) < (band % 3 ? 100 : 255)) continue;
+        float a = world_spur(b).x - 64 - step(&k) % 26;
+        for (int j = 0; j < 10; j++) {
+            unsigned q = step(&k) >> 12;
+            float r = 3 + (q & 7);
+            float x0 = a + (int)(q >> 5 & 31) - 15, z0 = b + (j - 5) * 6;
+            if (x0 < world_spur(z0).x - 33 && !world_reserved(x0, z0))
+                stone(x0, z0, r, 4 + (q >> 11 & 3), 2 + (q >> 13 & 15), k, i % 3 ? 0 : 2);
+        }
+    }
+    for (int lod = 0; lod < 3; lod++)
+        for (int i = 0; i < count; ++i)
+            if (detail[i] == lod) n = massif_mesh(blocks + i, mesh, n, CAP, lod);
+    grove(p);
+    for (int i = 0; i < n; i++) {
+        mesh[i].x -= ox;
+        mesh[i].z -= oz;
+    }
+}
+
+bool formations_clear(float x, float z) {
+    int band = (int)floorf(z / 1200);
+    if (z - 1200.f * band > 400) return false;
+    Precinct p = world_precinct(band);
+    float u = x - p.x, v = z - p.z;
+    if (!(band % 3) && fabsf(u - 80) < 32 && fabsf(v) < 53) return true;
+    if (fabsf(u) < 22 && fabsf(z - precinct_z(p)) < 28) return true;
+    if (x < p.road && u > 0 && fabsf(v) < (band % 3 ? 5 : 6)) return true;
+    return !(band % 3) && v > -10 && v < 145 && u > -32 && u < 21;
+}
+/* Two physical levels share this strip. At river level it is the
+ * piers that block the truck. On the deck it is the raised kerbs. */
+bool under_viaduct(float x, float y, float z) {
+    if (y > GATE_DECK - 5) return false;
+    Precinct p = world_precinct((int)floorf(z / 1200));
+    return p.band % 3 == 0 && fabsf(x - p.x - 80) < 35 && fabsf(z - p.z) < 23;
+}
+bool viaduct_pier(float x, float z) {
+    Precinct p = world_precinct((int)floorf(z / 1200));
+    return fabsf(z - p.z) < 4.9f && fabsf(remainderf(x - p.x - 80, 18)) < 3.55f;
+}
+bool formations_solid(float x, float z) {
+    Precinct p = world_precinct((int)floorf(z / 1200));
+    float u = x - p.x, v = z - p.z;
+    if (!(p.band % 3) && fabsf(u - 80) < 36.8f && fabsf(v) > 1.92f && fabsf(v) < 4.6f) return true;
+    float w = z - precinct_z(p);
+    if (fabsf(fabsf(u) - 20) < 2.55f && fabsf(fabsf(w - 1) - 19) < 2.55f) return true;
+    return naos_blocked(u, w, p.key);
+}
+
+float formations_lift(float x, float z, float ground, float fx, float fz, float radius,
+                      const TyrePlane *plane) {
+    float top = -1e8f;
+    for (int i = 0; i < nearby; i++) {
+        const Shape *s = &blocks[close_ids[i]];
+        if (fabsf(s->m.x - x) > s->m.rx + .7f || fabsf(s->m.z - z) > s->m.rz + .7f) continue;
+        top = fmaxf(top, massif_hub(s, x, z, fx, fz, radius, plane));
+    }
+    if (top < -1e7f) return 0;
+    if (!radius) ground = world_height(x, z);
+    return fmaxf(0, top - ground - (plane ? plane->support : radius));
+}
+
+bool formations_wall(float x, float z, float y, float fx, float fz) {
+    for (int i = 0; i < nearby; i++) {
+        const Shape *s = blocks + close_ids[i];
+        if (s->m.h < 1.6f || fabsf(x - s->m.x) > s->m.rx + 2.3f || fabsf(z - s->m.z) > s->m.rz + 2.3f)
+            continue;
+        for (int a = -1; a <= 1; a += 2)
+            for (int b = -1; b <= 1; b += 2)
+                if (massif_top(s, x + 1.72f * a * fx + .89f * b * fz,
+                               z + 1.72f * a * fz - .89f * b * fx) > y + 1.48f)
+                    return true;
+    }
+    return false;
+}

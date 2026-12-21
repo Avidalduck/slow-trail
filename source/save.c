@@ -1,5 +1,6 @@
 #define _POSIX_C_SOURCE 200809L
 #include "save.h"
+#include "formation.h"
 #include "rig.h"
 #include "journey.h"
 #include <stdio.h>
@@ -22,8 +23,11 @@ static uint32_t digest(const void *s, size_t size) {
 static uint32_t checksum(const SaveData *s) {
     return digest(s, offsetof(SaveData, checksum));
 }
+bool save_under_bridge(const SaveData *s) {
+    return (s->drag_off & 2) != 0;
+}
 bool save_drag(const SaveData *s) {
-    return !s->drag_off;
+    return !(s->drag_off & 1);
 }
 bool save_lights(const SaveData *s) {
     return s->lights != 0;
@@ -39,7 +43,7 @@ SaveData snapshot(const Truck *t, double clock) {
                   .distance = t->distance,
                   .low_gear = t->low,
                   .lights = t->lights,
-                  .drag_off = !t->drag,
+                  .drag_off = (t->drag ? 0 : 1) | (under_viaduct(t->x, t->y, t->z) ? 2 : 0),
                   .cabin_count = world_cabin_count()};
     /* The on-disk clock is single precision. Round the last instant of
      * the day to midnight without accepting out-of-range input. */
@@ -51,7 +55,7 @@ SaveData snapshot(const Truck *t, double clock) {
 }
 static bool valid(const SaveData *s) {
     if (s->magic != MAGIC || s->version != VERSION || s->checksum != checksum(s) || s->low_gear > 1 ||
-        s->lights > 1 || s->drag_off > 1 || s->cabin_count > MAX_CABINS)
+        s->lights > 1 || s->drag_off > 3 || s->cabin_count > MAX_CABINS)
         return false;
     if (!(fabsf(s->x) <= 1e7f && fabsf(s->z) <= 1e7f && fabsf(s->yaw) <= 6.29f && s->time_of_day >= 0 &&
           s->time_of_day < 1 && s->distance >= 0 && s->distance < 1e10f))

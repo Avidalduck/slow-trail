@@ -403,10 +403,12 @@ static const Mesa *mesa(int p) {
     /* Project the wash upstream from the arch, bounding the change in
      * transverse position in both directions. A bend can then be driven
      * at full lock even on banks pushed sideways by the ford apron. */
-    for (int i = 9; i > 0; i--) m->x[i] = larger(m->x[i], m->x[i + 1] - 31);
+    for (int i = 9; i > 0; i--)
+        m->x[i] = larger(m->x[i], m->x[i + 1] - 31);
     m->x[0] = larger(larger(m->x[0], rim), m->x[2] - 31);
     m->x[1] = m->x[0];
-    for (int i = 2; i <= 10; i++) m->x[i] = larger(m->x[i], m->x[i - 1] - 31);
+    for (int i = 2; i <= 10; i++)
+        m->x[i] = larger(m->x[i], m->x[i - 1] - 31);
     m->slot = 1.5f * cell((m->x[0] + 32 + 5 * knot(p, 0x85fea137u)) / 1.5f + .5f);
     m->shoulder = smaller(34, 23 + 16 * knot(p, 0x358cfa15u));
     m->scale = 1 + .17f * knot(p, 0xc3997bd7u);
@@ -613,6 +615,130 @@ static float sandstone(const Mesa *m, float x, float t, float dx, float weight, 
     return floor + wall;
 }
 
+/* Each 1.2 km band has one ruin. Every third band also has an approach
+ * cut through the terraces and a lakeside viaduct. Work in metres from
+ * the west end of the crossing, with +Z leading to the gate. */
+static Precinct courts[8];
+static uint32_t court_seeds[8];
+static unsigned court_valid;
+
+Precinct world_precinct(int band) {
+    unsigned index = (unsigned)band & 7;
+    Precinct *p = courts + index;
+    if ((court_valid & (1u << index)) && p->band == band && court_seeds[index] == world_key) return *p;
+    court_valid |= 1u << index;
+    court_seeds[index] = world_key;
+    uint32_t key = world_key ^ ((uint32_t)band * 0x624b7bddu);
+    key ^= (key >> 11) * 0xc2b2ae35u;
+    *p = (Precinct){.band = band, .key = key};
+    float z = 1200.f * band;
+    if (band % 3) {
+        z += (band % 3 == 1 || band % 3 == -2 ? 265.f : 146.f) + 81 * knot(band, 0xd52a10afu);
+        TrailPoint spur = world_spur(z);
+        p->x = spur.x - 76 - (key % 21);
+        for (int off = -32; off <= 32; off += 4)
+            p->x = smaller(p->x, world_spur(z + off).x - 52);
+        p->z = z;
+        p->y = spur.height + 7;
+        p->road = spur.x;
+        return *p;
+    }
+    p->z = z + (band ? 84 + (int)(key % 21) : 96);
+    TrailPoint entry = world_trail(p->z);
+    p->road = entry.x;
+    p->descent = entry.height - GATE_DECK;
+    p->x = p->road - 202 - (band ? key % 23 : 0);
+    // High districts need extra run to descend from the mountain road
+    // to the same water datum. Reserve level ground at both ends.
+    if (p->descent > 17) p->x = smaller(p->x, p->road - 150 - 2.85f * p->descent);
+    // The viaduct and terrace must stay clear of even the tightest pass.
+    for (int off = -52; off <= 216; off += 12)
+        p->x = smaller(p->x, world_spur(p->z + off).x - (off < 58 ? 136 : 97));
+    p->y = GATE_DECK + 24;
+    return *p;
+}
+
+float world_gate_line(Precinct p, float v) {
+    float mirror = p.key & 1 ? 1 : -1;
+    return p.x + mirror * (-6 * fade((v - 9) / 26) + 13 * fade((v - 36) / 34) -
+                           11 * fade((v - 73) / 31) + 4 * fade((v - 105) / 22));
+}
+
+static float ruins(Precinct p, float x, float z, float h, float grit, float shelf, float rib,
+                   WorldSample *a, bool deck) {
+    float u = x - p.x, v = z - p.z, w = fabsf(u), t = fabsf(v);
+    float blend, cut, road = 0;
+    if (p.band % 3) {
+        // A short spur to an isolated portico at the edge of the ridge.
+        float distance = larger(w - 21, t - 26);
+        blend = 1 - fade(distance / 24);
+        if (u > 14 && u < p.road - p.x && t < 12) {
+            float ramp = fade((p.road - x - 8) / larger(32, p.road - p.x - 32));
+            blend = larger(blend, ramp * (1 - fade((t - 4) / 8)));
+        }
+        if (blend <= 0) return h;
+        cut = p.y;
+    } else {
+        if (u < -87 || v < -80 || v > 248 || x > p.road - 10) return h;
+        float mid = world_gate_line(p, v) - p.x;
+        float dx = u - mid;
+        // Protect the lower shore, then carve two passages through the
+        // same jointed bed. The outer one has three sharper lips.
+        float split = fade((v - 26) / 22) * fade((112 - v) / 23);
+        float outer = dx * (p.key & 1 ? 1 : -1) + 17 * split;
+        float side = smaller(fabsf(dx), fabsf(outer));
+        float edge = side - 6 + 1.1f * shelf;
+        float wall = 8 * fade(edge / 5) + 10 * fade((edge - 10 + 2 * shelf) / 6) +
+                     11 * fade((edge - 20 + 4 * rib) / 6);
+        float shelfline = 6 * fade((v - 12) / 26) + 9 * fade((v - 44) / 32) + 6 * fade((v - 86) / 25) +
+                          3 * fade((v - 111) / 18);
+        float lee = split * fade((fabsf(dx) - 4) / 8);
+        float pitch = 4 * fade((v - 45) / 9) + 4.5f * fade((v - 64) / 10) + 3 * fade((v - 80) / 7);
+        shelfline = mix(shelfline, 6 + pitch, lee);
+        float rough = fade((v - 10) / 15) * fade((132 - v) / 15);
+        float crest = fade((v - 8) / 14) * fade((150 - v) / 29);
+        float canyon = GATE_DECK + shelfline + wall * crest +
+                       rough * (.13f * grit + .48f * shelf + 1.1f * rib + lee * .54f * grit);
+        float axis = fabsf(u - 80);
+        float shore = axis + fade((t - 6) / 24) * (5 * shelf + 6 * rib);
+        float basin = (1 - fade((shore - 20) / 14)) * (1 - fade((t - 23 - 8 * shelf) / 23));
+        float lake = mix(GATE_DECK + fade((t - 6) / 14) * (3.7f * rib + 1.6f * shelf), -3.6f, basin);
+        // Low broken shoreline below the arches. The southern apron
+        // descends to a launch beach, with shallows on the opposite bank.
+        float strand = fade((t - 9) / 22) * fade((57 - t) / 9) * (1 - fade((axis - 29) / 12));
+        float cove = fade((t - 26) / 18);
+        float beach = mix(-3.6f, 1.6f + 1.4f * shelf, cove) + fade((axis - 21) / 16) * 8;
+        lake = mix(lake, beach, strand);
+        if (deck && axis <= 36 && t <= GATE_HALF) lake = GATE_DECK;
+        cut = mix(canyon, lake, fade((u - 24) / 16) * fade((128 - v) / 64));
+        // Levelling for the colonnade includes one ring of terrain
+        // vertices beyond the paving, keeping seams away from the feet.
+        float pad = larger(w - 23, fabsf(v - GATE_NORTH) - 28);
+        cut = mix(p.y, cut, fade(pad / 18));
+        float land = fade((u + 82) / 36) * fade((v + 78) / 32) * fade((245 - v) / 34);
+        float west = land * fade((80 - u) / 32);
+        float lakebed = fade((u - 10) / 25) * fade((v + 76) / 29) * fade((80 - v) / 35);
+        float entry = fade((u - 16) / 20) * (1 - fade((t - 6) / 14));
+        blend =
+            larger(west, larger(lakebed * fade((145 - u) / 25), entry * fade((p.road - x - 54) / 46)));
+        if (u > 117 && p.descent > 17) {
+            float approach = fade((u - 120) / (p.road - p.x - 150));
+            cut += p.descent * approach;
+            blend = larger(blend, entry * fade((p.road - x - 16) / 14));
+        }
+        if (blend <= 0) return h;
+        if (u > 117) cut += fade((u - 117) / 20) * (.18f * grit + .6f * shelf + 1.2f * rib);
+        road = u >= 20 ? 1 - fade((t - 1.6f) / 2) : 1 - fade((side - 1.4f) / 2);
+        road *= 1 - fade((v - 116) / 15);
+    }
+    if (a) {
+        a->trail = mix(a->trail, .46f * road, blend);
+        a->moisture = mix(a->moisture, .23f, blend);
+        a->rock = mix(a->rock, .72f + .17f * shelf, blend);
+    }
+    return mix(h, cut, blend);
+}
+
 static inline float surface(float x, float z, WorldSample *material, bool deck) {
     const District *sites = district(cell(z / 3600));
     const Section *s = section(z);
@@ -764,6 +890,18 @@ static inline float surface(float x, float z, WorldSample *material, bool deck) 
     if (fabsf(z - camp.z) < 14 && d > 7) {
         float pad = larger(fabsf(x - camp.x), fabsf(z - camp.z));
         h = mix(h, sites->camp_y, (1 - fade((pad - 6) / 8)) * fade((d - 7) / 6));
+    }
+    if (x < s->spur.x - 8 && x < s->road.x - 8) {
+        int band = cell(z / 1200.f);
+        float station = z - band * 1200.f;
+        if (station < 400) {
+            // world_precinct may displace the cached section.
+            float clear = s->spur.x - x;
+            Precinct p = world_precinct(band);
+            float modified = ruins(p, x, z, h, grit, shelf, rib, material, deck);
+            h = mix(h, modified, fade((clear - 8) / 10));
+        }
+        return h;
     }
     return loop ? river_loop(sites, s, x, z, h, material, deck) : h;
 }

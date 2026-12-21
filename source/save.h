@@ -6,12 +6,15 @@ typedef struct {
     uint32_t magic, version, seed;
     float x, z, yaw, time_of_day, distance;
     /* The last two bytes used to be zero-filled padding. The negative
-     * drag flag preserves drag-on, lights-off defaults in old saves. */
+     * drag flag preserves drag-on, lights-off defaults in old saves.
+     * Bit 1 of drag_off records the water level under the viaduct.
+     * It is zero for all legacy saves and all other locations. */
     uint8_t low_gear, cabin_count, lights, drag_off;
     float cabin_x[MAX_CABINS], cabin_z[MAX_CABINS];
     uint32_t checksum;
 } SaveData;
 SaveData snapshot(const Truck *t, double clock);
+bool save_under_bridge(const SaveData *s);
 bool save_drag(const SaveData *s);
 bool save_lights(const SaveData *s);
 bool save_write(const char *path, const SaveData *data);

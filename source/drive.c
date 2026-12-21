@@ -1,4 +1,5 @@
 #include "drive.h"
+#include "formation.h"
 #include "rig.h"
 #include "surface.h"
 #include "world.h"
@@ -30,13 +31,13 @@ static float marsh(WorldSample s, float x, float z) {
 
 /* Fixed wheel footprint for the underlying tangent plane. Keep the grade
  * separate from rock contacts: a tyre climbing a stone isn't a cliff. */
-static Footprint sample(Truck *t, float fx, float fz) {
+static Footprint sample(Truck *t, float fx, float fz, bool below) {
     Footprint s;
     /* The bow can float before the rear axle leaves the bank. Build
      * the support plane from the higher of bed and buoyant draft. */
     for (int i = 0; i < 4; i++) {
         float x = t->x + nose[i] * fx + left[i] * fz, z = t->z + nose[i] * fz - left[i] * fx;
-        s.patch[i] = world_sample(x, z);
+        s.patch[i] = below ? world_ground_sample(x, z) : world_sample(x, z);
         s.bog[i] = marsh(s.patch[i], x, z);
         float ground = s.patch[i].height;
         s.terrain[i] = fmaxf(ground, -DRAFT);
@@ -48,7 +49,7 @@ static Footprint sample(Truck *t, float fx, float fz) {
     s.normal = sqrtf(1 + t->grade * t->grade + t->bank * t->bank);
     s.roll = atanf(t->bank);
     s.pitch = atan2f(t->grade, sqrtf(1 + t->bank * t->bank));
-    WorldSample under = world_sample(t->x, t->z);
+    WorldSample under = below ? world_ground_sample(t->x, t->z) : world_sample(t->x, t->z);
     float bed = under.height;
     t->surface = surface_at(under, -bed, t->wetness, t->snow).kind;
     if (t->surface != SURF_SNOW && marsh(under, t->x, t->z) > .2f) t->surface = SURF_MUD;
@@ -162,7 +163,7 @@ static void settle(Truck *t, int i, float soil, float dt) {
 
 static void suspension(Truck *t, float dt, float accel, float yaw_rate) {
     float fx = sinf(t->yaw), fz = cosf(t->yaw);
-    Footprint s = sample(t, fx, fz);
+    Footprint s = sample(t, fx, fz, under_viaduct(t->x, t->y, t->z));
     float tyre = tyre_radius(t->kit), extension = lift_height(t->kit);
     float clearance = extension + (tyre - .42f);
     if (!dt) {
@@ -355,7 +356,13 @@ static void suspension(Truck *t, float dt, float accel, float yaw_rate) {
 }
 
 void park(Truck *t, float x, float z, float yaw) {
-    *t = (Truck){.x = x,
+    park_on_layer(t, x, z, yaw, false);
+}
+void park_on_layer(Truck *t, float x, float z, float yaw, bool below) {
+    /* Initial suspension chooses the layer from this datum, then
+     * computes the actual parked height and spring travel. */
+    *t = (Truck){.y = below ? 0 : GATE_DECK,
+                 .x = x,
                  .z = z,
                  .yaw = yaw,
                  .low = t->low,
@@ -543,7 +550,13 @@ static DriveResult step(Truck *t, Controls pad, float dt) {
     float ground = world_height(t->x, t->z);
     /* A drop can put the previous position inside a tree or cabin. Block
      * entry from outside but let the truck drive or be towed back out. */
-    if (t->y < ground + 6 && world_obstacle(t->x, t->z) && !world_obstacle(x, z)) result = BLOCKED;
+    if (under_viaduct(t->x, t->y, t->z)) {
+        if (viaduct_pier(t->x, t->z) && !viaduct_pier(x, z)) result = BLOCKED;
+    } else if (t->y < ground + 6 && world_obstacle(t->x, t->z) && !world_obstacle(x, z))
+        result = BLOCKED;
+    float ux = sinf(t->yaw), uz = cosf(t->yaw);
+    if (formations_wall(t->x, t->z, t->y, ux, uz) && !formations_wall(x, z, t->y, ux, uz))
+        result = BLOCKED;
     if (result == BLOCKED) {
         t->x = x;
         t->z = z;
