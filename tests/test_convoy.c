@@ -329,7 +329,7 @@ int main(void) {
                     rescue(hz, guest, x, z, turns * .5f * pi);
     }
     world_free();
-    puts("60 paired collision and clearance checks, 144 truck setups, peer wheels, 36 boulder rescues, "
+    puts("60 paired collision and clearance checks, 528 truck setups, peer wheels, 36 boulder rescues, "
          "river tow and "
          "release passed");
 }

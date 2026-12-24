@@ -18,7 +18,7 @@ APP_ICON := $(TOPDIR)/art/icon.png
 include $(DEVKITARM)/3ds_rules
 
 APP_TITLE		:=	Slow Trail
-APP_DESCRIPTION	:=	High Torque 11.1 - four-player convoy
+APP_DESCRIPTION	:=	Fuel Trails 12.0 - four-player convoy
 APP_AUTHOR		:=	Slow Trail
 
 TARGET		:=	slow-trail

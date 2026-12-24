@@ -1,4 +1,5 @@
 #include "chart.h"
+#include "station.h"
 #include "fractures.h"
 #include "survey.h"
 #include "trip.h"
@@ -192,6 +193,32 @@ static void constrain(float *x, float *y) {
     *x = mx + (*x - mx) / k;
     *y = my + (*y - my) / k;
 }
+static void pump_icon(float x, float y, bool focus) {
+    u32 blue = hud_rgb(20, 105, 138);
+    C2D_DrawCircleSolid(x, y, .58f, focus ? 11 : 9, focus ? GOLD : INK);
+    C2D_DrawCircleSolid(x, y, .59f, focus ? 9.5f : 8, blue);
+    C2D_DrawRectSolid(x - 4, y - 5, .60f, 7, 10, PAPER);
+    C2D_DrawRectSolid(x - 3, y - 4, .61f, 5, 3, blue);
+    C2D_DrawRectSolid(x - 5, y + 4, .60f, 9, 2, PAPER);
+    C2D_DrawRectSolid(x + 2, y + 1, .60f, 4, 2, PAPER);
+    C2D_DrawRectSolid(x + 5, y - 3, .60f, 1, 5, PAPER);
+    C2D_DrawRectSolid(x + 4, y - 4, .60f, 2, 2, PAPER);
+}
+static void pumps(const Bearing *b) {
+    float half = half_h / scale;
+    for (int i = station_index(eye.z - half); i <= station_index(eye.z + half); ++i) {
+        if (b->locate && i == b->pump) continue;
+        Site p = station_at(i);
+        float x = xat(p.x) + 10, y = yat(p.z);
+        if (inside(x, y, 10)) pump_icon(x, y, false);
+    }
+    if (!b->locate) return;
+    Site p = station_at(b->pump);
+    float x = xat(p.x), y = yat(p.z);
+    if (hypotf(x - xat(b->car->x), y - yat(b->car->z)) < 22) x += 20;
+    constrain(&x, &y);
+    pump_icon(x, y, true);
+}
 void chart_draw(AtlasView view, bool big, const Bearing *b) {
     eye = view;
     large = big;
@@ -240,6 +267,7 @@ void chart_draw(AtlasView view, bool big, const Bearing *b) {
         }
         C2D_DrawCircleSolid(x, y, .57f, 2, INK);
     }
+    pumps(b);
     // At driving zoom a whole convoy can fit under one arrow. Fan
     // numbered dots out along their bearings and keep a line to each rig.
     float x = xat(b->car->x), y = yat(b->car->z);

@@ -5,8 +5,8 @@ from pathlib import Path
 import struct
 from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 
-IMAGE_LIMIT = 512 * 1024
-ZIP_LIMIT = 304 * 1024
+IMAGE_LIMIT = 544 * 1024
+ZIP_LIMIT = 336 * 1024
 SD_PATH = "3ds/slow-trail/slow-trail.3dsx"
 
 
@@ -15,7 +15,7 @@ def validate(image, icon):
         if not ok:
             raise ValueError(reason)
 
-    require(44 <= len(image) <= IMAGE_LIMIT, "missing, truncated or >512 KiB image")
+    require(44 <= len(image) <= IMAGE_LIMIT, "missing, truncated or >544 KiB image")
     magic, header, reloc, version, flags, code, rodata, data, bss, off, size, romfs = struct.unpack_from(
         "<4sHH9I", image
     )
@@ -42,7 +42,7 @@ def pack(folder, output):
         if z.testzip() or {name: z.read(name) for name in z.namelist()} != files:
             raise ValueError("SD archive failed readback")
     if output.stat().st_size > ZIP_LIMIT:
-        raise ValueError("SD ZIP exceeds project budget of 304 KiB")
+        raise ValueError("SD ZIP exceeds project budget of 336 KiB")
     print(f"{len(image):,} bytes in 3DSX, {output.stat().st_size:,} bytes in SD ZIP")
     print(f"3DSX SHA256 {hashlib.sha256(image).hexdigest()}")
 

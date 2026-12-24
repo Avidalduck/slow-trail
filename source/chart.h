@@ -12,7 +12,8 @@ typedef struct {
     int points;
     const CabinRow *cabin;
     Site target;
-    bool pinned;
+    bool pinned, locate;
+    int pump;
 } Bearing;
 
 bool chart_init(void);

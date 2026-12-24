@@ -101,7 +101,14 @@ typedef struct {
     uint8_t prefix[16];
     uint32_t checksum;
 } LegacyBook;
-_Static_assert(offsetof(Logbook, earned) == 16 && sizeof(Logbook) == 24, "Logbook migration");
+// 8.0 through 11.1 included finishes but no fuel account.
+typedef struct {
+    uint8_t prefix[20];
+    uint32_t checksum;
+} FinishBook;
+_Static_assert(offsetof(Logbook, earned) == 16 && offsetof(Logbook, account) == 20 &&
+                   sizeof(Logbook) == 52,
+               "Logbook migration");
 typedef union {
     LegacyBook legacy;
     Checkpoint checkpoint;
@@ -117,17 +124,15 @@ static bool valid_record(const Record *r, size_t size) {
         return c->checksum == digest(c, offsetof(Checkpoint, checksum)) && valid(&c->drive) &&
                valid_trip(c->region, c->job, c->stage);
     }
-    if (size == sizeof(Logbook) || size == sizeof(LegacyBook)) {
-        Logbook upgraded = {0};
-        const Logbook *b = &r->book;
-        if (size == sizeof(LegacyBook)) {
-            memcpy(&upgraded, r->legacy.prefix, sizeof r->legacy.prefix);
-            upgraded.checksum = r->legacy.checksum;
-            b = &upgraded;
-        }
-        return b->magic == BOOK_MAGIC && b->checksum == digest(r, size - sizeof b->checksum) &&
-               valid_rewards(b->earned, b->livery) && b->rig < RIG_COUNT && b->kit < KIT_CARGO &&
-               b->badges < 32 && b->sites < 64 && valid_trip(b->region, b->job, b->stage);
+    if (size == sizeof(Logbook) || size == sizeof(FinishBook) || size == sizeof(LegacyBook)) {
+        Logbook b = {0};
+        size_t bytes = size - sizeof b.checksum;
+        memcpy(&b, r, bytes);
+        memcpy(&b.checksum, (const uint8_t *)r + bytes, sizeof b.checksum);
+        return b.magic == BOOK_MAGIC && b.checksum == digest(r, bytes) &&
+               valid_rewards(b.earned, b.livery) && b.rig < RIG_COUNT && b.kit < KIT_CARGO &&
+               (b.rig < RIG_BUGGY || (b.account.owned & (1u << b.rig))) && account_valid(&b.account) &&
+               b.badges < 32 && b.sites < 64 && valid_trip(b.region, b.job, b.stage);
     }
     if (size == sizeof(SaveData)) return valid(&r->drive);
     if (size == sizeof(LegacyGuide))
@@ -168,7 +173,8 @@ static bool commit_record(const char *path, const Record *data, size_t size) {
         return false;
     }
     if (read_one(path, &probe, size) ||
-        (size == sizeof(Logbook) && read_one(path, &probe, sizeof(LegacyBook))) ||
+        (size == sizeof(Logbook) &&
+         (read_one(path, &probe, sizeof(FinishBook)) || read_one(path, &probe, sizeof(LegacyBook)))) ||
         (size == sizeof(Guide) && read_one(path, &probe, sizeof(LegacyGuide))) ||
         (size == sizeof(Checkpoint) && read_one(path, &probe, sizeof(SaveData)))) {
         remove(bak);
@@ -337,24 +343,34 @@ bool guide_record(const char *path, Guide *guide, int kind, float range) {
     frame.number[kind] = 1;
     return guide_record_frame(path, guide, &frame);
 }
-bool book_load(const char *path, Logbook *out) {
-    if (strlen(path) > 180) return false;
-    char bak[192];
-    snprintf(bak, sizeof bak, "%s.bak", path);
-    for (int i = 0; i < 2; i++) {
-        const char *file = i ? bak : path;
+SaveStatus book_inspect(const char *path, Logbook *out) {
+    if (!path || strlen(path) > 180) return SAVE_BLOCKED;
+    char other[192];
+    bool damaged = false;
+    for (int i = 0; i < 3; i++) {
+        if (i) snprintf(other, sizeof other, "%s.%s", path, i == 1 ? "bak" : "tmp");
+        const char *file = i ? other : path;
         Record r;
-        if (read_one(file, &r, sizeof *out)) {
+        SaveStatus status = inspect_one(file, &r, sizeof *out);
+        if (status == SAVE_EMPTY) continue;
+        if (status == SAVE_READY) {
             *out = r.book;
-            return true;
+            return i ? SAVE_RECOVERED : SAVE_READY;
         }
-        if (read_one(file, &r, sizeof(LegacyBook))) {
-            *out = (Logbook){0};
-            memcpy(out, r.legacy.prefix, sizeof r.legacy.prefix);
-            return true;
+        static const size_t old_sizes[] = {sizeof(FinishBook), sizeof(LegacyBook)};
+        for (int j = 0; j < 2; j++) {
+            if (!read_one(file, &r, old_sizes[j])) continue;
+            *out = (Logbook){.account = START_ACCOUNT};
+            memcpy(out, &r, old_sizes[j] - sizeof out->checksum);
+            return i ? SAVE_RECOVERED : SAVE_READY;
         }
+        damaged = true;
     }
-    return false;
+    return damaged ? SAVE_BLOCKED : SAVE_EMPTY;
+}
+bool book_load(const char *path, Logbook *out) {
+    SaveStatus status = book_inspect(path, out);
+    return status == SAVE_READY || status == SAVE_RECOVERED;
 }
 bool book_save(const char *path, const Logbook *book) {
     Record r = {.book = *book};

@@ -40,6 +40,12 @@ uint32_t net_id(int slot) {
     if (!radio.bound || slot < 1 || slot > NET_PLAYERS) return 0;
     return radio.group.slot[slot].guest;
 }
+void net_pay(int slot, uint32_t total) {
+    if (!net_is_host() || slot < 2 || !net_id(slot)) return;
+    TrailGroup *g = &radio.group;
+    if (g->pay[slot] != total) g->slot[1].send_in = 0;
+    g->pay[slot] = total;
+}
 unsigned net_members(void) {
     unsigned mask = 1u << 1;
     for (int i = 2; i <= NET_PLAYERS; i++)

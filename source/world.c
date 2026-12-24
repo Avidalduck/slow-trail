@@ -1,4 +1,5 @@
 #include "world.h"
+#include "station.h"
 #include "formation.h"
 #include "surface.h"
 #include "fractures.h"
@@ -452,6 +453,12 @@ static int hillside(int n, int level, int cx, int cz) {
 static bool lane_reserved(float x, float z, WorldSample a) {
     float near_z = 24 + 300 * roundf((z - 24) / 300);
     float near_x = world_trail(near_z).x - 11;
+    // Reserve the whole canopy, even where it crosses a tile boundary.
+    if (fabsf(z - near_z) < 3.5f) {
+        int stop = station_index(near_z);
+        if (near_z == 24.f + 600.f * stop && fabsf(x - station_at(stop).x - .55f) < 3.1f)
+            return true;
+    }
     return (fabsf(z - world_ford_z(z)) < 10 && x >= world_trail(z).x - 2 &&
             x <= world_river_x(z) + 65) ||
            world_reserved(x, z) || world_crawl_clear(x, z) || a.trail > 0 ||
@@ -1560,7 +1567,7 @@ void world_draw(float cx, float cz, float fx, float fz, float far_plane, float t
     draw_scene((View){cx, cz, fx, fz, far_plane, submit, 0, 0, 0}, time);
 }
 int world_obstacle(float x, float z) {
-    if (formations_solid(x, z)) return 1;
+    if (station_solid(x, z) || formations_solid(x, z)) return 1;
     for (int i = 0; i < PER_LEVEL; i++) {
         Chunk *s = &g_slots[i];
         if (!s->vbo) continue;

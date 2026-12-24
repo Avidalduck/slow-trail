@@ -1,4 +1,4 @@
-SLOW TRAIL   /   HIGH TORQUE 11.1
+SLOW TRAIL   /   FUEL TRAILS 12.0
 New Nintendo 3DS, New Nintendo 3DS XL and New Nintendo 2DS XL
 
 INSTALL OR UPDATE
@@ -6,8 +6,8 @@ Back up /3ds/slowtrail/ on your SD card before updating. Extract the ZIP
 and merge its 3ds folder into the card root. Check that this file exists.
     /3ds/slow-trail/slow-trail.3dsx
 Open Slow Trail in the Homebrew Launcher. For local play, install
-11.1 on every system. The host shares both world type and seed.
-Check for TORQUE / 11.1 at startup. The master QR follows new builds.
+12.0 on every system. The host shares both world type and seed.
+Check for FUEL / 12.0 at startup. The master QR follows new builds.
 Version-specific codes, including the 9.0 QR, keep their original build.
 Old save in a new rock face? The game looks for a safe spot nearby
 when you load. Back up your saves before updating the terrain.
@@ -53,6 +53,7 @@ Hold Y                  Winch a partner, tree or uphill rock
 X                       Right the truck where you rolled over
 Tap AUTO by the speed   Lock rear, then both axles, then back to AUTO
 Tap Trips / Start, Left  Trips, Garage, Atlas and Awards
+Tap fuel gauge / Trips X Station, Cans + crew and Fuel run
 Tap Map +               Respawn at a cabin or pin a rock trail
 Tap Lights              Toggle headlights
 Tap Horn / Honk         Sound the horn. Every driver hears it
@@ -66,6 +67,50 @@ Start then ZL           Toggle Circle Pad Y. Inverted by default
                         One setting for all saves and both camera modes
 Start then Select       Toggle the performance display
 Start then X            Save and quit. Guests keep their solo autosave
+
+GAS STATIONS
+Each world starts with $120 and 40 L. Drive to a blue pump on the map.
+Home has one. Look for another every second cabin on the valley road.
+The gauge turns red at 10 L. Climbing, cargo and winching use extra fuel.
+Empty trucks can coast, brake and be towed.
+
+Tap the gauge, press X on Trips or press ZR on the pause screen.
+Switch tabs with L/R. Use Up/Down to highlight, A to accept and B to exit.
+Park on firm ground within 16 m of a pump. Release both pedals.
+  Station       Fill truck at $1 per litre, rounded up to a whole dollar.
+                A small wallet buys a partial fill. Toggle Pump locator
+                to follow a blue marker even when the tank is full.
+  Carry fuel    Buy up to three empty 10 L cans for $40 each. Choose
+                Fill spare cans to put fuel in them. Watch the tailgate.
+  Cans + crew   Pick Refuel my truck or Give to P2, P3, etc. Both drivers
+                must park within 8 m. Wait for the pour before leaving.
+                Each pour moves up to 10 L. Any excess stays in the cans.
+  Stranded      With no fuel or reserves, use Station then Roadside fuel.
+                Confirm twice with A for 5 L. The charge is up to $45,
+                limited to your balance. At a pump buy fuel if you can.
+
+EARNING MONEY
+Each new achievement pays $50. The first visit to each of the six
+landmark types pays $40 per world.
+A kilometre under power pays $35. A supply run pays $135, a rescue $100,
+a survey $420, a portrait $190 and a summit $320. In local play the host
+sets the trip. Everyone earns the fee together. Drive the indicated
+distance to renew a repeat fee. Each trip has its own counter.
+
+Try this first. At Home buy a can and fill it. On Fuel run take a job.
+Follow the blue pump, drive at least 450 m and choose Deliver 10 L at
+the next station for $165. From a new wallet you'll have $235 before
+other earnings. Your personal delivery can run alongside an expedition.
+If you give the fuel away, refill your cans or cancel the run.
+
+BUYING A TRUCK
+Open Trips, press R for Garage, then X for trucks on sale. X cycles
+through the pages. Up/Down previews each model. Park, press A to buy,
+then A again to confirm. An owned truck is free to re-equip. Cash,
+fuel, cans, purchases and deliveries follow your selected world across
+truck swaps, checkpoints and guest sessions. Back up before downgrading.
+A lost connection during a handoff can leave a transfer unconfirmed.
+Compare both fuel levels before trying again.
 
 EXPEDITIONS
 Tap Trips or press Start then Left. L/R switches tabs. Pick a row with
@@ -193,7 +238,7 @@ Your local tracks are temporary and do not alter the next crossing.
 Wide rock slabs sit off the main trails. Crawl over them in low.
 
 LOCAL WIRELESS
-1. Enable local wireless. Install version 11.1 on every system.
+1. Enable local wireless. Install version 12.0 on every system.
 2. One driver presses Start then Y to host. Up to three others press
    Start then R to join. You can also tap Local, then Host or Join.
    Join tries the first compatible open room. Retry if needed.
@@ -224,7 +269,7 @@ X locates the selected cabin. Press A or tap Respawn to park by it.
 B closes the map without moving. Y switches back to Rock trails.
 
 Each world remembers Home and the 31 most recent cabin discoveries.
-Drive within 13 m to add a cabin. You can also tap one of the three
+Drive within 13 m to add a cabin. You can also tap one of the two
 nearest camps on the dashboard. In a convoy only your truck moves.
 Fast travel restarts Clean run. Stop at a cabin, hold B and tap A
 to rest for a quarter of a day. A full day and night take 15 minutes
@@ -323,7 +368,7 @@ Redrock Canyon and Frost Ridge use world2/ and world3/ inside it.
 Each folder holds its own files.
   alpine.bin                Solo or host autosave
   slot1.bin to slot3.bin    Manual checkpoints
-  logbook.bin               Garage, awards, badges, sites and trip
+  logbook.bin               Wallet, fuel, garage, awards, sites and jobs
   guide.bin                 Discoveries in this world
   parts.bin                 Canyon fittings. Keep .bak and .tmp copies
   survey.XXXXXXXX           Exploration by world seed. Keep .bak too

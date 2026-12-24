@@ -104,7 +104,7 @@ static void delivery(void) {
         CHECK(((truck.kit & KIT_CARGO) != 0) == (stage == 0));
     }
     CHECK(book.badges == 1 && fit(&book, RIG_SCOUT));
-    CHECK(!fit(&book, RIG_COUNT)); /* The first accessory still requires a second badge. */
+    CHECK(!fit(&book, STOCK_RIGS)); /* The first accessory still requires a second badge. */
 }
 
 static void rescue(void) {
@@ -164,7 +164,7 @@ static void climb(int attempt) {
     bool scout = attempt == TYRES;
     float line = attempt == WINCH ? 314.4f : 313.7f;
     CHECK(fit(&book, scout ? RIG_SCOUT : RIG_WAGON));
-    if (scout) CHECK(fit(&book, RIG_COUNT)); /* 37 inch tyres */
+    if (scout) CHECK(fit(&book, STOCK_RIGS)); /* 37 inch tyres */
     /* Remain parked on the trail until the afternoon storm. */
     while (day * DAY_SECONDS < 421)
         tick(0, 0);

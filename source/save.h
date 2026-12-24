@@ -1,6 +1,7 @@
 #pragma once
 #include <stddef.h>
 #include "drive.h"
+#include "account.h"
 #include "world.h"
 typedef struct {
     uint32_t magic, version, seed;
@@ -61,8 +62,10 @@ typedef struct {
     int16_t region;
     uint8_t job, stage;
     uint16_t earned, livery;
+    Account account;
     uint32_t checksum;
 } Logbook;
+SaveStatus book_inspect(const char *path, Logbook *out);
 bool book_load(const char *path, Logbook *out);
 bool book_save(const char *path, const Logbook *book);
 

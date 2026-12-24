@@ -22,6 +22,11 @@ $(OUT)/test_format: source/format.c
 BINS += test_achievements test_recovery test_photoworker test_biomes
 BINS += test_rim
 BINS += test_boulders test_cabins test_crossings
+BINS += test_transfer test_motors test_account test_fuel
+$(OUT)/test_transfer: source/transfer.c $(NET)
+$(OUT)/test_motors: $(DRIVE) source/model.c
+$(OUT)/test_account: $(DRIVE) source/account.c source/save.c source/trip.c source/landmarks.c
+$(OUT)/test_fuel: $(DRIVE) source/account.c source/station.c source/landmarks.c source/rally.c source/convoy.c $(NET)
 $(OUT)/test_crossings: $(DRIVE) source/landmarks.c source/rally.c source/save.c
 $(OUT)/test_boulders: $(DRIVE) source/landmarks.c source/weather.c source/rally.c
 $(OUT)/test_boulders: EXCLUDE := source/world.c
@@ -76,7 +81,7 @@ $(OUT)/test_rally $(OUT)/test_axles $(OUT)/test_game $(OUT)/test_mud $(OUT)/test
 $(OUT)/test_fleet: $(DRIVE) $(NET) source/convoy.c
 $(OUT)/test_convoy: $(DRIVE) $(NET) source/convoy.c source/model.c
 $(OUT)/test_net: $(NET)
-$(OUT)/test_uds: $(NET) source/net.c tests/mock/3ds.h
+$(OUT)/test_uds: $(NET) source/transfer.c source/net.c tests/mock/3ds.h
 $(OUT)/test_uds: EXCLUDE := source/net.c
 $(OUT)/test_uds: FLAGS += -Itests/mock -isystem "$(DEVKITPRO)/libctru/include"
 $(OUT)/%: tests/%.c $(wildcard source/*.h) source/species.def tests/Makefile

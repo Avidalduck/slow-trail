@@ -27,10 +27,10 @@ int cost(int item) {
 }
 bool fit(Logbook *book, int item) {
     if (item < 0 || item >= 6 || badge_count(book) < cost(item)) return false;
-    if (item < RIG_COUNT)
+    if (item < STOCK_RIGS)
         book->rig = item;
     else
-        book->kit ^= 1u << (item - RIG_COUNT);
+        book->kit ^= 1u << (item - STOCK_RIGS);
     return true;
 }
 void trip_start(Trip *t, int job, float z) {

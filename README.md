@@ -6,7 +6,23 @@ An off-road game for New Nintendo 3DS, New Nintendo 3DS XL and New Nintendo 2DS 
 
 Back up `/3ds/slowtrail/` on the SD card before updating. Extract `Slow-Trail.zip` and merge its `3ds` folder into the card root. Open `/3ds/slow-trail/slow-trail.3dsx` through the Homebrew Launcher. [PLAY.txt](PLAY.txt) includes the full control list, rescue instructions and save locations.
 
-**High Torque 11.1** keeps your saves, terrain and cabin discoveries from 11.0. Use 11.1 on every system for matching collision behavior. Look for **Torque / 11.1** at startup.
+**Fuel Trails 12.0** reads earlier saves. Back up the entire save folder before the first launch and keep it if you might downgrade. Each new or upgraded world starts with $120 and a full 40 L tank. Update every handheld to **12.0** before hosting. Look for **Fuel / 12.0** on the world screen.
+
+### First fuel run
+
+1. Tap **Home** or head for a blue pump on **Map +**. Stations are 600 m apart along the valley road, at alternate cabins. Stop on firm ground within 16 m of the pump.
+2. Tap the **fuel gauge**. You can also press **X** on Trips or **ZR** while paused. Switch tabs with L/R, pick a row with Up/Down and press A. B closes the panel.
+3. On **Station**, buy a 10 L can for $40, then choose **Fill spare cans** for $10. You can fit up to three cans. The hose extends to the cap and the spare gauge fills.
+4. Take a job on **Fuel run**. Follow the blue marker to the next station, drive at least 450 m under power, then choose **Deliver 10 L** for $165. That brings the starting wallet to $235 before other earnings. A delivery runs independently of the gold expedition marker. You can use the carried fuel for a rescue and replace it later, or cancel the delivery.
+5. One **Roadside rescue** pays another $100. Open **Trips → Garage → X** and preview the $300 Juniper Buggy. Press **A** twice while parked to buy it. Re-equipping is free. The same fuel follows you between trucks.
+
+### Keeping the convoy moving
+
+- Tap **Station → Pump locator** for directions. At 10 L the gauge turns red and the locator comes on automatically. A delivery keeps its own pump marked until it ends. The range estimate assumes road driving. Climbing, turning a winch, heavier trucks and cargo use more fuel.
+- Fuel costs $1 per litre, with the total rounded up to a whole dollar. If money is tight the station sells a partial fill. At zero fuel the engine and powered winch stop. You can still steer, brake, coast or accept a tow.
+- Open **Cans + crew** to refill your truck or a partner. Park both trucks within 8 m on the same level and release the pedals. Select the other driver's number and press **A**. The can tips over the recipient's filler. Each transfer moves up to 10 L, limited by your reserve and their free space. The recipient can stay in the driving view.
+- If completely dry, use **Roadside fuel** on Station for 5 L. It charges at most $45 and works with an empty wallet. At a pump with cash, use the cheaper normal fill. You can also return to Home by map.
+- Every powered kilometre pays $35. Each new achievement pays $50. The first visit to each of the six landmark types pays $40 per world. The host's repeat distance controls trip payments for the convoy. Mileage and fuel deliveries are personal. Coasting, being towed and fast travel do not earn mileage. Purchases, earnings, fuel and outstanding deliveries stay in the selected world's logbook even as a guest or when loading an older checkpoint.
 
 ### Getting back out of a ravine
 
@@ -21,7 +37,7 @@ Tap **Map + → Cabins** or press **Y** on the open map. The list starts with th
 
 Press **A** or tap **Respawn** to park on the road beside that cabin. **B** closes the map without moving. You keep your truck, equipment and trip. Fast travel restarts the clean driving challenge. In local play only your truck moves.
 
-Each world remembers Home and up to 31 other cabins. Driving within 13 m adds a cabin to the list. You can still tap one of the three closest camps on the dashboard. To rest, stop at the cabin, hold **B** and tap **A**. The host controls rest for the convoy.
+Each world remembers Home and up to 31 other cabins. Driving within 13 m adds a cabin to the list. You can still tap one of the two closest camps on the dashboard. To rest, stop at the cabin, hold **B** and tap **A**. The host controls rest for the convoy.
 
 ### Find the boulder climb
 
@@ -115,15 +131,28 @@ Try **Roadside rescue** first. From Home follow the road to the stranded blue Sc
 
 A solo driver or the host chooses the expedition. Any driver can perform the work. Connected players get the same badge, kept on each handheld. Each distinct job counts once. Free drive ends the current job.
 
-| Trip | How to finish |
-| --- | --- |
-| Supply run | Stop at the cabin pin to load a 260 kg crate, then stop at the marked delivery site. The driver who picked it up must deliver it. If that guest leaves, reload at the cabin. |
-| Roadside rescue | Hold Y at a standstill. Releasing early resets the pull. |
-| Backcountry survey | Visit four marked landmarks. Split the checkpoints between trucks. |
-| Wildlife portrait | Use Camera to save a shot of a rare or legendary animal. A qualifying animal anywhere in a group photo counts. |
-| Summit convoy | Follow the fork and ridge to the summit landmark. Park within 19 m for a second. Every connected driver must park there together. |
+| Trip | Fee | Drive to renew | How to finish |
+| --- | ---: | ---: | --- |
+| Supply run | $135 | 100 m | Stop at the cabin pin to load a 260 kg crate, then stop at the marked delivery site. The driver who picked it up must deliver it. If that guest leaves, reload at the cabin. |
+| Roadside rescue | $100 | 120 m | Hold Y at a standstill. Releasing early resets the pull. |
+| Backcountry survey | $420 | 500 m | Visit four marked landmarks. Split the checkpoints between trucks. |
+| Wildlife portrait | $190 | 200 m | Use Camera to save a shot of a rare or legendary animal. A qualifying animal anywhere in a group photo counts. |
+| Summit convoy | $320 | 500 m | Follow the fork and ridge to the summit landmark. Park within 19 m for a second. Every connected driver must park there together. |
 
 **Garage** lets you preview every truck and upgrade. Hold Left or Right to rotate. Park to equip. The 1,800 kg wagon starts unlocked. One badge unlocks the lighter Scout. Two unlock 37-inch tyres with 5 cm more clearance and better loose-surface grip. Three unlock an 11.5 cm lift at the cost of stability, four unlock the heavier, higher-torque Hauler and five unlock the roof rack. The rack adds 55 kg up high, speeds up loading and extends the winch from 23 to 32 m.
+
+Press **X** in Garage to cycle through fittings and both dealership pages. Hold Left or Right to rotate any preview. The eight additional models have separate weights, steering and drive ratios.
+
+| Truck | Price | Best use |
+| --- | ---: | --- |
+| Juniper Buggy | $300 | Tight turns and light trail runs |
+| Lantern Van | $500 | Gentle starts |
+| Kestrel Ute | $750 | Cargo runs |
+| Swift Fastback | $1,000 | Quick starts and steady steering |
+| Mammoth Flatbed | $1,250 | Heavy pulls on wider routes |
+| Alpine Camper | $1,500 | Climbs with tighter turns |
+| Ibex Crawler | $1,800 | High torque on loaded climbs |
+| Peregrine Rally | $2,200 | Fast starts and sharp turns |
 
 **Atlas** shows six landmarks in your district with distances and a one-minute forecast at each destination. In free drive, select one and press A to drop a personal pin. New districts repeat the landmark types along the generated route.
 
@@ -152,7 +181,7 @@ Wildlife has a size-dependent contact volume. Speed relative to the truck contro
 
 ### Local wireless for two to four
 
-Use **11.1** and enable local wireless. Guests use the host’s terrain type and seed. Builds before 11.0 generate different mountains and cannot join. Each system needs a copy of the game.
+Use **12.0** and enable local wireless. Guests use the host’s terrain type and seed. Earlier releases cannot join this room. Each system needs a copy of the game.
 
 1. On one system press **Start then Y** to host as P1. Each of the other systems presses **Start then R** to join. Join scans once for the first compatible open room. Retry if the scan misses it. Start with one host nearby.
 2. Check the player count in the top strip of the dashboard. Match the truck paint to the numbered map markers. P1 is orange, P2 blue, P3 green and P4 purple. A driver keeps their number if someone else leaves. The host sets the clock and can rest at a cabin with B held and a tap of A.
@@ -177,7 +206,7 @@ The data directory is `/3ds/slowtrail/` without the hyphen. Existing Alpine auto
 | --- | --- |
 | `alpine.bin` | Solo or host autosave every 20 seconds of driving and on Save & quit. Guests keep their solo autosave. |
 | `slot1.bin` through `slot3.bin` | Manual checkpoints with trip stage and cargo for the truck carrying it. Every driver can save. Leave local play to load. |
-| `logbook.bin` | Achievements, equipped finishes, badges, sites, truck, gear and active solo or host expedition. |
+| `logbook.bin` | Cash, fuel, cans, purchases, mileage, delivery, repeat distances, awards, badges, sites, truck, gear and active solo or host expedition. |
 | `survey.XXXXXXXX` and its `.bak` | Alternating exploration maps for each world seed. Keep both copies. |
 | `parts.bin` and `parts.bin.bak` | Light bar, paint and snorkel. The loader also checks stranded `parts.bin.tmp` files from earlier builds. |
 | `guide.bin` | Species discoveries, counts and closest distances across checkpoints within this world. |
@@ -200,7 +229,7 @@ python3 tests/test_package.py
 python3 tools/package.py
 ```
 
-The last step produces `build/Slow-Trail.zip`. The package tests check the linked image, section bounds, icon, deterministic ZIP bytes and rejection of damaged builds. The project budgets are 512 KiB for the image and 304 KiB for the ZIP, including the boulder generator and play guide. They are conservative release targets. Change them in `tools/package.py` if the distribution format changes.
+The last step produces `build/Slow-Trail.zip`. The package tests check the linked image, section bounds, icon, deterministic ZIP bytes and rejection of damaged builds. With the new vehicles and fuel system the release budgets in `tools/package.py` are 544 KiB for the image and 336 KiB for the ZIP including the play guide.
 
 For host-only work use a native C11 compiler with POSIX threads and GNU Make. The gameplay, streaming, terrain, protocol and save tests have no SDK dependency. The additional mock UDS test uses the real SDK headers when DEVKITPRO is set. After `make test`, run `build-tests/normal/test_uds --long` for 150 simulated minutes with packet loss, mixed frame rates and two sequence wraps. The sanitizer target needs GCC or Clang with AddressSanitizer and UndefinedBehaviorSanitizer. Run on Linux. Windows users can run these checks under WSL.
 
@@ -242,7 +271,9 @@ docker run --rm --platform linux/amd64 -v "$PWD:/work" -w /work \
 
 ### Wireless behaviour
 
-Local play uses libctru UDS. The room version is 11 to prevent different terrain generations sharing a session. The beacon supplies the full seed and a room ID with the host climate in its top two bits. In protocol v6 each guest sends a 92-byte pose to P1. The host broadcasts one 380-byte frame containing all four slots, sample ages, per-guest expedition credits and a checksum. At a steady 15 Hz this is 9,840 bytes/s of game data across a full room, before radio overhead or immediate updates. The host relays guest sequences intact so a repeated frame cannot keep a silent truck moving. This costs an extra hop between guests. UDS node IDs stay stable across holes in the roster. Each join also gets a new session ID. A replacement cannot inherit the previous occupant's winch, cargo or badges. Checksums and range checks catch damaged packets. The room does not authenticate player identities.
+Local play uses libctru UDS. Room version 12 separates fuel-aware builds. The beacon supplies the full seed and a room ID with the host climate in its top two bits. In protocol v7 each guest sends a 116-byte pose to P1. The host broadcasts one 488-byte frame containing all four slots, sample ages, per-guest expedition credits, cumulative payments and a checksum. At a steady 15 Hz this is 12,540 bytes/s of game data across a full room, before radio overhead or immediate updates. The host relays guest sequences intact so a repeated frame cannot keep a silent truck moving. This costs an extra hop between guests. UDS node IDs stay stable across holes in the roster. Each join also gets a new session ID. A replacement cannot inherit the previous occupant's winch, cargo or badges. Checksums and range checks catch damaged packets. The room does not authenticate player identities.
+
+For a fuel handoff the recipient reserves space and sends back a ticket. The donor deducts fuel before sending the matching commitment. Retries carry the same ticket. The recipient credits the tank once and repeats the receipt. Moving away before commitment cancels the offer. A refusal after commitment refunds the donor. A disconnect after deduction can leave an unconfirmed transfer, so check both gauges before retrying. A lost receipt alone cannot justify a refund because that could create extra fuel.
 
 While finishes are active, an optional 40-byte update carries join IDs and selected colours at most once per 0.8 seconds per sender, with three final updates after removal. The host relays finishes. They cannot update physics, extend a connection or unlock gear.
 
@@ -254,6 +285,10 @@ Contact and towing stop when a sample is more than 250 ms old. A truck disappear
 
 | Suite | Coverage |
 | --- | --- |
+| `test_account` | Earlier logbooks, ownership, prices, partial fills, repeat payments, recovery and checkpoints |
+| `test_fuel` | 18 driven deliveries, empty-tank recovery in three climates, fuel consumption at 15/30/60 Hz, cliff stops, canopy clearance, animation bounds |
+| `test_transfer` | All 12 directions, limited tank space, competing offers, loss, replay, slot changes and cumulative payouts |
+| `test_motors` | 11 models and powertrains, all three cans and maximum vertex counts |
 | `test_massif`, `test_naos`, `test_marble` | Facet and tyre contact, terrace foundations, seeded gateways, dual-level crossings, restores and convoy arrivals |
 | `test_mesas`, `test_talus`, `test_grounding` | Generated canyon access, slab profiles, tile seams, rendered tread support, hard landings while steering and three Redrock ledge approaches and reversals at 15, 30 and 60 Hz |
 | `test_crossings` | Graded approaches, bridge deck and underpass resets, both directions on every span and both exit ramps |
@@ -291,12 +326,14 @@ Contact and towing stop when a sample is more than 250 ms old. A truck disappear
 | `test_save` | Corruption, old saves, settings, slot isolation, failed writes and backup recovery |
 | `test_sound` | Horn pitches, attack and decay, shutter timing and sample headroom |
 | `test_net` | Wire layout, invalid fields, clock wrap, sessions, sequencing, resets, contact freshness, flags and wheel rotation under packet loss |
-| `test_uds` | SDK-backed radio simulation, all 12 directions, sparse rooms, full rooms, dropped packets, disconnection, rejoining and cleanup |
+| `test_uds` | SDK-backed radio simulation, all 12 directions, simultaneous fuel transfers, partial fills, separate wallets, sparse rooms, full rooms, dropped packets, disconnection, rejoining and cleanup |
 | `test_package.py` | Standalone image, embedded icon, size budgets, archive contents and reproducibility |
 
 ## Handheld acceptance run
 
-1. Back up the SD save directories. Launch 11.1 from Homebrew on New 3DS and New 2DS XL with fresh and existing saves. On a fresh card create all three worlds, drive, take a photo and use Start then L between them. Relaunch, check the three positions and open the separate albums and checkpoints. Verify an earlier drive resumes in Pine Valley. Use Start then Select to check the session peak, longest stage, slowest autosave, GPU time, command buffer usage, triangles, tiles and free linear memory. Compare solo to a full room in the same spot.
+Before the drive, run the first fuel delivery above. Verify a full and partial fill, buy a truck, save and restart. In a four-player room try P2 to P4 at 39 L and confirm a 1 L change on both handhelds. Repeat with P1 as donor. Have P3 watch the animation. Interrupt an offer by moving away, verify the gauges and compare the host and guest balances after a paid trip.
+
+1. Back up the SD save directories. Launch 12.0 from Homebrew on New 3DS and New 2DS XL with fresh and existing saves. On a fresh card create all three worlds, drive, take a photo and use Start then L between them. Relaunch, check the three positions and open the separate albums and checkpoints. Verify an earlier drive resumes in Pine Valley. Use Start then Select to check the session peak, longest stage, slowest autosave, GPU time, command buffer usage, triangles, tiles and free linear memory. Compare solo to a full room in the same spot.
 2. Try Join without a host. Host one room and add guests one at a time until all show 4/4. Compare markers, truck colours, shared sky and landmarks. Have P1 rest at a cabin while P4 browses photos. Compare clocks after closing the roll. Confirm the clock stops while P1 pauses. Watch each truck steer, reverse, crawl over a rock and toggle lights.
 3. Try a push, a glancing impact and two rescues simultaneously, including a guest pulling a guest. Compete for one target. Brake, pause, reset and tap Meet during separate pulls. Verify releases. Choose different trucks with Meet, then send everyone to Home at once. Check there are four distinct parking spots. In Redrock Canyon, roll a truck near the arch and tap Reset. Press X together by Red Steps. Verify all four trucks remain in the canyon, separated and upright. Save and resume there.
 4. Separate by more than 125 m. Check the map, horn and Meet. Disconnect P2 mid-tow. Check that P3 and P4 can still play. Rejoin, check for stale cables or badges, then close the host. Verify each solo save. Save a guest checkpoint, leave, load it and check settings and field guide after restarting.

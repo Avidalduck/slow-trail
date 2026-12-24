@@ -677,10 +677,11 @@ static float traction(Truck *t, Controls pad, float dt) {
     float throttle = limit(pad.throttle, -1, 1);
     float cap = t->low ? 7 * (.7f + .3f * grip) : 18 * grip;
     float target = throttle * (throttle < 0 ? 5 : cap);
-    float mass = t->rig == RIG_SCOUT ? 1480 : t->rig == RIG_PICKUP ? 2120 : 1800;
+    const RigSpec *spec = rig_spec(t->rig);
+    float mass = spec->mass;
     if (t->kit & KIT_CARGO) mass += 260;
     if (t->kit & KIT_RACK) mass += 55;
-    float ratio = t->rig == RIG_PICKUP ? 1.1f : t->rig == RIG_SCOUT ? .93f : 1;
+    float ratio = spec->ratio;
     float reduction = 12.8f + 4.7f * limit((fabsf(t->grade) - .36f) * 3, 0, 1);
     float engine = (t->low ? reduction : 6.4f) * ratio * (1800 / mass) * (.42f / tyre_radius(t->kit));
     /* Crawl limits shaft speed only. Keep full torque from a standstill,
@@ -709,8 +710,7 @@ static float traction(Truck *t, Controls pad, float dt) {
     /* The walls of a deep rut oppose sliding across a cambered bank. */
     t->slide = approach(t->slide - t->bank * gravity * dt, 0, (.9f * grip * gravity + 1.5f * rut) * dt);
     float turn = -t->steer * limit(t->speed * .29f, -1.5f, 1.5f) / (1 + .045f * fabsf(t->speed));
-    float agility = t->rig == RIG_SCOUT ? 1.1f : t->rig == RIG_PICKUP ? .91f : 1;
-    return turn * agility * (1 - scrub) * fminf(1, t->grip * 1.65f);
+    return turn * spec->agility * (1 - scrub) * fminf(1, t->grip * 1.65f);
 }
 
 /* A close tree behind the bumper is a poor belay on an ascent. Search

@@ -4,16 +4,17 @@
 #include "ui.h"
 #include <stdio.h>
 static int count(int page) {
-    return page == AWARDS ? AWARD_COUNT : page == TRIPS ? JOB_COUNT : 6;
+    return page == GARAGE ? RIG_COUNT + 3 : page == AWARDS ? AWARD_COUNT : page == TRIPS ? JOB_COUNT : 6;
 }
 int board_input(Board *b, uint32_t down, float dt) {
     if ((down & (KEY_START | KEY_B)) || tap(232, 204, 82, 30)) return CLOSE;
-    int page = b->page;
+    int page = b->page, previous = b->row;
     for (int i = 0; i < BOARD_PAGES; i++)
         if (tap(i * 80, 0, 80, 27)) page = i;
     if (down & KEY_L) page = (page + BOARD_PAGES - 1) % BOARD_PAGES;
     if (down & KEY_R) page = (page + 1) % BOARD_PAGES;
     if (page != b->page) {
+        b->confirm = false;
         b->page = page;
         b->row = 0;
         b->turn = .83f;
@@ -31,14 +32,18 @@ int board_input(Board *b, uint32_t down, float dt) {
             b->row = next * 6 + b->row % (next == 2 ? 3 : 6);
         }
     }
-    for (int i = 0; i < 6; i++)
-        if (tap(5, 30 + 22 * i, 310, 22) && (b->row / 6) * 6 + i < count(page))
-            b->row = (b->row / 6) * 6 + i;
+    if (page == GARAGE && ((down & KEY_X) || tap(6, 181, 308, 22)))
+        b->row = b->row < 6 ? 6 : b->row < 10 ? 10 : 0;
+    int start = page == GARAGE && b->row >= 6 ? (b->row < 10 ? 6 : 10) : b->row / 6 * 6;
+    for (int i = 0; i < (page == GARAGE && start ? 4 : 6); i++)
+        if (tap(5, 30 + 22 * i, 310, 22) && start + i < count(page)) b->row = start + i;
+    if (b->row != previous) b->confirm = false;
     if ((down & KEY_A) || tap(6, 204, 220, 30)) return START_JOB + page;
     return STAY;
 }
 static bool fitted(const Logbook *book, int i) {
-    return i < RIG_COUNT ? book->rig == i : !!(book->kit & (1u << (i - RIG_COUNT)));
+    return i < STOCK_RIGS || i >= 6 ? book->rig == garage_rig(i, 0)
+                                    : !!(book->kit & (1u << (i - STOCK_RIGS)));
 }
 static void awards_draw(const Logbook *book, const Challenges *c, int k, const char *msg) {
     char line[48];
@@ -104,7 +109,8 @@ void board_draw(const Board *b, const Trip *t, const Logbook *book, const Truck 
         awards_draw(book, c, k, msg);
         return;
     }
-    for (int i = 0; i < count(p); i++) {
+    int first = p == GARAGE && k >= 6 ? (k < 10 ? 6 : 10) : 0;
+    for (int i = first; i < (first ? first + 4 : 6); i++) {
         const char *title;
         if (p == TRIPS) {
             int j = (i + 1) % JOB_COUNT;
@@ -113,7 +119,20 @@ void board_draw(const Board *b, const Trip *t, const Logbook *book, const Truck 
                                  : !j                                             ? ""
                                  : book->badges & (1u << i)                       ? "DONE"
                                                                                   : "OPEN";
-            snprintf(line, sizeof line, "%s", status);
+            if (j && !guest && book->account.repeat[j - 1])
+                snprintf(line, sizeof line, "%u m to renew", (unsigned)book->account.repeat[j - 1]);
+            else if (j)
+                snprintf(line, sizeof line, "%s  $%u", status, job_price(j));
+            else
+                snprintf(line, sizeof line, "$%u / km", MILE_PAY);
+        } else if (p == GARAGE && first) {
+            int id = garage_rig(i, 0);
+            const RigSpec *r = rig_spec(id);
+            title = r->name;
+            if (book->account.owned & (1u << id))
+                snprintf(line, sizeof line, "%s", fitted(book, i) ? "FITTED" : "OWNED");
+            else
+                snprintf(line, sizeof line, "$%u", r->price);
         } else if (p == GARAGE) {
             title = parts[i];
             if (n < cost(i))
@@ -126,28 +145,57 @@ void board_draw(const Board *b, const Trip *t, const Logbook *book, const Truck 
             snprintf(line, sizeof line, "%s%.0f m", book->sites & (1 << i) ? "Seen   " : "",
                      hypotf(car->x - s.x, car->z - s.z));
         }
-        int y = 30 + 22 * i;
+        int y = 30 + 22 * (i - first);
         if (k == i) C2D_DrawRectSolid(6, y, .30f, 308, 21, INK);
         label(12, y + 2, 182, .48f, k == i ? PAPER : INK, title, false);
         label(200, y + 3, 110, .41f, k == i ? GOLD : RUST, line, true);
     }
     if (p == TRIPS) {
         snprintf(action, sizeof action, "%s",
-                 guest                                               ? "Host selects trips"
+                 guest                                               ? "Host controls repeat fees"
                  : k == 5                                            ? "A    End trip"
                  : (t->state.job == k + 1 && active_trip(&t->state)) ? "A    Continue"
                                                                      : "A    Set out");
         snprintf(note, sizeof note, "%s", info[k]);
-        snprintf(line, sizeof line, "%d / 5 badges    %s", n,
-                 n == 5 ? "Garage complete" : "Each new badge unlocks gear");
+        snprintf(line, sizeof line, "$%u     %d / 5 badges     X   Fuel + crew",
+                 (unsigned)book->account.cash, n);
     } else if (p == GARAGE) {
-        snprintf(action, sizeof action, "%s",
-                 n < cost(k)       ? "Locked    /    Earn badges"
-                 : k < 3           ? "A    Select"
-                 : fitted(book, k) ? "A    Remove"
-                                   : "A    Fit");
-        snprintf(note, sizeof note, "%s", specs[k]);
-        snprintf(line, sizeof line, "%d / 5 badges    Left / Right rotates preview", n);
+        if (first) {
+            int id = garage_rig(k, 0);
+            const RigSpec *r = rig_spec(id);
+            unsigned cash = book->account.cash;
+            bool owned = book->account.owned & (1u << id);
+            if (owned)
+                snprintf(action, sizeof action, "A    Drive");
+            else if (cash < r->price)
+                snprintf(action, sizeof action, "Need $%u more", r->price - cash);
+            else
+                snprintf(action, sizeof action, b->confirm ? "A    Confirm $%u" : "A    Buy for $%u",
+                         r->price);
+            snprintf(note, sizeof note, "%.0f kg   /   %s", r->mass, r->note);
+            for (int i = 0; i < 3; i++) {
+                int x = 6 + 104 * i;
+                const char *metric[] = {"POWER", "TURN", "WEIGHT"};
+                float values[] = {r->ratio / 1.55f, r->agility / 1.25f, r->mass / 2500};
+                label(x + 3, 123, 94, .38f, INK, metric[i], false);
+                C2D_DrawRectSolid(x + 3, 143, .3f, 92, 5, HAZE);
+                C2D_DrawRectSolid(x + 3, 143, .32f, 92 * values[i], 5, RUST);
+            }
+        } else {
+            snprintf(action, sizeof action, "%s",
+                     n < cost(k)       ? "Locked    /    Earn badges"
+                     : k < 3           ? "A    Select"
+                     : fitted(book, k) ? "A    Remove"
+                                       : "A    Fit");
+            snprintf(note, sizeof note, "%s", specs[k]);
+        }
+        snprintf(line, sizeof line, "$%u     X   %s     %d / 3", (unsigned)book->account.cash,
+                 !first       ? "See 8 cars for sale"
+                 : first == 6 ? "More cars"
+                              : "Back to fittings",
+                 first == 0   ? 1
+                 : first == 6 ? 2
+                              : 3);
     } else {
         snprintf(action, sizeof action, "%s", b->pin == k ? "A    Clear pin" : "A    Pin on map");
         Site s = site_at(k, district(car->z));
@@ -159,7 +207,10 @@ void board_draw(const Board *b, const Trip *t, const Logbook *book, const Truck 
                  __builtin_popcount(book->sites));
     }
     label(9, 164, 302, .46f, msg ? RUST : INK, msg ? msg : note, false);
-    label(9, 182, 302, .41f, RUST, line, false);
+    if (p == GARAGE)
+        button(6, 181, 308, 21, line, GOLD, INK);
+    else
+        label(9, 182, 302, .41f, RUST, line, false);
     button(6, 204, 220, 30, action, INK, GOLD);
     button(232, 204, 82, 30, "B  Back", RUST, PAPER);
 }
@@ -176,10 +227,10 @@ int showroom(Vtx *v, const Board *b, const Truck *car, int slot) {
                .kit = car->kit & ~KIT_CARGO};
     if (b->page == AWARDS)
         t.livery = preview_reward(t.livery, 1u << b->row);
-    else if (b->row < RIG_COUNT)
-        t.rig = b->row;
+    else if (b->row < STOCK_RIGS || b->row >= 6)
+        t.rig = garage_rig(b->row, car->rig);
     else
-        t.kit |= 1u << (b->row - RIG_COUNT);
+        t.kit |= 1u << (b->row - STOCK_RIGS);
     float x = t.x - world_origin_x(), z = t.z - world_origin_z(),
           y = t.y - .02f - lift_height(t.kit) - tyre_radius(t.kit) + .42f;
     int n = truck_model(v, &t, slot, false);

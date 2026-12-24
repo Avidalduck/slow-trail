@@ -35,6 +35,7 @@
 #include "album.h"
 #include "ui.h"
 #include "board.h"
+#include "fuel.h"
 #include "weather.h"
 #include "ruts.h"
 #include "chart.h"
@@ -46,8 +47,8 @@
 #define MAP_W 184
 #define MAP_H 144
 #define CAMP_X 197
-#define CAMP_Y 104
-#define CAMP_H 23
+#define CAMP_Y 131
+#define CAMP_H 22
 #define DRIVE_HINT "A gas   B brake   Up high   Down low   X reset"
 
 static const WorldFiles *files;
@@ -60,6 +61,10 @@ static Weather weather;
 static Trip trip, home_trip;
 static Board board = {.pin = -1};
 static Logbook book;
+static Fuel fuel;
+static Meter meter;
+static bool fuel_dirty;
+static uint32_t convoy_pay[NET_PLAYERS + 1], received_pay;
 static Challenges challenges;
 static unsigned unlocked;
 static float reward_time;
@@ -198,6 +203,9 @@ static bool home_drive(void) {
 }
 static void queue_save(void) {
     if (quit_warning || (autosave_t <= 20 && (retry_t > 0 || (!parts_dirty && !book_dirty)))) return;
+    // Consumption alone uses the ordinary 20 s cadence. Purchases,
+    // transfers and income take the next free autosave slot.
+    if (fuel_dirty) book_dirty = true;
     SaveData s;
     bool home = home_drive();
     if (home) {
@@ -208,27 +216,30 @@ static void queue_save(void) {
                         parts_dirty ? saved_parts : 0))
         return;
     autosave_t = 0;
-    parts_dirty = book_dirty = false;
+    parts_dirty = book_dirty = fuel_dirty = false;
 }
 static bool save_book(void) {
     collect_save(true);
     if (home_drive()) trip_store(&trip, &book, world_seed());
     profile_mkdir(files);
     book_dirty = !book_save(files->book, &book);
+    if (!book_dirty) fuel_dirty = false;
     if (book_dirty) toast_set("Logbook write failed. Check SD card.");
     return !book_dirty;
 }
-static void award(int mask) {
-    if (!(mask & ~book.badges)) return;
+static const char *award(int mask) {
+    if (!(mask & ~book.badges)) return NULL;
     book.badges |= mask;
     int n = badge_count(&book);
+    book_dirty = true;
     for (int i = 0; i < 6; i++)
         if (cost(i) == n) {
             char line[80];
             snprintf(line, sizeof line, "Badge %d / 5   %s unlocked in Garage", n, parts[i]);
             toast_set(line);
+            return parts[i];
         }
-    book_dirty = true;
+    return NULL;
 }
 static void check_achievements(int species_in_shot) {
     unsigned earned =
@@ -236,6 +247,7 @@ static void check_achievements(int species_in_shot) {
     if (!earned) return;
     book_dirty = true;
     unlocked |= earned;
+    deposit(&book.account, 50 * __builtin_popcount(earned));
 }
 static bool rescue_job(void) {
     return trip.state.job == JOB_RESCUE && active_trip(&trip.state);
@@ -271,14 +283,26 @@ static void check_sites(void) {
         if (board.pin == i && board.region == reg) board.pin = -1;
         if (book.sites & (1 << i)) continue;
         book.sites |= 1 << i;
+        deposit(&book.account, 40);
         book_dirty = true;
         char line[72];
-        snprintf(line, sizeof line, "%s   /   %d of 6 landmarks", place_title(i),
+        snprintf(line, sizeof line, "%s   +$40   /   %d of 6 landmarks", place_title(i),
                  __builtin_popcount(book.sites));
         toast_set(line);
         toast_t = 1.6f;
     }
 }
+static void pay_message(unsigned amount, const char *item) {
+    char text[72];
+    if (item)
+        snprintf(text, sizeof text, "+$%u    /    %s unlocked in Garage", amount, item);
+    else
+        snprintf(text, sizeof text, "Job paid +$%u     /     Wallet $%u", amount,
+                 (unsigned)book.account.cash);
+    toast_set(text);
+    book_dirty = true;
+}
+
 static void expedition(float dt) {
     const NetPose *host = contact[1];
     if (!meet && !paused && !photo_mode) check_sites();
@@ -290,7 +314,13 @@ static void expedition(float dt) {
                                                    : "Free drive");
                 toast_t = 1.6f;
             }
-            award(host->trip.awards);
+            const char *item = award(host->trip.awards);
+            if (host->pay > received_pay) {
+                unsigned gain = host->pay - received_pay;
+                received_pay = host->pay;
+                deposit(&book.account, gain);
+                pay_message(gain, item);
+            }
         }
     } else if (active_trip(&trip.state)) {
         Driver leader = driver();
@@ -299,7 +329,14 @@ static void expedition(float dt) {
             book_dirty = true;
             if (!active_trip(&trip.state)) {
                 toast_set("Expedition complete.");
-                award(1u << (trip.state.job - 1));
+                const char *item = award(1u << (trip.state.job - 1));
+                unsigned paid = job_pay(&book.account, trip.state.job);
+                if (paid) {
+                    pay_message(paid, item);
+                    for (int i = 2; i <= NET_PLAYERS; i++)
+                        if (net_id(i)) convoy_pay[i] += paid;
+                } else
+                    toast_set("Trip complete. Drive to renew the fee.");
             } else {
                 toast_set(trip.state.job == JOB_SUPPLY ? "Crate loaded. Follow the gold pin."
                                                        : "Survey point recorded.");
@@ -309,7 +346,19 @@ static void expedition(float dt) {
     }
     sync_kit();
 }
+static void open_fuel(void) {
+    board.open = false;
+    paused = fuel.open = true;
+    fuel.row = 0;
+    fuel.confirm = false;
+    fuel.tab = at_station(&car) || (!book.account.tank && !book.account.reserve) ? PUMP_TAB : CREW_TAB;
+    toast_t = 0;
+}
 static void handle_board(u32 down, float dt) {
+    if (board.page == TRIPS && ((down & KEY_X) || tap(6, 181, 308, 22))) {
+        open_fuel();
+        return;
+    }
     if (down & (KEY_DUP | KEY_DDOWN | KEY_L | KEY_R | KEY_TOUCH)) toast_t = 0;
     int action = board_input(&board, down, dt);
     if (board.page == AWARDS) reward_time = 0;
@@ -323,13 +372,35 @@ static void handle_board(u32 down, float dt) {
         return;
     }
     if (action == EQUIP) {
+        if (board.row >= 6) {
+            int rig = garage_rig(board.row, book.rig);
+            unsigned price = rig_spec(rig)->price;
+            if (!parked(&car))
+                toast_set("Park on dry ground to change trucks.");
+            else if (transfer_busy(&fuel.exchange) || fuel.pour)
+                toast_set("Finish refuelling first.");
+            else if (!(book.account.owned & (1u << rig)) && price > book.account.cash)
+                toast_set("Earn cash from Trips or Fuel runs.");
+            else if (!(book.account.owned & (1u << rig)) && !board.confirm) {
+                board.confirm = true;
+                toast_set("Press A again to buy. B cancels.");
+            } else if (dealer(&book.account, rig)) {
+                book.rig = rig;
+                sync_kit();
+                book_dirty = true;
+                board.confirm = false;
+                toast_set("Truck ready. Your fuel stays with you.");
+            }
+            return;
+        }
         if (fabsf(car.speed) > .45f || car.airborne || car.tipped || car.floating)
             toast_set("Park on dry ground before fitting gear.");
         else if (!fit(&book, board.row))
             toast_set("Earn badges from different trips to unlock.");
         else {
             sync_kit();
-            if (save_book()) toast_set("Garage saved.");
+            book_dirty = true;
+            toast_set("Garage updated.");
         }
         return;
     }
@@ -378,6 +449,7 @@ static void remember_trail(void) {
 }
 
 static void reset_view(void) {
+    fuel.pour = 0;
     offer_unstick = false;
     album_close();
     ruts_clear();
@@ -441,7 +513,7 @@ static bool save_game(bool quitting) {
      * even when Save & quit preempts this frame's expedition tick. */
     if (!guest && (trip.input & ACTION_PHOTO)) expedition(0);
     collect_save(true);
-    bool logged = !book_dirty || save_book();
+    bool logged = (!book_dirty && !fuel_dirty) || save_book();
     logged &= picture;
     profile_mkdir(files);
     /* Discovery and upgrades belong to this handheld. Save them even in
@@ -462,6 +534,12 @@ static bool save_game(bool quitting) {
 }
 
 static void close_room(void) {
+    if (fuel.open) paused = false;
+    fuel.open = false;
+    fuel.pour = 0;
+    fuel.exchange = (Transfer){0};
+    received_pay = 0;
+    memset(convoy_pay, 0, sizeof convoy_pay);
     net_close();
     if (guest) {
         guest = false;
@@ -587,6 +665,123 @@ static void regroup(int target) {
     toast_set(s);
 }
 
+static void start_pour(int op, int source, int amount, int sent) {
+    fuel.action = op;
+    fuel.sent = sent;
+    fuel.recipient = sent ? net_id(sent) : 0;
+    fuel.source = source;
+    fuel.amount = amount;
+    fuel.pour = .001f;
+}
+static void exchange_fuel(float dt, NetPose *pose) {
+    Account *a = &book.account;
+    pose->fuel = a->tank;
+    pose->cans = a->reserve;
+    pose->can_count = a->cans;
+    if (fuel.pour && !fuel.sent) {
+        pose->pour = 1 + (int)(fuel.pour * 254);
+        pose->source = fuel.source;
+    }
+    // Fixed poses hide the driver's velocity. Still require a real stop
+    // on this console before accepting or committing an offer.
+    NetPose local = *pose;
+    if (fuel.pour && fuel.sent) {
+        const NetPose *to = peer[fuel.sent];
+        if (!to || to->id != fuel.recipient || hypotf(to->x - car.x, to->z - car.z) > 11)
+            fuel.pour = 0;
+        else
+            local.pour = 1;
+    }
+    local.speed = car.speed;
+    local.slide = car.slide;
+    TransferEvent e = transfer_step(&fuel.exchange, dt, &local, net_slot(), contact);
+    pose->transfer = local.transfer;
+    if (!e.kind) return;
+    char line[84];
+    if (e.kind == TRANSFER_CANCELLED)
+        toast_set("Fuel offer cancelled. Nothing used.");
+    else if (e.kind == TRANSFER_UNCONFIRMED)
+        toast_set("No receipt. Check their tank before retrying.");
+    else {
+        a->tank = pose->fuel = local.fuel;
+        a->reserve = pose->cans = local.cans;
+        book_dirty = true;
+        if (e.kind == TRANSFER_RETURNED) {
+            fuel.pour = 0;
+            toast_set("Moved apart. Fuel returned.");
+            return;
+        }
+        bool sent = e.kind == TRANSFER_SENT;
+        start_pour(GIVE, e.peer, e.amount, sent ? e.peer : 0);
+        snprintf(line, sizeof line, sent ? "Sending %.2f L to P%d" : "Received %.2f L from P%d",
+                 e.amount / 100., e.peer);
+        toast_set(line);
+    }
+}
+static void handle_fuel(u32 down) {
+    Account *a = &book.account;
+    if (down & (KEY_UP | KEY_DOWN | KEY_L | KEY_R | KEY_TOUCH)) toast_t = 0;
+    int action = fuel_input(&fuel, a, &car, net_slot(), down);
+    if (action == FUEL_IDLE) return;
+    if (action == FUEL_BACK) {
+        paused = fuel.open = false;
+        consumed_keys |= hidKeysHeld() & (KEY_A | KEY_B | KEY_Y | KEY_L | KEY_R);
+        return;
+    }
+    if (action == PIN_PUMP) {
+        fuel.pin = !fuel.pin;
+        toast_set(fuel.pin ? "Blue pump marked on the map."
+                           : "Locator off. Low fuel still shows pumps.");
+        return;
+    }
+    if (fuel.pour || transfer_busy(&fuel.exchange)) {
+        toast_set("Finish the current transfer first.");
+        return;
+    }
+    if (!parked(&car) && action != END_RUN && action != CALL_OUT &&
+        !(action == USE_CAN && !a->tank && car.floating)) {
+        toast_set("Stop on firm ground first.");
+        return;
+    }
+    if (action >= GIVE) {
+        int j = action - GIVE;
+        NetPose me = convoy_pose(&link_state, &car, false, true, false);
+        me.fuel = a->tank;
+        me.cans = a->reserve;
+        if (!a->reserve)
+            toast_set("Buy and fill a can at a pump.");
+        else if (!contact[j])
+            toast_set("Choose a driver in your convoy.");
+        else if (contact[j]->fuel >= FUEL_MAX)
+            toast_set("Their tank is full.");
+        else if (!transfer_start(&fuel.exchange, &me, net_slot(), j, contact[j]))
+            toast_set("Both trucks must stop within 8 m.");
+        else
+            toast_set("Offering fuel. Stay parked.");
+        return;
+    }
+    Quote q = service(a, action, station_index(car.z), at_station(&car), true);
+    if (q.error) {
+        toast_set(q.error);
+        return;
+    }
+    book_dirty = true;
+    if (q.amount) {
+        int source = action == FILL_CANS ? PUMP_CANS : action == FILL_TANK ? PUMP_SOURCE : 0;
+        start_pour(action, source, q.amount, 0);
+        char line[72];
+        snprintf(line, sizeof line, "%.2f L    /    $%d paid", q.amount / 100., q.cost);
+        toast_set(line);
+    } else if (action == BUY_CAN) {
+        fuel.row = 2;
+        toast_set("Can fitted. Fill it to carry fuel.");
+    } else {
+        fuel.row = 0;
+        toast_set(action == DROP_OFF    ? "10 L delivered. Earned $165."
+                  : action == START_RUN ? "Run started. Follow the blue pump."
+                                        : "Run cancelled. Fuel kept.");
+    }
+}
 static void network(float dt) {
     if (!net_active()) return;
     bool fixed = paused || photo_mode || meet;
@@ -599,6 +794,10 @@ static void network(float dt) {
     uint32_t before[NET_PLAYERS + 1];
     for (int i = 2; i <= NET_PLAYERS; i++)
         before[i] = net_id(i);
+    exchange_fuel(dt, &pose);
+    if (!guest)
+        for (int i = 2; i <= NET_PLAYERS; i++)
+            net_pay(i, convoy_pay[i]);
     net_tick(dt, &pose, trip.credits);
     if (!net_active()) {
         toast_set(net_status());
@@ -612,6 +811,7 @@ static void network(float dt) {
     for (int i = 1; i <= NET_PLAYERS; i++) {
         if (!guest && i > 1 && before[i] != net_id(i)) {
             trip_depart_slot(&trip, i);
+            convoy_pay[i] = 0;
             book_dirty = true;
         }
         bool old = peer[i] && peer[i]->id == net_id(i), sounded = old && peer[i]->ping;
@@ -731,10 +931,10 @@ static void drive(float dt, u32 down) {
                   : car.locks    ? "Rear locked. Red tyres are slipping."
                                  : "Limited slip. Free steering.");
     }
-    if (tap(CAMP_X, CAMP_Y, 117, CAMP_H * 3)) {
+    if (tap(CAMP_X, CAMP_Y, 117, CAMP_H * 2)) {
         CabinRow rows[3];
         int k = (touch_y - CAMP_Y) / CAMP_H;
-        if (k < cabin_rows(rows, 3, car.x, car.z)) {
+        if (k < cabin_rows(rows, 2, car.x, car.z)) {
             return_to_cabin(&rows[k]);
             return;
         }
@@ -802,6 +1002,11 @@ static void drive(float dt, u32 down) {
                         .under_tow = link_state.towed,
                         .crawl_pressed = down & KEY_SELECT};
     Controls controls = drive_controls(&drive_modes, buttons, &car, cabin, dt);
+    fuel_limit(&book.account, &controls);
+    if (!book.account.tank) {
+        rescue_latched = false;
+        if (held & KEY_B) controls.brake = true;
+    }
     if (buttons.crawl_pressed) {
         if (!car.low)
             toast_set("Press Down for low range before crawl.");
@@ -843,6 +1048,21 @@ static void drive(float dt, u32 down) {
         }
     }
     float moved = hypotf(car.x - old_x, car.z - old_z);
+    unsigned left = book.account.tank;
+    Truck load = car;
+    load.winching |= link_state.towing || (trip.input & ACTION_PULL);
+    int bonus = burn(&book.account, &meter, &load, moved, gas, dt);
+    if (left != book.account.tank) fuel_dirty = true;
+    if (bonus) {
+        book_dirty = true;
+        toast_set("1 km driven    +$35");
+    }
+    if (left > FUEL_MAX / 4 && book.account.tank <= FUEL_MAX / 4)
+        toast_set("Low fuel. Blue pump marked on the map.");
+    if (left && !book.account.tank) {
+        book_dirty = true;
+        toast_set("Tank empty. Tap FUEL for help.");
+    }
     if (!car.tipped && !car.airborne && !car.towed) snow_drive(&challenges, moved, weather.snowfall);
     clean_drive(&challenges, &car, moved,
                 was_towing || was_towed || link_state.towing || link_state.towed ||
@@ -1058,6 +1278,8 @@ static void chart(void) {
                  .path_z = trail_z,
                  .points = trail_count};
     b.pinned = route_pin(&b.target);
+    b.locate = fuel.pin || book.account.tank <= FUEL_MAX / 4 || book.account.delivery;
+    b.pump = fuel_target(&book.account, car.z);
     AtlasView view = map_open ? page : (AtlasView){car.x, car.z, 4};
     if (map_open && cabin_tab && cabins.count) {
         view = cabins.view;
@@ -1415,7 +1637,7 @@ static void meet_screen(void) {
         snprintf(s, sizeof s, "P%d", i);
         label(15, y + 10, 40, .53f, color, s, true);
         label(58, y + 10, 99, .51f, color,
-              p           ? parts[p->rig]
+              p           ? rig_spec(p->rig)->name
               : net_id(i) ? "Syncing"
                           : "Open seat",
               false);
@@ -1454,7 +1676,9 @@ static void dashboard(void) {
         button(33, 2, 91, 20, "Trips  +", GOLD, INK);
     snprintf(s, sizeof s, "%s / %s / %s", time_name(time_of_day), weather.name,
              net_active() ? net_status() : "Solo");
-    label(126, 5, 191, .43f, GOLD, s, true);
+    label(126, 5, 132, .41f, GOLD, s, true);
+    snprintf(s, sizeof s, "$%u", (unsigned)book.account.cash);
+    label(260, 3, 56, .48f, PAPER, s, true);
     if (paused) {
         draw_text(9, 30, .55f, INK, "Local play   /   1 to 4 drivers");
         if (!net_active()) button(218, 26, 94, 24, "L   Worlds", INK, GOLD);
@@ -1487,7 +1711,7 @@ static void dashboard(void) {
         } else {
             label(9, 133, 302, .44f, INK, "Up high   Down low   Left hold off   Right hold on", false);
             button(8, 149, 146, 21, inverted ? "ZL   Pad Y inverted" : "ZL   Pad Y normal", INK, GOLD);
-            label(159, 151, 152, .40f, INK, "ZL/ZR zoom    L/R turn", true);
+            button(159, 149, 153, 21, "ZR   Fuel + crew", INK, GOLD);
         }
         button(8, 172, 89, 24, "Up   Guide", INK, GOLD);
         button(101, 172, 119, 24, "Right   Camera roll", INK, GOLD);
@@ -1538,9 +1762,10 @@ static void dashboard(void) {
         label(272, 63, 42, .40f, GOLD, car.locks == 2 ? "BOTH" : car.locks ? "REAR" : "AUTO", true);
     }
     snprintf(s, sizeof s, "CAMPS %d   %s", world_cabin_count(), car.drag ? "HOLD" : "FREE");
-    label(CAMP_X, 87, 117, .4f, INK, s, false);
+    fuel_meter(&book.account, at_station(&car));
+    label(CAMP_X, 114, 117, .40f, INK, s, false);
     CabinRow rows[3];
-    int count = cabin_rows(rows, 3, car.x, car.z);
+    int count = cabin_rows(rows, 2, car.x, car.z);
     for (int i = 0; i < count; i++) {
         char name[12];
         cabin_name(name, rows[i].z);
@@ -1651,6 +1876,23 @@ static void dashboard(void) {
         snprintf(s, sizeof s, "Hold Y to winch P%d    /    %.0f m", target,
                  hypotf(car.x - contact[target]->x, car.z - contact[target]->z));
         hint = s;
+    }
+    if (!car.tipped && !link_state.towing && !link_state.towed && !car.winching) {
+        if (!book.account.tank)
+            hint = book.account.reserve ? "Out of gas. Tap EMPTY to use a can."
+                   : at_station(&car) && book.account.cash
+                       ? "Out of gas. Tap EMPTY to fill up."
+                       : "Out of gas. Tap EMPTY for help or call a friend.";
+        else if (at_station(&car) && parked(&car))
+            hint = book.account.delivery && station_index(car.z) == book.account.destination
+                       ? "Delivery here. Tap PUMP then Fuel run."
+                       : "Gas station. Tap the fuel gauge for service.";
+        else if (book.account.delivery || fuel.pin || book.account.tank <= FUEL_MAX / 4) {
+            Site p = station_at(fuel_target(&book.account, car.z));
+            snprintf(s, sizeof s, "%s   %.0f m   /   Tap gauge for fuel",
+                     book.account.delivery ? "Delivery" : "Blue pump", hypotf(car.x - p.x, car.z - p.z));
+            hint = s;
+        }
     }
     label(7, 180, 306, .46f, INK, toast_t > 0 ? toast : hint, false);
     button(4, 204, 74, 30, "Camera", INK, PAPER);
@@ -1782,6 +2024,22 @@ static void render(float dt) {
         sg = .83f;
         sb = .75f;
         sky_clock = .36f;
+        cam_ready = false;
+    } else if (fuel.open && fuel.pour) {
+        // Frame the filler, even when the recipient is behind the donor.
+        Truck other;
+        const Truck *t = &car;
+        if (fuel.sent && peer[fuel.sent]) {
+            convoy_truck(&other, peer[fuel.sent]);
+            t = &other;
+        }
+        float c = cosf(t->yaw), s = sinf(t->yaw);
+        tx = t->x + c * .55f - s * 1.2f;
+        tz = t->z - s * .55f - c * 1.2f;
+        ty = t->y + 1.54f;
+        cam_x = tx + 2.65f * c - 2.85f * s;
+        cam_z = tz - 2.65f * s - 2.85f * c;
+        cam_y = fmaxf(t->y + 2.7f, world_mesh_height(cam_x, cam_z) + .35f);
         cam_ready = false;
     } else if (gallery) {
         float ay = world_height(car.x, car.z);
@@ -1943,13 +2201,29 @@ static void render(float dt) {
                        anim_t, submit);
         Vtx *truck = models + SKY_CAP;
         Vtx *scenery = truck + (NET_PLAYERS + 1) * MODEL_CAP;
-        Vtx *tracks = scenery + SITE_CAP + WEATHER_CAP;
+        Vtx *weather_mesh = scenery + SITE_CAP + STATION_CAP;
+        Vtx *tracks = weather_mesh + WEATHER_CAP;
         int pieces = ruts_draw(tracks, ox, oz);
         if (pieces) submit(tracks, pieces);
         int sites = sites_model(scenery, car.x, car.z, anim_t);
-        if (sites) {
-            submit(scenery, sites);
-            if (photo_mode) world_photo_sites(scenery, sites);
+        Vtx *service_mesh = scenery + sites;
+        int added = station_model(service_mesh, car.x, car.z);
+        if (fuel.pour && !photo_mode) {
+            Truck target, donor;
+            const Truck *source = NULL, *vehicle = &car;
+            if (fuel.sent && peer[fuel.sent]) {
+                convoy_truck(&target, peer[fuel.sent]);
+                vehicle = &target;
+                source = &car;
+            } else if (!fuel.sent && fuel.source > 0 && fuel.source <= NET_PLAYERS &&
+                       peer[fuel.source]) {
+                convoy_truck(&donor, peer[fuel.source]);
+                if (hypotf(donor.x - car.x, donor.z - car.z) < 11) source = &donor;
+            }
+            if (!fuel.sent || source)
+                added =
+                    pouring(service_mesh, added, vehicle, source, fuel.pour, fuel.source >= PUMP_SOURCE,
+                            fuel.action == FILL_CANS ? book.account.cans : 0);
         }
         if (trip.state.job == JOB_RESCUE) {
             Journey location = trip.state;
@@ -1981,20 +2255,37 @@ static void render(float dt) {
             }
         }
         if (!photo_mode) {
-            n = truck_model(truck, &car, net_active() ? net_slot() : 0, ping);
+            n = truck_model_with_cans(truck, &car, net_active() ? net_slot() : 0, ping,
+                                      book.account.cans);
             n = spray(truck, n);
             submit(truck, n);
         }
         // Pack the three possible peer meshes contiguously. Submit once,
         // and use the same triangles for occlusion in the viewfinder.
         Vtx *fleet = photo_mode ? truck : truck + MODEL_CAP;
-        int used =
-            photo_mode && selfie ? truck_model(fleet, &car, net_active() ? net_slot() : 0, false) : 0;
+        int used = photo_mode && selfie
+                       ? truck_model_with_cans(fleet, &car, net_active() ? net_slot() : 0, false,
+                                               book.account.cans)
+                       : 0;
         for (int i = 1; i <= NET_PLAYERS; i++) {
             if (!peer[i] || hypotf(peer[i]->x - car.x, peer[i]->z - car.z) >= 125) continue;
             Truck other;
             convoy_truck(&other, peer[i]);
-            n = truck_model(fleet + used, &other, i, peer[i]->ping);
+            n = truck_model_with_cans(fleet + used, &other, i, peer[i]->ping, peer[i]->can_count);
+            if (peer[i]->pour && !(fuel.pour && fuel.sent == i)) {
+                int from = peer[i]->source;
+                Truck giver;
+                const Truck *source = NULL;
+                if (from == net_slot())
+                    source = &car;
+                else if (from > 0 && from <= NET_PLAYERS && peer[from]) {
+                    convoy_truck(&giver, peer[from]);
+                    source = &giver;
+                }
+                if (source && hypotf(source->x - other.x, source->z - other.z) > 11) source = NULL;
+                added = pouring(service_mesh, added, &other, source, peer[i]->pour / 256.f,
+                                from >= PUMP_SOURCE, from == PUMP_CANS ? peer[i]->can_count : 0);
+            }
             if (!photo_mode) {
                 // The receive tick between physics and drawing can replace
                 // a driver or warp a truck. Never draw a stale cable.
@@ -2013,14 +2304,18 @@ static void render(float dt) {
             }
             used += n;
         }
+        if (sites + added) {
+            submit(scenery, sites + added);
+            if (photo_mode) world_photo_sites(scenery, sites + added);
+        }
         if (used) {
             if (photo_mode) world_photo_peer(fleet, used);
             submit(fleet, used);
         }
         active_lamps(0);
         C3D_FVUnifSet(GPU_VERTEX_SHADER, u_tint, 1, 1, 1, 1);
-        n = weather_model(scenery + SITE_CAP, weather, cam_x - ox, cam_y, cam_z - oz, anim_t);
-        if (n) submit(scenery + SITE_CAP, n);
+        n = weather_model(weather_mesh, weather, cam_x - ox, cam_y, cam_z - oz, anim_t);
+        if (n) submit(weather_mesh, n);
     }
     C2D_Prepare();
     C2D_TextBufClear(text_buf);
@@ -2043,10 +2338,11 @@ static void render(float dt) {
     } else if (garage) {
         C2D_SceneBegin(target_top);
         int row = board.row;
-        const char *text = row < RIG_COUNT ? parts[row] : parts[book.rig];
+        const char *text = rig_spec(garage_rig(row, book.rig))->name;
         C2D_DrawRectSolid(10, 10, .5f, 126, 25, INK);
         label(16, 14, 114, .52f, PAPER, text, false);
-        if (cost(row) > badge_count(&book)) {
+        if (row >= 6 ? !(book.account.owned & (1u << garage_rig(row, 0)))
+                     : cost(row) > badge_count(&book)) {
             C2D_DrawRectSolid(136, 10, .5f, 81, 25, GOLD);
             label(138, 15, 77, .42f, INK, "PREVIEW", true);
         }
@@ -2057,7 +2353,7 @@ static void render(float dt) {
         C2D_DrawRectSolid(60, 9, .5f, 280, 39, INK);
         C2D_DrawRectSolid(60, 9, .55f, 4, 39, GOLD);
         char text[70];
-        snprintf(text, sizeof text, "Unlocked    /    %s", a->name);
+        snprintf(text, sizeof text, "+$50    /    %s", a->name);
         label(68, 11, 264, .49f, GOLD, text, true);
         snprintf(text, sizeof text, "%s    /    Trips +   >   Awards", a->prize);
         label(68, 30, 264, .40f, PAPER, text, true);
@@ -2078,7 +2374,9 @@ static void render(float dt) {
     }
     C2D_TargetClear(target_bot, PAPER);
     C2D_SceneBegin(target_bot);
-    if (roster)
+    if (fuel.open)
+        fuel_draw(&fuel, &book.account, &car, net_slot(), contact, toast_t > 0 ? toast : NULL);
+    else if (roster)
         meet_screen();
     else if (board.open)
         board_draw(&board, &trip, &book, &car, guest, time_of_day, toast_t > 0 ? toast : NULL,
@@ -2118,8 +2416,9 @@ static void scene_init(void) {
     u_lamp_color = shaderInstanceGetUniformLocation(program.vertexShader, "lampColor");
     Mtx_PerspTilt(&projection, C3D_AngleFromDegrees(52.0f), C3D_AspectRatioTop, 0.27f, 2600.0f, false);
     text_buf = C2D_TextBufNew(2048);
-    models = linearAlloc((SKY_CAP + (NET_PLAYERS + 1) * MODEL_CAP + WEATHER_CAP + SITE_CAP + RUTS_CAP) *
-                         sizeof(Vtx));
+    models = linearAlloc(
+        (SKY_CAP + (NET_PLAYERS + 1) * MODEL_CAP + WEATHER_CAP + SITE_CAP + RUTS_CAP + STATION_CAP) *
+        sizeof(Vtx));
     if (!models || !text_buf) svcBreak(USERBREAK_PANIC);
 }
 static void camera(void) {
@@ -2169,7 +2468,10 @@ static bool update(float dt) {
     retry_t -= dt;
     car.wetness = weather.wetness;
     car.snow = weather.snow;
-    if (roster)
+    if (fuel.pour && (fuel.pour += dt / 2.35f) >= 1) fuel.pour = 0;
+    if (fuel.open)
+        handle_fuel(down);
+    else if (roster)
         meet_input(down);
     else if (map_open)
         map_input(down, dt);
@@ -2189,9 +2491,14 @@ static bool update(float dt) {
         }
         guide_zoom = clampf(guide_zoom + dt * axis(hidKeysHeld(), KEY_ZR, KEY_ZL), 1.f, 1.75f);
         field_input(down);
+    } else if (!meet && !photo_mode &&
+               ((!paused && tap(197, 84, 117, 30)) ||
+                (paused && ((down & KEY_ZR) || (!diagnostics && tap(159, 148, 154, 22)))))) {
+        open_fuel();
     } else if ((!meet && !photo_mode && !paused && tap(0, 0, 126, 25)) ||
                (paused && ((down & KEY_DLEFT) || (!diagnostics && tap(8, 109, 304, 22))))) {
         paused = board.open = true;
+        board.confirm = false;
         board.row = active_trip(&trip.state) ? trip.state.job - 1 : 0;
         board.page = TRIPS;
         toast_t = 0;
@@ -2340,7 +2647,7 @@ static void loading(const char *stage) {
     C2D_DrawTriangle(150, 96, GOLD, 184, 49, GOLD, 220, 96, GOLD, .44f);
     C2D_DrawTriangle(186, 96, PAPER, 217, 61, PAPER, 251, 96, PAPER, .45f);
     label(0, 110, 400, .95f, PAPER, "SLOW TRAIL", true);
-    label(0, 149, 400, .48f, GOLD, "HIGH TORQUE   /   11.1", true);
+    label(0, 149, 400, .48f, GOLD, "FUEL TRAILS   /   12.0", true);
     C2D_TargetClear(target_bot, PAPER);
     C2D_SceneBegin(target_bot);
     label(0, 103, 320, .56f, INK, stage, true);
@@ -2360,7 +2667,12 @@ static void play_world(int index, bool chart_available) {
     cam_dist = 8.05f;
     last_photo = gallery_kind = saved_parts = current_slot = confirmation = 0;
     guide = (Guide){0};
-    book = (Logbook){0};
+    book = (Logbook){.account = START_ACCOUNT};
+    fuel = (Fuel){0};
+    meter = (Meter){0};
+    fuel_dirty = false;
+    memset(convoy_pay, 0, sizeof convoy_pay);
+    received_pay = 0;
     challenges = (Challenges){.region = index};
     reward_time = unlocked = 0;
     board = (Board){.pin = -1};
@@ -2373,7 +2685,20 @@ static void play_world(int index, bool chart_available) {
                 break;
             }
     }
-    book_load(files->book, &book);
+    SaveStatus ledger = book_inspect(files->book, &book);
+    if (ledger == SAVE_RECOVERED) toast_set("Logbook restored from backup.");
+    if (ledger == SAVE_BLOCKED) {
+        loading("Logbook unreadable. Check SD. Press B.");
+        while (aptMainLoop()) {
+            hidScanInput();
+            if (hidKeysDown() & KEY_B) {
+                change_world = true;
+                break;
+            }
+            gspWaitForVBlank();
+        }
+        return;
+    }
     loading("Building terrain...");
     trip_resume(&trip, &book, solo.seed);
     restore(&solo);
@@ -2389,7 +2714,7 @@ static void play_world(int index, bool chart_available) {
     loading("Starting the drive...");
     sound_start();
     if (!active_trip(&trip.state) && toast_t <= 0)
-        toast_set("A gas   B brake    Tap Map + for rock trails");
+        toast_set("A gas   B brake    Tap FUEL for cans and jobs");
     aptHookCookie hook;
     aptHook(&hook, on_apt, NULL);
     u64 prev = svcGetSystemTick();

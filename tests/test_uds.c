@@ -2,6 +2,7 @@
 // transport and codec. Only the radio and clock are simulated.
 #include "../source/net.c"
 #include "rig.h"
+#include "transfer.h"
 #include "lamps.h"
 #include "rewards.h"
 #include "terrain.h"
@@ -879,6 +880,68 @@ static void tow_rejoin(void) {
     finish();
 }
 
+// Two pairs use the same real transport concurrently, including a
+// guest-to-guest handoff with only one litre of space left in P4.
+static void fuel_stop(void) {
+    host_room();
+    for (int i = 2; i <= LAST; ++i)
+        join_room(i);
+    for (int i = HOST; i <= LAST; ++i)
+        local[i] = (NetPose){.x = i * 2,
+                             .flags = i <= 2 ? NET_FIXED : 0,
+                             .rig = RIG_RALLY,
+                             .cans = i <= 2 ? 1000 : 0,
+                             .can_count = i <= 2,
+                             .fuel = i == 4 ? 3900 : 0};
+    drive(15, .05f);
+    Transfer state[LAST + 1] = {0};
+    int sent = 0, received = 0;
+    for (int n = 0; n < 80; n++) {
+        for (int i = LAST; i >= HOST; i--) {
+            use(i);
+            NetPose seen[LAST + 1];
+            const NetPose *nearby[LAST + 1] = {0};
+            for (int j = HOST; j <= LAST; j++)
+                if (net_contact(j, &seen[j])) nearby[j] = &seen[j];
+            local[i].id = net_id(i);
+            if (!n && i <= 2) assert(transfer_start(&state[i], &local[i], i, i + 2, nearby[i + 2]));
+            if (n == 1 && i == HOST) {
+                device->fault = DROP_ONE;
+                for (int j = 2; j <= LAST; j++)
+                    net_pay(j, j * 100);
+            }
+            TransferEvent event = transfer_step(&state[i], .05f, &local[i], i, nearby);
+            if (event.kind == TRANSFER_SENT) {
+                assert(i <= 2 && event.peer == i + 2);
+                sent++;
+            } else if (event.kind == TRANSFER_RECEIVED) {
+                assert(i > 2 && event.peer == i - 2);
+                local[i].source = event.peer;
+                local[i].pour = 150;
+                received++;
+            } else
+                assert(event.kind == TRANSFER_NONE);
+            tick(i, .05f);
+            if (n == 1 && i == HOST) device->fault = NONE;
+        }
+    }
+    assert(sent == 2 && received == 2 && local[1].cans == 0 && local[2].cans == 900);
+    assert(local[3].fuel == 1000 && local[4].fuel == 4000);
+    for (int i = HOST; i <= LAST; i++) {
+        assert(!transfer_busy(&state[i]));
+        use(i);
+        NetPose p;
+        for (int j = 3; j <= 4; j++)
+            if (i != j) {
+                assert(net_remote(j, &p) && p.pour == 150 && p.source == j - 2);
+                assert(p.fuel == local[j].fuel && p.rig == RIG_RALLY);
+            }
+        if (i != HOST) assert(net_contact(HOST, &p) && p.pay == (unsigned)i * 100);
+    }
+    finish();
+    puts("Simultaneous P1 to P3 and P2 to P4 pours, partial tank and separate payments passed");
+}
+
 int main(int argc, char **argv) {
     bool extended = argc == 2 && !strcmp(argv[1], "--long");
     if (argc != 1 && !extended) {
@@ -896,6 +959,7 @@ int main(int argc, char **argv) {
     fast_rejoin();
     racing_leave();
     tow_rejoin();
+    fuel_stop();
     if (extended) puts("150 simulated minutes with two sequence wraps per console passed");
     puts("Four-console UDS relay, expiry, queue loss, sparse slots and rejoining passed");
     return 0;

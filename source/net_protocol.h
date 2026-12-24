@@ -4,12 +4,12 @@
 #include <stddef.h>
 
 enum {
-    TRAIL_VERSION = 6,
-    TRAIL_WORLD_VERSION = 11, /* Same packet, different terrain and collision. */
+    TRAIL_VERSION = 7,
+    TRAIL_WORLD_VERSION = 12, /* UDS discovery must also exclude older convoy builds. */
     TRAIL_BEACON_SIZE = 16,
-    TRAIL_PACKET_SIZE = 92,
+    TRAIL_PACKET_SIZE = 116,
     TRAIL_STYLE_SIZE = 12 + NET_PLAYERS * 6 + 4,
-    TRAIL_FRAME_SIZE = NET_PLAYERS * TRAIL_PACKET_SIZE + 12
+    TRAIL_FRAME_SIZE = NET_PLAYERS * TRAIL_PACKET_SIZE + 12 + (NET_PLAYERS - 1) * 4
 };
 
 typedef struct {
@@ -20,7 +20,8 @@ typedef struct {
     TrailRoom room;
     uint32_t guest, departed;
     uint16_t sent, received;
-    uint8_t sent_flags, sent_warp, sent_tow;
+    uint8_t sent_flags, sent_warp, sent_tow, sent_transfer;
+    bool pouring;
     Journey sent_trip;
     bool host, visible, received_once;
     float age, send_in, ping_left;
@@ -47,6 +48,7 @@ bool trail_receive(TrailLink *link, const uint8_t *data, size_t size);
 typedef struct {
     TrailLink slot[NET_PLAYERS + 1];
     uint8_t latest[NET_PLAYERS + 1][TRAIL_PACKET_SIZE];
+    uint32_t pay[NET_PLAYERS + 1];
     int self;
     float style_in;
     int clear_repeats;

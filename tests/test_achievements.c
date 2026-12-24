@@ -150,7 +150,7 @@ static void finishes(void) {
     }
     world_free();
     assert(options == 200);
-    printf("All %d paint, rim and stripe combinations, three rigs, peak %d vertices\n", options, peak);
+    printf("All %d paint, rim and stripe combinations, all rigs, peak %d vertices\n", options, peak);
 }
 static void regional(void) {
     for (int w = BIOME_PINE; w <= BIOME_FROST; ++w) {

@@ -22,6 +22,8 @@ typedef struct {
 extern const char *const jobs[JOB_COUNT];
 extern const char *const places[SITE_COUNT];
 const char *place_title(int kind);
+// Original badge menu IDs are stable. The dealership uses rig IDs directly.
+enum { STOCK_RIGS = 3 };
 extern const char *const parts[6];
 int badge_count(const Logbook *book);
 int cost(int item);

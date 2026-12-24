@@ -240,7 +240,7 @@ static void garage(void) {
             for (int k = 0; k < n; k++)
                 assert(isfinite(mesh[k].x + mesh[k].y + mesh[k].z));
         }
-    printf("48 truck builds with tow and lights, peak %d vertices before spray\n", peak);
+    printf("%d truck builds with tow and lights, peak %d vertices before spray\n", RIG_COUNT * 16, peak);
 }
 static void interrupted_save(void) {
     char dir[] = "/tmp/slowtrail-trip-XXXXXX";
